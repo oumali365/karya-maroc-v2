@@ -10,6 +10,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { formatDH } from '../lib/supabase';
+import { getDepositTierInfo } from '../lib/bookingPolicy';
 import { BankLogo } from './BankLogo';
 import type { PlatformBank } from '../types/karya';
 
@@ -27,6 +28,7 @@ interface BankTransferCheckoutProps {
   totalAmount: number;
   commissionAmount: number;
   agencyPayoutAmount: number;
+  depositAmount?: number;
   banks: PlatformBank[];
   selectedBank: PlatformBank;
   onSelectBank: (bank: PlatformBank) => void;
@@ -43,6 +45,7 @@ export const BankTransferCheckout: React.FC<BankTransferCheckoutProps> = ({
   totalAmount,
   commissionAmount,
   agencyPayoutAmount,
+  depositAmount = 0,
   banks,
   selectedBank,
   onSelectBank,
@@ -52,6 +55,7 @@ export const BankTransferCheckout: React.FC<BankTransferCheckoutProps> = ({
   onReceiptSelected,
   onFileError,
 }) => {
+  const depositTier = getDepositTierInfo(depositAmount);
   const [copiedRib, setCopiedRib] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -165,6 +169,20 @@ export const BankTransferCheckout: React.FC<BankTransferCheckoutProps> = ({
           <span>المبلغ المتبقي عند استلام السيارة (90%)</span>
           <span className="font-mono-tabular font-bold text-[var(--karya-primary)]">
             {formatDH(agencyPayoutAmount)}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--karya-border)] text-xs">
+          <span className="text-[var(--karya-text-muted)] font-semibold">
+            الضمانة المالية
+          </span>
+          <span
+            className={`font-bold ${
+              depositTier.isZeroDeposit ? 'text-emerald-700' : 'text-[var(--karya-primary)]'
+            }`}
+          >
+            {depositTier.isZeroDeposit
+              ? 'الكراء بدون ضمانة مالية (0 درهم)'
+              : `${formatDH(depositTier.amount)} — تُودع عند الاستلام فقط`}
           </span>
         </div>
       </div>

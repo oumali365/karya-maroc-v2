@@ -188,10 +188,12 @@ export function App() {
           <button
             type="button"
             onClick={() => navigate('discover')}
-            className="text-xl font-extrabold tracking-tight text-[var(--karya-primary)] whitespace-nowrap shrink-0 flex items-center gap-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] rounded-md px-1 -mx-1"
+            dir="ltr"
+            aria-label="Karya الرئيسية"
+            className="font-['Plus_Jakarta_Sans',sans-serif] text-[22px] font-extrabold tracking-[-0.025em] leading-tight text-[var(--karya-primary)] whitespace-nowrap shrink-0 inline-flex items-baseline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] rounded-md px-1.5 py-1 -mx-1.5"
           >
             <span>Karya</span>
-            <span className="text-[var(--karya-accent)]">.</span>
+            <span className="text-[var(--karya-accent)] font-black ms-[1.5px]" aria-hidden="true">.</span>
           </button>
 
           {/* Zone 2: Concise single-line desktop navigation links */}
@@ -283,7 +285,7 @@ export function App() {
       <footer className="bg-[var(--karya-surface)] border-t border-[var(--karya-border)] py-6 pb-8 md:pb-6 mt-auto">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[var(--karya-text-muted)]">
           <div onClick={handleCopyrightClick} className="select-none cursor-default">
-            © Karya — كراء السيارات في المغرب بدون ضمانة مالية
+            © Karya — كراء السيارات في المغرب بشروط واضحة وثقة متبادلة
           </div>
           {route === 'discover' && (
             <div className="flex items-center">
@@ -426,13 +428,13 @@ export function App() {
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-[var(--karya-action)] shrink-0 mt-0.5" />
                 <span>
-                  <strong>بدون ضمانة مالية:</strong> لا تحتاج إلى تقديم شيك ضمان أو ترك مبلغ مالي كضمانة، ومدة الكراء لا تقل عن 3 أيام.
+                  <strong>الضمانة المالية المرنة:</strong> تتيح المنصة سيارات بالكراء بدون ضمانة مالية (0 درهم) أو بضمانة محددة وواضحة مسبقاً حتى 3000 درهم كحد أقصى، دون اعتماد شيك الضمان كسياسة للمنصة، وبمدة كراء لا تقل عن 3 أيام.
                 </span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-[var(--karya-action)] shrink-0 mt-0.5" />
                 <span>
-                  <strong>رخصة السياقة والعقد:</strong> يجب أن تكون لديك رخصة سياقة منذ 3 سنوات على الأقل مع تقديم البطاقة الوطنية وتوقيع عقد الكراء عند الاستلام.
+                  <strong>رخصة السياقة والعقد:</strong> يجب أن تكون لديك رخصة سياقة منذ سنتين على الأقل مع تقديم البطاقة الوطنية وتوقيع عقد الكراء الرسمي عند الاستلام.
                 </span>
               </li>
               <li className="flex items-start gap-2">

@@ -31,9 +31,29 @@ import {
   TrendingUp,
   ChevronRight,
   Search,
+  Award,
+  Lightbulb,
+  ClipboardCheck,
+  Star,
 } from 'lucide-react';
 import { supabase, MOROCCAN_CITIES, formatDH, getCityLabelAr } from '../lib/supabase';
 import {
+  AGENCY_DEPOSIT_TIP_PRIMARY,
+  AGENCY_DEPOSIT_TIP_SECONDARY,
+  AGENCY_DEPOSIT_TIPS,
+  canAgencyViewCustomerPii,
+  computeAgencyTrustScore,
+  computePriceBenchmark,
+  fetchPlatformSettings,
+  getAvailableDepositTiers,
+  getBookingStatusLabelAr,
+  getCachedPlatformSettings,
+  getDepositTierInfo,
+  sanitizeAgencyBookingPii,
+  validateDepositAmount,
+} from '../lib/bookingPolicy';
+import {
+  STARTER_CARS,
   STARTER_CATALOG,
   mapCatalogRow,
   resolveCatalogImage,
@@ -46,6 +66,8 @@ import type {
   CarOffer,
   CatalogCar,
   FuelType,
+  HandoverChecklistSnapshot,
+  PlatformSettings,
   TransmissionType,
 } from '../types/karya';
 
@@ -96,8 +118,49 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [cars, setCars] = useState<CarOffer[]>([]);
+  const [marketPool, setMarketPool] = useState<CarOffer[]>(STARTER_CARS);
   const [bookings, setBookings] = useState<AgencyBookingRecord[]>([]);
   const [catalog, setCatalog] = useState<CatalogCar[]>(STARTER_CATALOG);
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(() =>
+    getCachedPlatformSettings(),
+  );
+
+  const loadMarketPool = async () => {
+    try {
+      const { data, error } = await supabase.rpc('get_nearby_cars', {
+        p_city: null,
+        p_user_lat: null,
+        p_user_lng: null,
+        p_pickup_date: null,
+        p_days: 3,
+      });
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const mapped = data.map((row: Record<string, any>) => ({
+          id: String(row.id),
+          agency_id: String(row.agency_id),
+          agency_name: String(row.agency_name || ''),
+          agency_rating: Number(row.agency_rating ?? 5),
+          agency_rating_count: Number(row.agency_rating_count ?? 0),
+          brand: String(row.brand || ''),
+          model: String(row.model || ''),
+          model_year: row.model_year ? Number(row.model_year) : null,
+          fuel_type: (row.fuel_type as FuelType) || 'diesel',
+          transmission: (row.transmission as TransmissionType) || 'manual',
+          seats: Number(row.seats ?? 5),
+          primary_image_url: '',
+          gallery_images: [],
+          daily_price: Number(row.daily_price || 0),
+          deposit_amount: Number(row.deposit_amount ?? 0),
+          city: String(row.city || ''),
+          status: 'available' as const,
+          distance_km: null,
+        }));
+        setMarketPool(mapped);
+      }
+    } catch {
+      // Keep starter market pool fallback
+    }
+  };
 
   const loadCatalog = async () => {
     try {
@@ -145,7 +208,7 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
           primary_image_url: img,
           gallery_images: [img],
           daily_price: Number(row.daily_price),
-          deposit_amount: 0,
+          deposit_amount: Number(row.deposit_amount ?? 0),
           city: String(row.city),
           status: row.status === 'unavailable' ? 'unavailable' : 'available',
           distance_km: null,
@@ -162,34 +225,45 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
     });
 
     if (!error && Array.isArray(data)) {
-      const mapped: AgencyBookingRecord[] = data.map((row: Record<string, any>) => ({
-        id: String(row.id),
-        booking_code: String(row.booking_code || row.id.slice(0, 8)),
-        customer_name: String(row.customer_name),
-        customer_cin: String(row.customer_cin),
-        customer_phone: String(row.customer_phone),
-        customer_license_number: row.customer_license_number ?? null,
-        customer_license_issue_date: row.customer_license_issue_date ?? null,
-        pickup_location: row.pickup_location ?? null,
-        days: Number(row.days),
-        daily_price: Number(row.daily_price),
-        total_amount: Number(row.total_amount),
-        commission_amount: Number(row.commission_amount ?? Number(row.total_amount) * 0.1),
-        agency_payout_amount: Number(row.agency_payout_amount ?? Number(row.total_amount) * 0.9),
-        delivery_at: String(row.delivery_at),
-        status: row.status,
-        selected_bank_code: row.selected_bank_code,
-        receipt_url: row.receipt_url,
-        created_at: String(row.created_at),
-        car_brand: row.car_brand,
-        car_model: row.car_model,
-        car_image: row.car_image,
-        agency_ack_status: row.agency_ack_status || 'pending',
-        agency_ack_at: row.agency_ack_at ?? null,
-        agency_ack_note: row.agency_ack_note ?? null,
-        reassigned_at: row.reassigned_at ?? null,
-        dispute_flag: row.dispute_flag ?? null,
-      }));
+      const mapped: AgencyBookingRecord[] = data.map((row: Record<string, any>) => {
+        const record: AgencyBookingRecord = {
+          id: String(row.id),
+          booking_code: String(row.booking_code || row.id.slice(0, 8)),
+          agency_id: row.agency_id ? String(row.agency_id) : creds.agencyId,
+          agency_car_id: row.agency_car_id ? String(row.agency_car_id) : null,
+          customer_name: String(row.customer_name || ''),
+          customer_cin: String(row.customer_cin || ''),
+          customer_phone: String(row.customer_phone || ''),
+          customer_license_number: row.customer_license_number ?? null,
+          customer_license_issue_date: row.customer_license_issue_date ?? null,
+          pickup_location: row.pickup_location ?? null,
+          days: Number(row.days),
+          daily_price: Number(row.daily_price),
+          deposit_amount: Number(row.deposit_amount ?? 0),
+          min_license_years_required: Number(row.min_license_years_required ?? 2),
+          total_amount: Number(row.total_amount),
+          commission_amount: Number(row.commission_amount ?? Number(row.total_amount) * 0.1),
+          agency_payout_amount: Number(row.agency_payout_amount ?? Number(row.total_amount) * 0.9),
+          delivery_at: String(row.delivery_at),
+          status: row.status,
+          selected_bank_code: row.selected_bank_code,
+          receipt_url: row.receipt_url,
+          created_at: String(row.created_at),
+          car_brand: row.car_brand,
+          car_model: row.car_model,
+          car_image: row.car_image,
+          car_city: row.car_city,
+          agency_ack_status: row.agency_ack_status || 'pending',
+          agency_ack_at: row.agency_ack_at ?? null,
+          agency_ack_note: row.agency_ack_note ?? null,
+          reassigned_at: row.reassigned_at ?? null,
+          dispute_flag: row.dispute_flag ?? null,
+          rejected_reason: row.rejected_reason ?? null,
+          delivery_checklist: row.delivery_checklist ?? null,
+          return_checklist: row.return_checklist ?? null,
+        };
+        return sanitizeAgencyBookingPii(record, creds.agencyId);
+      });
       setBookings(mapped);
     }
   };
@@ -253,6 +327,8 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
 
   useEffect(() => {
     loadCatalog();
+    loadMarketPool();
+    fetchPlatformSettings().then((s) => setPlatformSettings(s));
     if (sessionCreds) {
       hydrateAgencyFromCreds(sessionCreds);
     }
@@ -315,19 +391,60 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
   };
 
   const preAlertBookings = bookings.filter((b) => b.status === 'payment_uploaded');
-  const verifiedBookings = bookings.filter((b) => b.status === 'payment_verified');
-  const actionRequiredBookings = bookings.filter(
-    (b) => b.status === 'payment_uploaded' || b.status === 'payment_verified',
+  const verifiedBookings = bookings.filter((b) =>
+    ['payment_verified', 'confirmed', 'ready_for_pickup'].includes(b.status),
+  );
+  const actionRequiredBookings = bookings.filter((b) =>
+    [
+      'payment_uploaded',
+      'payment_verified',
+      'confirmed',
+      'ready_for_pickup',
+      'car_delivered',
+      'rental_in_progress',
+    ].includes(b.status),
   );
   const todayConfirmedCount = bookings.filter(
     (b) =>
-      ['payment_verified', 'car_delivered', 'completed'].includes(b.status) &&
+      [
+        'payment_verified',
+        'confirmed',
+        'ready_for_pickup',
+        'car_delivered',
+        'rental_in_progress',
+        'returned',
+        'completed',
+      ].includes(b.status) &&
       (isSameDay(b.delivery_at) || isSameDay(b.created_at)),
   ).length;
   const availableCarsCount = cars.filter((c) => c.status === 'available').length;
   const totalPayoutExpected = bookings
-    .filter((b) => ['payment_verified', 'car_delivered', 'completed'].includes(b.status))
+    .filter((b) =>
+      [
+        'payment_verified',
+        'confirmed',
+        'ready_for_pickup',
+        'car_delivered',
+        'rental_in_progress',
+        'returned',
+        'completed',
+      ].includes(b.status),
+    )
     .reduce((sum, b) => sum + b.agency_payout_amount, 0);
+
+  const computedTrustScore =
+    agency.trust_score ??
+    computeAgencyTrustScore({
+      isVerified: agency.verification_status === 'verified',
+      ratingAvg: agency.rating_avg || 0,
+      ratingCount: agency.rating_count || 0,
+      completedBookingsCount: agency.completed_bookings_count || 0,
+      cancelledByAgencyCount: agency.cancelled_by_agency_count || 0,
+      strikeCount: agency.strike_count || 0,
+      warningCount: agency.warning_count || 0,
+      restrictionLevel: agency.restriction_level,
+      zeroDepositCarsCount: cars.filter((c) => Number(c.deposit_amount ?? 0) === 0).length,
+    });
 
   const selectView = (nextView: 'dashboard' | 'cars' | 'bookings' | 'profile') => {
     setView(nextView);
@@ -518,6 +635,18 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
           </div>
         )}
 
+        {(agency.warning_count ?? 0) > 0 && (
+          <div className="rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-xs sm:text-sm text-red-900 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+            <span>
+              تنبيه التزام: لديك <strong>{agency.warning_count}</strong> إنذار/تنبيه مسجل على حساب الوكالة{' '}
+              {agency.restriction_level === 'restricted'
+                ? '— تم تقييد ظهور الوكالة مؤقتاً في نتائج البحث.'
+                : '— الالتزام بشروط المنصة ومنع التعامل خارج Karya يحمي ترتيب وكالتك.'}
+            </span>
+          </div>
+        )}
+
         {(agency.strike_count ?? 0) > 0 && (
           <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs sm:text-sm text-amber-900 flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
@@ -532,9 +661,17 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
             {/* Welcoming Hero Section */}
             <section className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1.5">
-                <h1 className="text-2xl sm:text-3xl font-extrabold text-[var(--karya-primary)]">
-                  مرحباً، {agency.name}
-                </h1>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-2xl sm:text-3xl font-extrabold text-[var(--karya-primary)]">
+                    مرحباً، {agency.name}
+                  </h1>
+                  {agency.is_trusted_badge && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-extrabold text-emerald-800">
+                      <Award className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>وكالة موثوقة</span>
+                    </span>
+                  )}
+                </div>
                 <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm text-[var(--karya-text-muted)]">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--karya-text)]">
                     <MapPin className="w-4 h-4 text-[var(--karya-text-muted)]" />
@@ -543,7 +680,14 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
                   <span className="text-[var(--karya-border)]" aria-hidden="true">·</span>
                   <span className="inline-flex items-center gap-1.5 font-bold text-[var(--karya-action)]">
                     <ShieldCheck className="w-4 h-4" />
-                    <span>بدون ضمانة مالية</span>
+                    <span>
+                      الضمانة المالية المرنة (0 — {platformSettings.max_deposit_amount} درهم)
+                    </span>
+                  </span>
+                  <span className="text-[var(--karya-border)]" aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 font-bold text-[var(--karya-primary)]">
+                    <Star className="w-3.5 h-3.5 text-[#D49A42] fill-[#D49A42]" />
+                    <span>مؤشر الثقة: {computedTrustScore}/100</span>
                   </span>
                 </div>
               </div>
@@ -601,15 +745,18 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
               agency={agency}
               catalog={catalog}
               cars={cars}
+              marketPool={marketPool}
+              settings={platformSettings}
               bookings={bookings}
               onRefresh={() => fetchCars(sessionCreds, agency.name)}
               sectionTitle="أسطولي الحالي"
-              sectionSubtitle="تظهر سياراتك هنا مباشرة بمجرد إضافتها مع حالة الحجوزات النشطة"
+              sectionSubtitle="تظهر سياراتك هنا مباشرة بمجرد إضافتها مع السعر والضمانة المالية وحالة الحجوزات النشطة"
             />
 
             <AgencyBookingsManager
               creds={sessionCreds}
               bookings={actionRequiredBookings.slice(0, 8)}
+              settings={platformSettings}
               onRefresh={() => fetchBookings(sessionCreds)}
               title="الطلبات والحجوزات الجارية"
             />
@@ -622,6 +769,8 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
             agency={agency}
             catalog={catalog}
             cars={cars}
+            marketPool={marketPool}
+            settings={platformSettings}
             bookings={bookings}
             onRefresh={() => fetchCars(sessionCreds, agency.name)}
           />
@@ -631,6 +780,7 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
           <AgencyBookingsManager
             creds={sessionCreds}
             bookings={bookings}
+            settings={platformSettings}
             onRefresh={() => fetchBookings(sessionCreds)}
           />
         )}
@@ -664,28 +814,28 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
    ============================================================================ */
 const AGENCY_FAQS = [
   {
-    q: 'هل الكراء بدون ضمانة مالية يعني تسليم السيارة بدون عقد أو وثائق؟',
-    a: 'لا. عدم طلب شيك ضمان أو ضمانة مالية من الزبون لا يعني التسليم بدون عقد أو وثائق. توقّع وكالتك عقد الكراء الرسمي المعتاد، وتتحقق من البطاقة الوطنية ورخصة سياقة سارية المفعول منذ 3 سنوات على الأقل قبل تسليم السيارة.',
+    q: 'كيف تُحدَّد الضمانة المالية لسيارات وكالتي؟',
+    a: 'أنت من يختار مستوى الضمانة المالية لكل سيارة بحرية ضمن الخيارات المعتمدة: بدون ضمانة مالية (0 درهم)، أو 1000 أو 2000 أو 3000 درهم كحد أقصى. ولا تعتمد المنصة شيك الضمان.',
   },
   {
-    q: 'لماذا تشترط Karya رخصة سياقة منذ 3 سنوات على الأقل؟',
-    a: 'تعتمد Karya هذا الشرط لتعزيز الثقة بين الزبائن والوكالات الشريكة. فأقدمية الرخصة، إلى جانب تسبيق 10% ومدة كراء لا تقل عن 3 أيام، تساعد على تقليل مخاطر الكراء وتعزيز ثقة الوكالات عند تسليم السيارات دون ضمانة مالية.',
+    q: 'لماذا تشترط Karya سنتين (24 شهراً) على الأقل في رخصة السياقة؟',
+    a: 'شرط السنتين يفتح سوقاً أوسع للوكالات مع الحفاظ على حدّ آمن من الخبرة في السياقة، ويكتمل بتأكيد الحجز (10%) وتوقيع عقد الكراء الرسمي عند الاستلام.',
   },
   {
-    q: 'كيف يتم تأكيد الحجز ومتى تستلم الوكالة مستحقاتها؟',
-    a: 'لتأكيد الحجز، يدفع الزبون 10% من إجمالي مبلغ الكراء عبر المنصة وتتم مراجعة الوصل قبل اعتماد الطلب (وهي عمولة المنصة). أما المبلغ المتبقي (90%) فتستلمه الوكالة مباشرة من الزبون عند معاينة السيارة وتسليمها. وأقل مدة للكراء هي 3 أيام.',
+    q: 'كيف تسير مراحل الحجز ومتى أستلم الـ 90%؟',
+    a: 'يؤدي الزبون 10% لتأكيد الجدّية، وبعد تحقق الإدارة وتأكيد وكالتك لتوفر السيارة، تظهر لك بيانات التواصل للتسليم. وتستلم الـ 90% المتبقية مباشرة من الزبون عند تسليم السيارة، مع توثيق التسليم والإرجاع في البوابة.',
   },
   {
-    q: 'ماذا يحدث إذا لم يحضر الزبون أو لم تستوفِ رخصته الشرط المطلوب؟',
-    a: 'توفر لك المنصة إمكانية الإبلاغ عن عدم التزام الزبون من لوحة الوكالة، وذلك عند عدم الحضور أو إذا كانت رخصة السياقة لا تستوفي شرط الـ 3 سنوات على الأقل، مما يحفظ حق الوكالة في التعامل مع الطلب.',
+    q: 'كيف أتصرف إذا لم يحضر الزبون أو كانت رخصته أقل من سنتين؟',
+    a: 'من تفاصيل الحجز في لوحة الوكالة، يمكنك الإبلاغ مباشرة عن عدم الحضور أو عدم استيفاء شرط السنتين، ليتم توثيق الحالة وحفظ حق وكالتك لدى الإدارة.',
   },
   {
-    q: 'هل يمكن للوكالة تحديد السعر اليومي بحرية؟',
-    a: 'نعم. للوكالة الحرية الكاملة في تحديد السعر اليومي وتعديله في أي وقت من لوحة التحكم، بما يتناسب مع نوع السيارة والتأمين ومصاريف التشغيل بدون ضمانة مالية. ويُنصح أن يكون السعر منطقياً مقارنة بالسوق المحلي لضمان استمرارية الطلبات.',
+    q: 'هل لي الحرية في تسعير سياراتي؟',
+    a: 'نعم، تحدد السعر اليومي وتعدّله متى شئت. كما توفر لك Karya مؤشراً ذكياً يقارن سعرك بعروض مدينتك لمساعدتك على البقاء تنافسياً وجذب حجوزات أكثر.',
   },
   {
-    q: 'ما هي المعلومات المطلوبة لتسجيل الوكالة في المنصة؟',
-    a: 'يمكنك تسجيل وكالتك بسهولة في خطوة واحدة باستخدام اسم الوكالة، رقم الهاتف، المدينة، والرمز السري، دون الحاجة إلى بريد إلكتروني أو حساب بنكي عند التسجيل.',
+    q: 'ما المطلوب لتسجيل وكالتي في Karya؟',
+    a: 'التسجيل يتم في خطوة واحدة عبر: اسم الوكالة، رقم الهاتف، المدينة، والرمز السري — دون الحاجة لبريد إلكتروني أو إيداع حساب بنكي (RIB).',
   },
 ];
 
@@ -994,14 +1144,14 @@ const AgencyPhoneAuthView: React.FC<{
                   شروط الانضمام إلى Karya:
                 </span>
                 <span className="block">
-                  <strong>1. شروط الكراء:</strong> ألتزم بتوفير السيارات المعروضة{' '}
-                  <strong>بدون شيك ضمان أو ضمانة مالية</strong>، مع احترام مدة كراء لا تقل عن 3 أيام، ورخصة سياقة للزبون منذ 3 سنوات على الأقل، وتوقيع عقد الكراء الرسمي والتحقق من الوثائق عند التسليم.
+                  <strong>1. شروط الكراء والضمانة المالية:</strong> ألتزم بالالتزام بمستوى{' '}
+                  <strong>الضمانة المالية المعلن لكل سيارة</strong> (ضمن خيارات المنصة بحد أقصى 3000 درهم وبدون طلب شيك ضمان)، مع احترام مدة كراء لا تقل عن 3 أيام، ورخصة سياقة للزبون منذ سنتين على الأقل، وتوقيع عقد الكراء الرسمي عند التسليم.
                 </span>
                 <span className="block">
                   <strong>2. طريقة الأداء وعمولة المنصة:</strong> أوافق على أن يدفع الزبون <strong>10% من إجمالي مبلغ الكراء</strong> عبر المنصة لتأكيد الحجز (وهي عمولة المنصة)، وأن تستلم الوكالة <strong>المبلغ المتبقي (90%)</strong> مباشرة من الزبون عند تسليم السيارة.
                 </span>
                 <span className="block">
-                  <strong>3. الالتزام بمعلومات الحجز:</strong> ألتزم بتحديث توفر السيارات والأسعار بدقة، والتعامل بمهنية مع الطلبات المؤكدة.
+                  <strong>3. الالتزام ومكافحة الالتفاف:</strong> ألتزم بعدم تحويل عملاء Karya لإتمام الحجوزات خارج المنصة، وبحفظ سرية بيانات الزبائن وتحديث حالة التسليم والإرجاع بدقة.
                 </span>
               </span>
             </label>
@@ -1047,18 +1197,23 @@ const AgencyFleetManager: React.FC<{
   agency: AgencyProfile;
   catalog: CatalogCar[];
   cars: CarOffer[];
+  marketPool: CarOffer[];
+  settings: PlatformSettings;
   bookings: AgencyBookingRecord[];
   onRefresh: () => void;
   sectionTitle?: string;
   sectionSubtitle?: string;
 }> = ({
   creds,
+  agency,
   catalog,
   cars,
+  marketPool,
+  settings,
   bookings,
   onRefresh,
-  sectionTitle = 'أسطول السيارات الاقتصادية',
-  sectionSubtitle = 'اختر سياراتك من الكتالوج المركزي وحدد السعر اليومي بحرية (بدون ضمانة مالية)',
+  sectionTitle = 'أسطول السيارات',
+  sectionSubtitle = 'اختر سياراتك من الكتالوج وحدد السعر اليومي ومستوى الضمانة المالية لكل سيارة بحرية',
 }) => {
   const [showAddModal, setShowAddModal] = useState(false);
   const [addStep, setAddStep] = useState<'select' | 'configure'>('select');
@@ -1084,12 +1239,17 @@ const AgencyFleetManager: React.FC<{
   const [modelYear, setModelYear] = useState<number>(2025);
   const [color, setColor] = useState<string>('');
   const [dailyPrice, setDailyPrice] = useState<string>('');
+  const availableDepositTiers = useMemo(() => getAvailableDepositTiers(settings), [settings]);
+  const [selectedDeposit, setSelectedDeposit] = useState<number>(
+    availableDepositTiers[0]?.amount ?? 0,
+  );
   const [saving, setSaving] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   // Inline editing & delete state
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [priceDraft, setPriceDraft] = useState<number>(280);
+  const [depositDraft, setDepositDraft] = useState<number>(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyCarId, setBusyCarId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -1106,16 +1266,24 @@ const AgencyFleetManager: React.FC<{
     });
   }, [catalog, selectedBrand, catalogSearch]);
 
-  // Match active bookings (payment_uploaded / payment_verified / car_delivered) 1-to-1 to fleet cars
+  // Match active bookings 1-to-1 to fleet cars
   const activeBookingByCarId = useMemo(() => {
     const map = new Map<string, AgencyBookingRecord>();
     const now = Date.now();
+    const activeStatuses = [
+      'payment_uploaded',
+      'payment_verified',
+      'confirmed',
+      'ready_for_pickup',
+      'car_delivered',
+      'rental_in_progress',
+    ];
     const activeList = bookings.filter((b) => {
-      if (!['payment_uploaded', 'payment_verified', 'car_delivered'].includes(b.status)) {
+      if (!activeStatuses.includes(b.status)) {
         return false;
       }
       if (b.agency_ack_status === 'unavailable' || b.dispute_flag) return false;
-      if (b.status === 'car_delivered') return true;
+      if (b.status === 'car_delivered' || b.status === 'rental_in_progress') return true;
       const startMs = new Date(b.delivery_at).getTime();
       if (Number.isNaN(startMs)) return true;
       const endMs = startMs + Math.max(1, b.days) * 24 * 60 * 60 * 1000;
@@ -1124,12 +1292,14 @@ const AgencyFleetManager: React.FC<{
 
     const usedBookingIds = new Set<string>();
     for (const car of cars) {
-      const carKey = `${car.brand} ${car.model}`.trim().toLowerCase();
-      const matched = activeList.find((b) => {
-        if (usedBookingIds.has(b.id)) return false;
-        const bKey = `${b.car_brand || ''} ${b.car_model || ''}`.trim().toLowerCase();
-        return bKey && bKey === carKey;
-      });
+      const matched =
+        activeList.find((b) => !usedBookingIds.has(b.id) && b.agency_car_id === car.id) ||
+        activeList.find((b) => {
+          if (usedBookingIds.has(b.id)) return false;
+          const carKey = `${car.brand} ${car.model}`.trim().toLowerCase();
+          const bKey = `${b.car_brand || ''} ${b.car_model || ''}`.trim().toLowerCase();
+          return Boolean(bKey && bKey === carKey);
+        });
       if (matched) {
         usedBookingIds.add(matched.id);
         map.set(car.id, matched);
@@ -1154,6 +1324,7 @@ const AgencyFleetManager: React.FC<{
     setSelectedBrand('all');
     setSelectedModel(null);
     setDailyPrice('');
+    setSelectedDeposit(availableDepositTiers[0]?.amount ?? 0);
     setColor('');
     setAddStep('select');
     setShowAddModal(true);
@@ -1178,6 +1349,12 @@ const AgencyFleetManager: React.FC<{
       return;
     }
 
+    const depositCheck = validateDepositAmount(selectedDeposit, settings);
+    if (!depositCheck.valid) {
+      setErrMsg(depositCheck.error || 'قيمة الضمانة المالية غير معتمدة.');
+      return;
+    }
+
     setSaving(true);
     setErrMsg(null);
 
@@ -1187,7 +1364,7 @@ const AgencyFleetManager: React.FC<{
           selectedModel.id,
         );
 
-      const { error } = await supabase.rpc('agency_add_catalog_car', {
+      const basePayload = {
         p_agency_id: creds.agencyId,
         p_pin: creds.pin,
         p_catalog_id: isUuid ? selectedModel.id : null,
@@ -1200,7 +1377,17 @@ const AgencyFleetManager: React.FC<{
         p_model_year: modelYear || 2025,
         p_seats: selectedModel.seats || 5,
         p_color: color.trim() || null,
+      };
+
+      let { error } = await supabase.rpc('agency_add_catalog_car', {
+        ...basePayload,
+        p_deposit_amount: selectedDeposit,
       });
+
+      if (error && /p_deposit_amount|function .* does not exist/i.test(error.message)) {
+        const retry = await supabase.rpc('agency_add_catalog_car', basePayload);
+        error = retry.error;
+      }
 
       if (error) throw new Error(error.message);
 
@@ -1238,15 +1425,32 @@ const AgencyFleetManager: React.FC<{
       setActionError('يرجى إدخال سعر يومي أكبر من 0 درهم.');
       return;
     }
+    const depositCheck = validateDepositAmount(depositDraft, settings);
+    if (!depositCheck.valid) {
+      setActionError(depositCheck.error || 'قيمة الضمانة المالية غير معتمدة.');
+      return;
+    }
+
     setBusyCarId(carId);
     setActionError(null);
-    const { error } = await supabase.rpc('agency_update_car', {
+    let { error } = await supabase.rpc('agency_update_car', {
       p_agency_id: creds.agencyId,
       p_pin: creds.pin,
       p_car_id: carId,
       p_daily_price: priceDraft,
       p_status: null,
+      p_deposit_amount: depositDraft,
     });
+    if (error && /p_deposit_amount|function .* does not exist/i.test(error.message)) {
+      const retry = await supabase.rpc('agency_update_car', {
+        p_agency_id: creds.agencyId,
+        p_pin: creds.pin,
+        p_car_id: carId,
+        p_daily_price: priceDraft,
+        p_status: null,
+      });
+      error = retry.error;
+    }
     if (error) {
       setActionError(error.message);
     } else {
@@ -1272,6 +1476,21 @@ const AgencyFleetManager: React.FC<{
     }
     setBusyCarId(null);
   };
+
+  const modalPriceBenchmark = useMemo(() => {
+    const parsed = Number(dailyPrice);
+    if (!selectedModel || !parsed || parsed <= 0) return null;
+    return computePriceBenchmark(
+      {
+        brand: selectedModel.brand,
+        model: selectedModel.model,
+        city: agency.city,
+        daily_price: parsed,
+      },
+      marketPool,
+      settings,
+    );
+  }, [selectedModel, dailyPrice, agency.city, marketPool, settings]);
 
   const bookedCount = activeBookingByCarId.size;
   const freeAvailableCount = cars.filter(
@@ -1445,23 +1664,36 @@ const AgencyFleetManager: React.FC<{
 
                     {activeBooking && (
                       <div className="rounded-lg bg-[var(--karya-action-soft)] border border-[var(--karya-action)]/20 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--karya-primary)] flex items-center justify-between gap-2">
-                        <span>
-                          {activeBooking.status === 'car_delivered'
-                            ? 'تم تسليمها للعميل'
-                            : activeBooking.status === 'payment_verified'
-                              ? 'حجز مؤكد'
-                              : 'بانتظار التأكيد'}
-                        </span>
+                        <span>{getBookingStatusLabelAr(activeBooking.status)}</span>
                         <span className="font-mono-tabular font-extrabold text-[var(--karya-action)]">
                           {activeBooking.booking_code}
                         </span>
                       </div>
                     )}
 
+                    {/* Financial Guarantee badge per car */}
+                    {(() => {
+                      const depAmt = Number(car.deposit_amount ?? 0);
+                      const tier = getDepositTierInfo(depAmt);
+                      const isZero = depAmt === 0 && settings.allow_zero_deposit;
+                      return (
+                        <div
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold flex items-center justify-between gap-2 ${
+                            isZero
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-[var(--karya-bg)] border-[var(--karya-border)] text-[var(--karya-primary)]'
+                          }`}
+                        >
+                          <span>الضمانة المالية: {tier.titleAr}</span>
+                          <span className="font-mono-tabular font-extrabold">{tier.amount} DH</span>
+                        </div>
+                      );
+                    })()}
+
                     {isEditingPrice ? (
-                      <div className="space-y-1.5">
+                      <div className="space-y-2 rounded-xl border border-[var(--karya-action)]/30 bg-[var(--karya-bg)] p-2.5">
                         <div className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
-                          السعر اليومي
+                          تعديل السعر اليومي والضمانة المالية
                         </div>
                         <div className="flex items-center gap-1.5">
                           <input
@@ -1470,7 +1702,7 @@ const AgencyFleetManager: React.FC<{
                             aria-label="السعر اليومي"
                             value={priceDraft}
                             onChange={(e) => setPriceDraft(Number(e.target.value))}
-                            className="w-28 rounded-lg border border-[var(--karya-action)] px-2.5 py-1 text-sm font-mono-tabular text-[var(--karya-text)] focus:outline-none"
+                            className="w-28 rounded-lg border border-[var(--karya-action)] bg-white px-2.5 py-1 text-sm font-mono-tabular text-[var(--karya-text)] focus:outline-none"
                           />
                           <span className="text-xs text-[var(--karya-text-muted)]">DH</span>
                           <button
@@ -1478,19 +1710,59 @@ const AgencyFleetManager: React.FC<{
                             disabled={isBusy}
                             onClick={() => handleSavePrice(car.id)}
                             className="p-1.5 rounded-lg bg-[var(--karya-action)] text-white hover:bg-[var(--karya-action-hover)]"
-                            aria-label="حفظ السعر اليومي"
+                            aria-label="حفظ التعديلات"
                           >
                             <Check className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
                             onClick={() => setEditingPriceId(null)}
-                            className="p-1.5 rounded-lg bg-[var(--karya-bg)] text-[var(--karya-text-muted)] hover:bg-[var(--karya-border)]"
+                            className="p-1.5 rounded-lg bg-white border border-[var(--karya-border)] text-[var(--karya-text-muted)] hover:bg-[var(--karya-surface-muted)]"
                             aria-label="إلغاء"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
                         </div>
+
+                        <div className="grid grid-cols-2 gap-1">
+                          {availableDepositTiers.map((tier) => (
+                            <button
+                              key={tier.amount}
+                              type="button"
+                              onClick={() => setDepositDraft(tier.amount)}
+                              className={`px-2 py-1 rounded-md text-[10px] font-bold border transition-colors text-right ${
+                                depositDraft === tier.amount
+                                  ? 'border-[var(--karya-action)] bg-[var(--karya-action-soft)] text-[var(--karya-primary)]'
+                                  : 'border-[var(--karya-border)] bg-white text-[var(--karya-text-muted)]'
+                              }`}
+                            >
+                              {tier.amount === 0 ? 'بدون ضمانة (0)' : `${tier.amount} درهم`}
+                            </button>
+                          ))}
+                        </div>
+
+                        {(() => {
+                          const bench = computePriceBenchmark(
+                            {
+                              id: car.id,
+                              brand: car.brand,
+                              model: car.model,
+                              city: car.city,
+                              daily_price: priceDraft,
+                            },
+                            marketPool,
+                            settings,
+                          );
+                          if (bench.tier === 'high' && bench.agencyWarning) {
+                            return (
+                              <div className="rounded-lg bg-amber-50 border border-amber-200 px-2 py-1.5 text-[10px] font-semibold text-amber-900">
+                                {bench.agencyWarning}
+                              </div>
+                            );
+                          }
+                          return null;
+                        })()}
+
                         <div className="text-[11px] font-semibold text-[var(--karya-action)] font-mono-tabular">
                           مستحقات الوكالة (90%): {formatDH(Math.max(0, priceDraft || 0) * 0.9)} / يوم
                         </div>
@@ -1511,11 +1783,12 @@ const AgencyFleetManager: React.FC<{
                             onClick={() => {
                               setEditingPriceId(car.id);
                               setPriceDraft(car.daily_price);
+                              setDepositDraft(Number(car.deposit_amount ?? 0));
                             }}
                             className="text-xs font-semibold text-[var(--karya-text-muted)] hover:text-[var(--karya-action)] inline-flex items-center gap-1 transition-colors mt-0.5"
                           >
                             <Pencil className="w-3 h-3" />
-                            <span>تعديل السعر</span>
+                            <span>تعديل السعر والضمانة</span>
                           </button>
                         </div>
                         <div className="text-[11px] font-semibold text-[var(--karya-action)] font-mono-tabular">
@@ -1753,7 +2026,7 @@ const AgencyFleetManager: React.FC<{
                             {selectedModel.brand} {selectedModel.model}
                           </div>
                           <div className="text-xs text-[var(--karya-text-muted)]">
-                            {selectedModel.category} · {selectedModel.seats} مقاعد · بدون ضمانة مالية
+                            {selectedModel.category} · {selectedModel.seats} مقاعد · الضمانة المختارة: {getDepositTierInfo(selectedDeposit).titleAr}
                           </div>
                         </div>
                       </div>
@@ -1767,7 +2040,7 @@ const AgencyFleetManager: React.FC<{
                       </button>
                     </div>
 
-                    {/* Daily Price + Quick Chips */}
+                    {/* Daily Price + Quick Chips + Smart Price Alert */}
                     <div className="space-y-2.5">
                       <label
                         htmlFor="modal-daily-price"
@@ -1776,7 +2049,7 @@ const AgencyFleetManager: React.FC<{
                         السعر اليومي (بالدرهم)
                       </label>
                       <div className="grid grid-cols-3 gap-2">
-                        {[250, 300, 350, 400, 450, 500].map((preset) => (
+                        {[200, 250, 300, 350, 400, 450].map((preset) => (
                           <button
                             key={preset}
                             type="button"
@@ -1801,6 +2074,84 @@ const AgencyFleetManager: React.FC<{
                         onChange={(e) => setDailyPrice(e.target.value)}
                         className="w-full min-h-[46px] rounded-lg border border-[var(--karya-border)] bg-white px-3.5 py-2 text-sm sm:text-base font-mono-tabular font-extrabold text-[var(--karya-primary)] placeholder:text-xs placeholder:font-sans placeholder:font-normal placeholder:text-[var(--karya-text-muted)] focus:border-[var(--karya-action)] focus:outline-none"
                       />
+
+                      {modalPriceBenchmark && modalPriceBenchmark.tier !== 'insufficient_data' && (modalPriceBenchmark.agencyWarning || modalPriceBenchmark.customerLabel) && (
+                        <div
+                          className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2 ${
+                            modalPriceBenchmark.tier === 'high'
+                              ? 'bg-amber-50 border-amber-200 text-amber-900'
+                              : modalPriceBenchmark.tier === 'competitive'
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                : 'bg-[var(--karya-bg)] border-[var(--karya-border)] text-[var(--karya-text-muted)]'
+                          }`}
+                        >
+                          <TrendingUp className="w-4 h-4 shrink-0 mt-0.5" />
+                          <span>
+                            {modalPriceBenchmark.agencyWarning ||
+                              `${modalPriceBenchmark.customerLabel} (متوسط السوق: ${modalPriceBenchmark.medianPrice} درهم/يوم)`}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Financial Guarantee Tier Picker (0 / 1000 / 2000 / max 3000 DH) */}
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs sm:text-sm font-extrabold text-[var(--karya-primary)]">
+                          سياسة الضمانة المالية لهذه السيارة
+                        </span>
+                        <span className="text-[11px] font-bold text-[var(--karya-text-muted)] font-mono-tabular">
+                          الحد الأقصى المعتمد: {settings.max_deposit_amount} DH
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {availableDepositTiers.map((tier) => {
+                          const isActive = selectedDeposit === tier.amount;
+                          return (
+                            <button
+                              key={tier.amount}
+                              type="button"
+                              onClick={() => setSelectedDeposit(tier.amount)}
+                              className={`text-right rounded-xl border p-3 transition-all flex items-center justify-between gap-2 ${
+                                isActive
+                                  ? 'border-[var(--karya-action)] bg-[var(--karya-action-soft)] ring-1 ring-[var(--karya-action)]/30'
+                                  : 'border-[var(--karya-border)] bg-[var(--karya-bg)] hover:border-[var(--karya-action)]/45'
+                              }`}
+                            >
+                              <div>
+                                <div className="text-xs font-extrabold text-[var(--karya-primary)]">
+                                  {tier.titleAr}
+                                </div>
+                                <div className="text-[11px] text-[var(--karya-text-muted)] mt-0.5">
+                                  {tier.amount === 0
+                                    ? 'تظهر بشارة واضحة للعملاء الباحثين عن كراء مرن'
+                                    : 'يُؤدى عند الاستلام ويُسترجع عند الإرجاع السليم'}
+                                </div>
+                              </div>
+                              <span className="font-mono-tabular text-xs font-extrabold text-[var(--karya-action)] shrink-0">
+                                {tier.amount} DH
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Smart non-mandatory commercial advisory */}
+                      <div className="rounded-xl bg-[var(--karya-accent-soft)]/50 border border-[var(--karya-accent)]/35 p-3.5 space-y-2 text-xs text-[var(--karya-primary)]">
+                        <div className="flex items-center gap-2">
+                          <Lightbulb className="w-4 h-4 text-[var(--karya-accent)] shrink-0" />
+                          <p className="font-extrabold">{AGENCY_DEPOSIT_TIP_PRIMARY}</p>
+                        </div>
+                        <ul className="space-y-1.5 pr-6 list-disc text-[11.5px] leading-relaxed text-[var(--karya-text)]">
+                          {AGENCY_DEPOSIT_TIPS.map((tip) => (
+                            <li key={tip}>{tip}</li>
+                          ))}
+                        </ul>
+                        <p className="text-[11px] text-[var(--karya-text-muted)] pr-6 font-medium pt-0.5 border-t border-[var(--karya-accent)]/20">
+                          {AGENCY_DEPOSIT_TIP_SECONDARY} · سياسة المنصة: {settings.cheque_policy_note}
+                        </p>
+                      </div>
                     </div>
 
                     {/* Fuel & Transmission Segmented Controls + Year & Color */}
@@ -1917,18 +2268,20 @@ const AgencyFleetManager: React.FC<{
                         </div>
                         <div>
                           <div className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
-                            مبلغ تأكيد الحجز للمنصة (3 أيام — 10%)
+                            الضمانة المالية المختارة
                           </div>
                           <div className="text-sm font-bold text-[var(--karya-text)] font-mono-tabular mt-0.5">
-                            {formatDH(Math.max(0, Number(dailyPrice) || 0) * 3 * 0.1)}
+                            {selectedDeposit === 0
+                              ? 'الكراء بدون ضمانة مالية (0 درهم)'
+                              : formatDH(selectedDeposit)}
                           </div>
                         </div>
                       </div>
                       <div className="flex items-start gap-2 pt-2 border-t border-[var(--karya-border)] text-xs text-[var(--karya-text-muted)] leading-relaxed">
                         <TrendingUp className="w-4 h-4 text-[var(--karya-accent)] shrink-0 mt-0.5" />
                         <span>
-                          <strong className="text-[var(--karya-text)]">بدون ضمانة مالية:</strong>{' '}
-                          حدد السعر اليومي بحرية بما يغطي التأمين ومصاريف التشغيل ويضمن مستحقات الوكالة المناسبة عند التسليم.
+                          <strong className="text-[var(--karya-text)]">مرونة كاملة في العرض:</strong>{' '}
+                          يمكنك تعديل السعر اليومي أو مستوى الضمانة المالية لهذه السيارة في أي وقت من لوحة الأسطول.
                         </span>
                       </div>
                     </div>
@@ -2018,24 +2371,75 @@ const AgencyFleetManager: React.FC<{
 const AgencyBookingsManager: React.FC<{
   creds: StoredAgencySession;
   bookings: AgencyBookingRecord[];
+  settings: PlatformSettings;
   onRefresh: () => void;
   title?: string;
-}> = ({ creds, bookings, onRefresh, title = 'الحجوزات والطلبات الواردة' }) => {
+}> = ({ creds, bookings, settings, onRefresh, title = 'الحجوزات والطلبات الواردة' }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'prealert' | 'verified' | 'closed'>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [disputeOpenId, setDisputeOpenId] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
+  const [handoverModal, setHandoverModal] = useState<{
+    booking: AgencyBookingRecord;
+    mode: 'deliver' | 'return';
+  } | null>(null);
+  const [odometerKm, setOdometerKm] = useState('');
+  const [fuelLevel, setFuelLevel] = useState<'1/4' | '1/2' | '3/4' | '4/4'>('4/4');
+  const [checklistNotes, setChecklistNotes] = useState('');
+
+  const minLicenseLabel =
+    settings.min_license_years === 2
+      ? 'سنتين'
+      : settings.min_license_years === 1
+        ? 'سنة واحدة'
+        : `${settings.min_license_years} سنوات`;
+
+  const preAlertCount = bookings.filter(
+    (b) => b.status === 'pending_payment' || b.status === 'payment_uploaded',
+  ).length;
+  const activeCount = bookings.filter((b) =>
+    [
+      'payment_verified',
+      'confirmed',
+      'ready_for_pickup',
+      'car_delivered',
+      'rental_in_progress',
+    ].includes(b.status),
+  ).length;
+  const closedCount = bookings.filter((b) =>
+    ['returned', 'completed', 'refund_requested', 'refunded', 'cancelled', 'rejected', 'disputed'].includes(
+      b.status,
+    ),
+  ).length;
 
   const filteredBookings = useMemo(() => {
     if (statusFilter === 'prealert') {
-      return bookings.filter((b) => b.status === 'payment_uploaded');
+      return bookings.filter(
+        (b) => b.status === 'pending_payment' || b.status === 'payment_uploaded',
+      );
     }
     if (statusFilter === 'verified') {
-      return bookings.filter((b) => b.status === 'payment_verified');
+      return bookings.filter((b) =>
+        [
+          'payment_verified',
+          'confirmed',
+          'ready_for_pickup',
+          'car_delivered',
+          'rental_in_progress',
+        ].includes(b.status),
+      );
     }
     if (statusFilter === 'closed') {
       return bookings.filter((b) =>
-        ['car_delivered', 'completed', 'refund_requested', 'refunded', 'cancelled'].includes(b.status),
+        [
+          'returned',
+          'completed',
+          'refund_requested',
+          'refunded',
+          'cancelled',
+          'rejected',
+          'disputed',
+        ].includes(b.status),
       );
     }
     return bookings;
@@ -2059,19 +2463,90 @@ const AgencyBookingsManager: React.FC<{
     onRefresh();
   };
 
-  const handleDeliverCar = async (bookingId: string) => {
+  const handleLifecycleRpc = async (
+    rpcName: string,
+    bookingId: string,
+    extraParams?: Record<string, unknown>,
+  ) => {
     setBusyId(bookingId);
     setActionErr(null);
-    const { error } = await supabase.rpc('agency_confirm_car_delivery', {
+    const { error } = await supabase.rpc(rpcName, {
       p_agency_id: creds.agencyId,
       p_pin: creds.pin,
       p_booking_id: bookingId,
+      ...(extraParams || {}),
     });
     setBusyId(null);
     if (error) {
       setActionErr(error.message);
-      return;
+      return false;
     }
+    onRefresh();
+    return true;
+  };
+
+  const openHandoverModal = (booking: AgencyBookingRecord, mode: 'deliver' | 'return') => {
+    const existing = mode === 'deliver' ? booking.delivery_checklist : booking.return_checklist;
+    setOdometerKm(existing?.odometerKm || '');
+    setFuelLevel(
+      (existing?.fuelLevel as '1/4' | '1/2' | '3/4' | '4/4' | undefined) || '4/4',
+    );
+    setChecklistNotes(existing?.notes || '');
+    setHandoverModal({ booking, mode });
+  };
+
+  const handleSubmitHandoverModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!handoverModal) return;
+
+    const checklist: HandoverChecklistSnapshot = {
+      checkedIds: [],
+      odometerKm: odometerKm.trim(),
+      fuelLevel,
+      notes: checklistNotes.trim(),
+      recordedBy: 'agency',
+      recordedAt: new Date().toISOString(),
+    };
+
+    const { booking, mode } = handoverModal;
+    setBusyId(booking.id);
+    setActionErr(null);
+
+    if (mode === 'deliver') {
+      let { error } = await supabase.rpc('agency_confirm_car_delivery', {
+        p_agency_id: creds.agencyId,
+        p_pin: creds.pin,
+        p_booking_id: booking.id,
+        p_checklist: checklist,
+      });
+      if (error && /p_checklist|function .* does not exist/i.test(error.message)) {
+        const retry = await supabase.rpc('agency_confirm_car_delivery', {
+          p_agency_id: creds.agencyId,
+          p_pin: creds.pin,
+          p_booking_id: booking.id,
+        });
+        error = retry.error;
+      }
+      setBusyId(null);
+      if (error) {
+        setActionErr(error.message);
+        return;
+      }
+    } else {
+      const { error } = await supabase.rpc('agency_confirm_car_return', {
+        p_agency_id: creds.agencyId,
+        p_pin: creds.pin,
+        p_booking_id: booking.id,
+        p_checklist: checklist,
+      });
+      setBusyId(null);
+      if (error) {
+        setActionErr(error.message);
+        return;
+      }
+    }
+
+    setHandoverModal(null);
     onRefresh();
   };
 
@@ -2083,7 +2558,7 @@ const AgencyBookingsManager: React.FC<{
     setActionErr(null);
     const note =
       issueType === 'invalid_license'
-        ? 'رخصة سياقة أقل من 3 سنوات أو بيانات غير مطابقة عند التسليم'
+        ? `رخصة سياقة أقل من ${minLicenseLabel} أو بيانات غير مطابقة عند التسليم`
         : 'تغيب العميل عن موعد استلام السيارة';
     const { error } = await supabase.rpc('agency_report_customer_issue', {
       p_agency_id: creds.agencyId,
@@ -2107,7 +2582,7 @@ const AgencyBookingsManager: React.FC<{
         <div>
           <h2 className="text-lg sm:text-xl font-extrabold text-[var(--karya-primary)]">{title}</h2>
           <p className="text-xs text-[var(--karya-text-muted)] mt-0.5">
-            تُحجب بيانات العميل أثناء مراجعة الوصل وتُكشف فور تأكيد الدفع · تستلم 90% عند التسليم (بدون ضمانة مالية)
+            تُحجب بيانات العميل قبل التحقق من الدفع وبعد إغلاق الحجز لحماية الخصوصية · تستلم 90% عند التسليم
           </p>
         </div>
 
@@ -2126,18 +2601,9 @@ const AgencyBookingsManager: React.FC<{
           {(
             [
               { key: 'all', label: `الكل (${bookings.length})` },
-              {
-                key: 'prealert',
-                label: `بانتظار التأكيد (${bookings.filter((b) => b.status === 'payment_uploaded').length})`,
-              },
-              {
-                key: 'verified',
-                label: `جاهز للتسليم (${bookings.filter((b) => b.status === 'payment_verified').length})`,
-              },
-              {
-                key: 'closed',
-                label: `مكتمل / ملغى (${bookings.filter((b) => ['car_delivered', 'completed', 'refund_requested', 'refunded', 'cancelled'].includes(b.status)).length})`,
-              },
+              { key: 'prealert', label: `بانتظار التأكيد (${preAlertCount})` },
+              { key: 'verified', label: `نشط وجاري التسليم (${activeCount})` },
+              { key: 'closed', label: `مكتمل / مرفوض / ملغى (${closedCount})` },
             ] as const
           ).map((f) => (
             <button
@@ -2168,13 +2634,15 @@ const AgencyBookingsManager: React.FC<{
         </div>
       ) : (
         <div className="space-y-4">
-          {filteredBookings.map((b) => {
-            const isMaskedPreAlert = b.status === 'payment_uploaded';
-            const isMaskedClosed = ['refund_requested', 'refunded', 'cancelled'].includes(b.status);
-            const hidePii = isMaskedPreAlert || isMaskedClosed;
+          {filteredBookings.map((rawBooking) => {
+            const b = sanitizeAgencyBookingPii(rawBooking, creds.agencyId);
+            const canViewPii = canAgencyViewCustomerPii(b.status, b.agency_id, creds.agencyId);
+            const isMaskedPreAlert =
+              b.status === 'pending_payment' || b.status === 'payment_uploaded';
             const hasUrgentAlert =
               Boolean(b.dispute_flag) || b.agency_ack_status === 'unavailable';
             const isMissedPickup = b.dispute_flag === 'customer_no_show';
+            const depositTier = getDepositTierInfo(Number(b.deposit_amount ?? 0));
 
             const formattedDelivery = (() => {
               const dt = new Date(b.delivery_at);
@@ -2199,7 +2667,6 @@ const AgencyBookingsManager: React.FC<{
                       : 'border border-[var(--karya-border)] shadow-xs hover:border-[var(--karya-primary)]/30'
                 }`}
               >
-                {/* Striking Red Alert Banner for Missed Pickup / Urgent Disputes */}
                 {hasUrgentAlert && (
                   <div className="bg-red-600 text-white px-4 py-2 flex items-center justify-between gap-2 text-xs font-extrabold">
                     <span className="flex items-center gap-2">
@@ -2208,7 +2675,7 @@ const AgencyBookingsManager: React.FC<{
                         {isMissedPickup
                           ? 'تنبيه عاجل: تغيب العميل عن موعد استلام السيارة'
                           : b.dispute_flag === 'invalid_license'
-                            ? 'تنبيه عاجل: رخصة العميل غير مطابقة (أقل من 3 سنوات)'
+                            ? `تنبيه عاجل: رخصة العميل غير مطابقة (أقل من ${minLicenseLabel})`
                             : 'السيارة غير متاحة — بانتظار التحويل'}
                       </span>
                     </span>
@@ -2219,7 +2686,7 @@ const AgencyBookingsManager: React.FC<{
                 )}
 
                 <div className="p-4 sm:p-5 space-y-4">
-                  {/* TOP CRITICAL INFO BAR: Car + Delivery Time + 90% Payout */}
+                  {/* TOP CRITICAL INFO BAR */}
                   <div className="flex flex-wrap items-start justify-between gap-3 pb-3.5 border-b border-[var(--karya-border)]">
                     <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
@@ -2241,30 +2708,22 @@ const AgencyBookingsManager: React.FC<{
                         <span className="text-[var(--karya-border)]">·</span>
                         <span>{b.days} أيام</span>
                         <span className="text-[var(--karya-border)]">·</span>
-                        {isMaskedPreAlert ? (
-                          <span className="inline-flex items-center gap-1 text-amber-800 font-bold">
-                            <Clock className="w-3.5 h-3.5 text-amber-600" />
-                            <span>بانتظار تأكيد التوفر</span>
-                          </span>
-                        ) : b.status === 'payment_verified' ? (
-                          <span className="inline-flex items-center gap-1 text-emerald-700 font-extrabold">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>دفع مؤكد — جاهز للتسليم</span>
-                          </span>
-                        ) : b.status === 'car_delivered' || b.status === 'completed' ? (
-                          <span className="inline-flex items-center gap-1 text-[var(--karya-primary)] font-bold">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>تم تسليم السيارة</span>
-                          </span>
-                        ) : b.status === 'refund_requested' ? (
-                          <span className="text-red-700 font-bold">طلب استرجاع</span>
-                        ) : (
-                          <span className="text-[var(--karya-text-muted)] font-semibold">ملغى / مسترجع</span>
-                        )}
+                        <span className="font-bold text-[var(--karya-primary)]">
+                          {getBookingStatusLabelAr(b.status)}
+                        </span>
+                        <span className="text-[var(--karya-border)]">·</span>
+                        <span
+                          className={`font-bold px-2 py-0.5 rounded-md border ${
+                            Number(b.deposit_amount ?? 0) === 0
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-[var(--karya-bg)] border-[var(--karya-border)] text-[var(--karya-primary)]'
+                          }`}
+                        >
+                          الضمانة المالية: {depositTier.shortLabelAr}
+                        </span>
                       </div>
                     </div>
 
-                    {/* Prominent Payout at Pickup */}
                     <div className="rounded-xl bg-[var(--karya-bg)] border border-[var(--karya-border)] px-3.5 py-2 text-right sm:text-left shrink-0">
                       <div className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
                         مستحقات الوكالة (90%)
@@ -2275,14 +2734,14 @@ const AgencyBookingsManager: React.FC<{
                     </div>
                   </div>
 
-                  {/* Customer Info / PII Privacy Mask */}
-                  {hidePii ? (
+                  {/* Customer Info / Strict PII Privacy Mask */}
+                  {!canViewPii ? (
                     <div className="rounded-xl bg-amber-50/70 border border-amber-200 px-3.5 py-2.5 text-xs text-[var(--karya-text)] flex items-center gap-2">
                       <Lock className="w-4 h-4 text-amber-700 shrink-0" />
                       <span>
                         {isMaskedPreAlert
-                          ? 'بيانات العميل محجوبة مؤقتاً لحين تأكيد الإدارة لوصل تأكيد الحجز وتُكشف فور الاعتماد. يرجى تأكيد توفر السيارة الآن.'
-                          : 'تم إغلاق أو إلغاء هذا الطلب ولا تظهر بيانات العميل الشخصية.'}
+                          ? 'بيانات الاتصال الشخصية للعميل محجوبة مؤقتاً حتى اعتماد الدفع، وتُكشف للوكالة المسؤولة فقط أثناء مرحلة التسليم النشط.'
+                          : 'تم إرجاع السيارة أو إغلاق/إلغاء هذا الطلب — تُحجب بيانات الاتصال الشخصية بعد انتهاء الحجز حمايةً لخصوصية العميل.'}
                       </span>
                     </div>
                   ) : (
@@ -2302,7 +2761,10 @@ const AgencyBookingsManager: React.FC<{
                         </a>
                       </div>
                       <div>
-                        البطاقة الوطنية: <span className="font-mono font-semibold text-[var(--karya-primary)]">{b.customer_cin}</span>
+                        البطاقة الوطنية:{' '}
+                        <span className="font-mono font-semibold text-[var(--karya-primary)]">
+                          {b.customer_cin}
+                        </span>
                       </div>
                       {b.customer_license_number && (
                         <div>
@@ -2321,19 +2783,63 @@ const AgencyBookingsManager: React.FC<{
                     </div>
                   )}
 
-                  {/* DISTINCT ACTION AREA */}
-                  {isMaskedPreAlert && (
-                    <div className="pt-1">
+                  {/* Recorded Handover / Return Checklists */}
+                  {(b.delivery_checklist || b.return_checklist) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                      {b.delivery_checklist && (
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-1">
+                          <div className="font-extrabold text-emerald-900 flex items-center gap-1.5">
+                            <ClipboardCheck className="w-3.5 h-3.5" />
+                            <span>محضر تسليم السيارة</span>
+                          </div>
+                          <div className="text-[var(--karya-text)]">
+                            الوقود: <strong>{b.delivery_checklist.fuelLevel || '—'}</strong>
+                            {b.delivery_checklist.odometerKm && (
+                              <> · العداد: {b.delivery_checklist.odometerKm} km</>
+                            )}
+                          </div>
+                          {b.delivery_checklist.notes && (
+                            <div className="text-[11px] text-[var(--karya-text-muted)]">
+                              {b.delivery_checklist.notes}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {b.return_checklist && (
+                        <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3 space-y-1">
+                          <div className="font-extrabold text-[var(--karya-primary)] flex items-center gap-1.5">
+                            <ClipboardCheck className="w-3.5 h-3.5 text-[var(--karya-action)]" />
+                            <span>محضر إرجاع السيارة</span>
+                          </div>
+                          <div className="text-[var(--karya-text)]">
+                            الوقود: <strong>{b.return_checklist.fuelLevel || '—'}</strong>
+                            {b.return_checklist.odometerKm && (
+                              <> · العداد: {b.return_checklist.odometerKm} km</>
+                            )}
+                          </div>
+                          {b.return_checklist.notes && (
+                            <div className="text-[11px] text-[var(--karya-text-muted)]">
+                              {b.return_checklist.notes}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* DISTINCT LIFECYCLE ACTION AREA */}
+                  {b.status === 'payment_uploaded' && (
+                    <div className="pt-1 space-y-2">
                       {b.agency_ack_status === 'available' ? (
                         <div className="text-xs font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2.5 text-center">
-                          أكدتَ توفر السيارة — بانتظار اعتماد الإدارة لوصل العميل
+                          أكدتَ توفر السيارة — بانتظار اعتماد الإدارة لوصل التسبيق
                         </div>
                       ) : b.agency_ack_status === 'unavailable' ? (
                         <div className="text-xs font-extrabold text-red-700 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5 text-center">
                           أبلغتَ بعدم التوفر — سيتم تحويل الطلب لوكالة أخرى
                         </div>
                       ) : (
-                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                           <button
                             type="button"
                             disabled={busyId === b.id}
@@ -2352,27 +2858,58 @@ const AgencyBookingsManager: React.FC<{
                             <Ban className="w-4 h-4" />
                             <span>غير متاحة</span>
                           </button>
+                          <button
+                            type="button"
+                            disabled={busyId === b.id}
+                            onClick={() => handleLifecycleRpc('agency_reject_booking', b.id)}
+                            className="min-h-[46px] rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] hover:bg-red-50 disabled:opacity-60 text-[var(--karya-text-muted)] hover:text-red-700 px-4 py-2.5 text-xs font-bold transition-colors"
+                          >
+                            اعتذار / رفض
+                          </button>
                         </div>
                       )}
                     </div>
                   )}
 
-                  {b.status === 'payment_verified' && (
+                  {(b.status === 'payment_verified' ||
+                    b.status === 'confirmed' ||
+                    b.status === 'ready_for_pickup') && (
                     <div className="space-y-2.5 pt-1">
-                      {/* UNMISSABLE HANDOVER CAR BUTTON */}
-                      <button
-                        type="button"
-                        disabled={busyId === b.id}
-                        onClick={() => handleDeliverCar(b.id)}
-                        className="w-full min-h-[50px] rounded-xl bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] active:scale-[0.99] disabled:opacity-60 text-white px-5 py-3 text-sm sm:text-base font-extrabold transition-all flex items-center justify-center gap-2 shadow-xs"
-                      >
-                        {busyId === b.id ? (
-                          <Loader2 className="w-5 h-5 animate-spin" />
-                        ) : (
-                          <CarFront className="w-5 h-5" />
+                      <div className="flex flex-wrap items-center gap-2">
+                        {b.status === 'payment_verified' && (
+                          <button
+                            type="button"
+                            disabled={busyId === b.id}
+                            onClick={() => handleLifecycleRpc('agency_confirm_booking', b.id)}
+                            className="min-h-[44px] rounded-xl border border-[var(--karya-primary)] bg-white hover:bg-[var(--karya-primary-soft)] text-[var(--karya-primary)] px-4 py-2 text-xs sm:text-sm font-extrabold transition-colors"
+                          >
+                            تأكيد الحجز
+                          </button>
                         )}
-                        <span>{busyId === b.id ? 'جاري التأكيد...' : 'تم تسليم السيارة'}</span>
-                      </button>
+                        {(b.status === 'payment_verified' || b.status === 'confirmed') && (
+                          <button
+                            type="button"
+                            disabled={busyId === b.id}
+                            onClick={() => handleLifecycleRpc('agency_mark_ready_for_pickup', b.id)}
+                            className="min-h-[44px] rounded-xl border border-[var(--karya-action)] bg-[var(--karya-action-soft)] hover:bg-[var(--karya-action)]/15 text-[var(--karya-primary)] px-4 py-2 text-xs sm:text-sm font-extrabold transition-colors"
+                          >
+                            جاهزة للاستلام
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busyId === b.id}
+                          onClick={() => openHandoverModal(b, 'deliver')}
+                          className="flex-1 min-h-[48px] rounded-xl bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-60 text-white px-5 py-2.5 text-sm font-extrabold transition-all flex items-center justify-center gap-2 shadow-xs"
+                        >
+                          {busyId === b.id ? (
+                            <Loader2 className="w-5 h-5 animate-spin" />
+                          ) : (
+                            <ClipboardCheck className="w-5 h-5" />
+                          )}
+                          <span>توثيق وتسليم السيارة</span>
+                        </button>
+                      </div>
 
                       {!b.dispute_flag && (
                         <div className="flex justify-center sm:justify-end">
@@ -2392,7 +2929,7 @@ const AgencyBookingsManager: React.FC<{
                                 onClick={() => handleReportIssue(b.id, 'invalid_license')}
                                 className="rounded-lg bg-red-50 border border-red-200 text-red-700 px-3.5 py-2 text-xs font-bold hover:bg-red-100"
                               >
-                                رخصة أقل من 3 سنوات
+                                رخصة أقل من {minLicenseLabel}
                               </button>
                               <button
                                 type="button"
@@ -2416,16 +2953,154 @@ const AgencyBookingsManager: React.FC<{
                     </div>
                   )}
 
-                  {b.status === 'car_delivered' && (
+                  {(b.status === 'car_delivered' || b.status === 'rental_in_progress') && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {b.status === 'car_delivered' && (
+                        <button
+                          type="button"
+                          disabled={busyId === b.id}
+                          onClick={() => handleLifecycleRpc('agency_mark_rental_in_progress', b.id)}
+                          className="min-h-[44px] rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] hover:bg-[var(--karya-surface-muted)] text-[var(--karya-primary)] px-4 py-2 text-xs font-extrabold"
+                        >
+                          تحديث الحالة: الكراء قيد التنفيذ
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busyId === b.id}
+                        onClick={() => openHandoverModal(b, 'return')}
+                        className="flex-1 min-h-[46px] rounded-xl bg-[var(--karya-primary)] hover:bg-[var(--karya-primary-hover)] text-white px-4 py-2.5 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>تأكيد إرجاع السيارة وإغلاق الحجز</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {(b.status === 'returned' || b.status === 'completed') && (
                     <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs font-extrabold text-emerald-800 flex items-center justify-center gap-2">
                       <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      <span>تم تسليم السيارة للعميل بنجاح</span>
+                      <span>تم إرجاع السيارة وإغلاق الحجز بنجاح</span>
                     </div>
                   )}
                 </div>
               </article>
             );
           })}
+        </div>
+      )}
+
+      {/* Handover / Return Checklist Documentation Modal */}
+      {handoverModal && (
+        <div
+          className="fixed inset-0 z-50 bg-[#173B57]/60 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => busyId !== handoverModal.booking.id && setHandoverModal(null)}
+        >
+          <form
+            onSubmit={handleSubmitHandoverModal}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[var(--karya-surface)] w-full sm:max-w-lg rounded-t-2xl sm:rounded-xl border border-[var(--karya-border)] shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--karya-border)] pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-[var(--karya-primary)]">
+                  {handoverModal.mode === 'deliver'
+                    ? 'توثيق تسليم السيارة للعميل'
+                    : 'توثيق إرجاع السيارة وإغلاق الحجز'}
+                </h3>
+                <p className="text-xs text-[var(--karya-text-muted)] mt-0.5 font-mono-tabular">
+                  {handoverModal.booking.booking_code} · {handoverModal.booking.car_brand}{' '}
+                  {handoverModal.booking.car_model}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHandoverModal(null)}
+                aria-label="إغلاق"
+                className="p-1.5 rounded-lg text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                  قراءة العداد بالكيلومتر (اختياري)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="مثال: 45200"
+                  value={odometerKm}
+                  onChange={(e) => setOdometerKm(e.target.value)}
+                  className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] px-3 py-2 text-sm font-mono-tabular focus:border-[var(--karya-action)] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <span className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                  مستوى الوقود عند {handoverModal.mode === 'deliver' ? 'التسليم' : 'الإرجاع'}
+                </span>
+                <div className="grid grid-cols-4 gap-2">
+                  {(['1/4', '1/2', '3/4', '4/4'] as const).map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setFuelLevel(lvl)}
+                      className={`min-h-[38px] rounded-lg border text-xs font-mono-tabular font-bold ${
+                        fuelLevel === lvl
+                          ? 'border-[var(--karya-action)] bg-[var(--karya-action-soft)] text-[var(--karya-primary)]'
+                          : 'border-[var(--karya-border)] bg-[var(--karya-bg)] text-[var(--karya-text-muted)]'
+                      }`}
+                    >
+                      {lvl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                  ملاحظات الحالة والفحص (اختياري)
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder="حالة الهيكل، الوثائق، أو ملاحظات الاتفاق مع العميل..."
+                  value={checklistNotes}
+                  onChange={(e) => setChecklistNotes(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--karya-border)] px-3 py-2 text-xs text-[var(--karya-text)] focus:border-[var(--karya-action)] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--karya-border)]">
+              <button
+                type="button"
+                onClick={() => setHandoverModal(null)}
+                className="min-h-[40px] rounded-lg border border-[var(--karya-border)] px-4 py-2 text-xs font-bold text-[var(--karya-text-muted)]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={busyId === handoverModal.booking.id}
+                className="min-h-[40px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-60 text-white px-5 py-2 text-xs font-extrabold inline-flex items-center gap-1.5"
+              >
+                {busyId === handoverModal.booking.id && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>
+                  {handoverModal.mode === 'deliver'
+                    ? 'حفظ المحضر وتأكيد التسليم'
+                    : 'حفظ المحضر وإغلاق الحجز'}
+                </span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
@@ -2445,6 +3120,7 @@ const AgencyProfileSettings: React.FC<{
   const [name, setName] = useState(agency.name);
   const [phone, setPhone] = useState(agency.phone);
   const [city, setCity] = useState(agency.city);
+  const [additionalTerms, setAdditionalTerms] = useState(agency.additional_terms || '');
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(
     agency.latitude != null && agency.longitude != null
       ? { lat: agency.latitude, lng: agency.longitude }
@@ -2492,7 +3168,7 @@ const AgencyProfileSettings: React.FC<{
     setErrMsg(null);
 
     try {
-      const { data, error } = await supabase.rpc('agency_update_profile', {
+      const basePayload = {
         p_agency_id: creds.agencyId,
         p_pin: creds.pin,
         p_name: name.trim(),
@@ -2500,7 +3176,17 @@ const AgencyProfileSettings: React.FC<{
         p_city: city,
         p_lat: coords?.lat ?? null,
         p_lng: coords?.lng ?? null,
+      };
+      let { data, error } = await supabase.rpc('agency_update_profile', {
+        ...basePayload,
+        p_additional_terms: additionalTerms.trim() || null,
       });
+
+      if (error && /p_additional_terms|function .* does not exist/i.test(error.message)) {
+        const retry = await supabase.rpc('agency_update_profile', basePayload);
+        data = retry.data;
+        error = retry.error;
+      }
 
       if (error) throw new Error(error.message);
 
@@ -2592,7 +3278,7 @@ const AgencyProfileSettings: React.FC<{
         onSubmit={handleSave}
         className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs p-6 space-y-4"
       >
-        <h2 className="text-xl font-extrabold text-[var(--karya-primary)]">معلومات الوكالة</h2>
+        <h2 className="text-xl font-extrabold text-[var(--karya-primary)]">معلومات الوكالة وشروطها</h2>
         <div className="space-y-3">
           <div>
             <label className="block text-xs font-semibold text-[var(--karya-text)] mb-1">اسم الوكالة</label>
@@ -2641,6 +3327,22 @@ const AgencyProfileSettings: React.FC<{
                 <p className="text-[11px] text-[var(--karya-text-muted)] mt-1">{gpsFeedback}</p>
               )}
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[var(--karya-text)] mb-1">
+              شروط كراء إضافية للوكالة (اختياري — متوافقة مع سياسة Karya)
+            </label>
+            <textarea
+              rows={3}
+              placeholder="مثال: تسليم السيارة بخزان ممتلئ، السقف اليومي 300 كلم، يُمنع التدخين داخل السيارة..."
+              value={additionalTerms}
+              onChange={(e) => setAdditionalTerms(e.target.value)}
+              className="w-full rounded-lg border border-[var(--karya-border)] px-3.5 py-2 text-xs text-[var(--karya-text)] focus:border-[var(--karya-action)] focus:outline-none"
+            />
+            <p className="text-[11px] text-[var(--karya-text-muted)] mt-1">
+              ملاحظة: لا يجوز تجاوز الحد الأقصى المعتمد للضمانة المالية أو طلب شيك ضمان خارج سياسة المنصة.
+            </p>
           </div>
         </div>
 

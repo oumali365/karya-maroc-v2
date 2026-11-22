@@ -30,15 +30,22 @@ import {
   getCityLabelAr,
   findNearestMoroccanCity,
 } from '../lib/supabase';
+import {
+  checkLicenseSeniority,
+  fetchPlatformSettings,
+  getCachedPlatformSettings,
+  getDepositTierInfo,
+} from '../lib/bookingPolicy';
 import { STARTER_BANKS } from '../data/starterData';
 import { BankTransferCheckout } from './BankTransferCheckout';
 import { CarImage } from './CarImage';
-import type { CarOffer, CreatedBooking, PlatformBank } from '../types/karya';
+import type { CarOffer, CreatedBooking, PlatformBank, PlatformSettings } from '../types/karya';
 
 interface BookingModalProps {
   car: CarOffer;
   initialPickupDate?: string;
   initialDays?: number;
+  settings?: PlatformSettings;
   onClose: () => void;
   onBookingCompleted: (booking: CreatedBooking) => void;
 }
@@ -83,42 +90,10 @@ function formatDateAr(dateStr: string, addDays = 0): string {
   });
 }
 
-function getLicenseSeniorityInfo(issueDateStr: string): {
-  valid: boolean;
-  message: string;
-} | null {
-  if (!issueDateStr) return null;
-  const parsed = new Date(`${issueDateStr}T00:00:00`);
-  if (Number.isNaN(parsed.getTime())) return null;
-
-  const today = new Date();
-  today.setHours(23, 59, 59, 999);
-  if (parsed > today) {
-    return {
-      valid: false,
-      message: 'تاريخ إصدار الرخصة غير صالح.',
-    };
-  }
-
-  const threeYearsAgo = new Date();
-  threeYearsAgo.setFullYear(threeYearsAgo.getFullYear() - 3);
-  threeYearsAgo.setHours(23, 59, 59, 999);
-
-  if (parsed > threeYearsAgo) {
-    return {
-      valid: false,
-      message:
-        'يجب أن تكون لديك رخصة سياقة منذ 3 سنوات على الأقل (36 شهراً) للاستفادة من الكراء بدون ضمانة مالية.',
-    };
-  }
-
-  const diffYears = (Date.now() - parsed.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
-  const wholeYears = Math.max(3, Math.floor(diffYears));
-
-  return {
-    valid: true,
-    message: `رخصة سياقة منذ ${wholeYears} ${wholeYears >= 11 ? 'سنة' : 'سنوات'} (مستوفية للشروط).`,
-  };
+function formatYearsLabelAr(years: number): string {
+  if (years === 2) return 'سنتين';
+  if (years === 1) return 'سنة واحدة';
+  return `${years} سنوات`;
 }
 
 function getFuelLabelAr(fuel: CarOffer['fuel_type']): string {
@@ -203,11 +178,15 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   car,
   initialPickupDate,
   initialDays,
+  settings: propSettings,
   onClose,
   onBookingCompleted,
 }) => {
   const todayStr = useMemo(() => getTodayDateString(), []);
 
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(
+    () => propSettings || getCachedPlatformSettings(),
+  );
   const [step, setStep] = useState<StepKey>('booking');
 
   // Step 1 state: booking settings & customer details
@@ -262,7 +241,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     };
   }, []);
 
-  // Load active platform banks once
+  // Load active platform banks and latest policy settings once
   useEffect(() => {
     let mounted = true;
     const loadBanks = async () => {
@@ -283,10 +262,15 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       }
     };
     loadBanks();
+    if (!propSettings) {
+      fetchPlatformSettings().then((s) => {
+        if (mounted) setPlatformSettings(s);
+      });
+    }
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [propSettings]);
 
   // Revoke object URL on cleanup
   useEffect(() => {
@@ -305,13 +289,21 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const activeStepIndex = STEPS.findIndex((s) => s.key === step);
   const resolvedPickupLocation = pickupLocation.trim();
 
+  const minLicenseYears = platformSettings.min_license_years || 2;
+  const minLicenseYearsLabel = formatYearsLabelAr(minLicenseYears);
+  const carDepositAmount = Number(car.deposit_amount ?? 0);
+  const depositTier = useMemo(() => getDepositTierInfo(carDepositAmount), [carDepositAmount]);
+  const showZeroDepositBadge =
+    depositTier.isZeroDeposit && platformSettings.allow_zero_deposit;
+
   const licenseInfo = useMemo(
-    () => getLicenseSeniorityInfo(customerLicenseIssueDate),
-    [customerLicenseIssueDate],
+    () => checkLicenseSeniority(customerLicenseIssueDate, minLicenseYears),
+    [customerLicenseIssueDate, minLicenseYears],
   );
 
   const totalAmount = Number((car.daily_price * days).toFixed(2));
-  const commissionAmount = Number((totalAmount * 0.1).toFixed(2));
+  const commissionRate = platformSettings.default_commission_rate || 0.1;
+  const commissionAmount = Number((totalAmount * commissionRate).toFixed(2));
   const agencyPayoutAmount = Number((totalAmount - commissionAmount).toFixed(2));
   const returnDateLabel = useMemo(() => formatDateAr(pickupDate, days), [pickupDate, days]);
   const pickupDateLabel = useMemo(() => formatDateAr(pickupDate, 0), [pickupDate]);
@@ -445,7 +437,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     if (!licenseInfo || !licenseInfo.valid) {
       setErrorMsg(
         licenseInfo?.message ||
-          'يجب أن تكون لديك رخصة سياقة منذ 3 سنوات على الأقل (36 شهراً) للاستفادة من الكراء بدون ضمانة مالية.',
+          `يجب أن تكون لديك رخصة سياقة منذ ${minLicenseYearsLabel} على الأقل (${minLicenseYears * 12} شهراً) لإتمام الحجز.`,
       );
       return;
     }
@@ -457,7 +449,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
     if (!driverPledgeAccepted) {
       setErrorMsg(
-        'يرجى تأكيد الإقرار بصحة رخصة السياقة (منذ 3 سنوات+) والبطاقة الوطنية قبل المتابعة.',
+        `يرجى تأكيد الإقرار بصحة رخصة السياقة (منذ ${minLicenseYearsLabel}+) والبطاقة الوطنية والموافقة على شروط الكراء والضمانة المالية قبل المتابعة.`,
       );
       return;
     }
@@ -516,6 +508,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             booking_code: `KRY-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
             car_label: `${car.brand} ${car.model}`,
             car_image: car.primary_image_url,
+            agency_id: car.agency_id,
+            agency_car_id: car.id,
             agency_name: car.agency_name,
             city: car.city,
             pickup_location: resolvedPickupLocation,
@@ -523,6 +517,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             customer_license_issue_date: customerLicenseIssueDate,
             days,
             daily_price: car.daily_price,
+            deposit_amount: carDepositAmount,
+            min_license_years_required: minLicenseYears,
+            rental_terms_snapshot: car.agency_additional_terms ?? null,
             total_amount: totalAmount,
             commission_amount: commissionAmount,
             agency_payout_amount: agencyPayoutAmount,
@@ -616,6 +613,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           booking_code: row.booking_code,
           car_label: `${car.brand} ${car.model}`,
           car_image: car.primary_image_url,
+          agency_id: car.agency_id,
+          agency_car_id: car.id,
           agency_name: car.agency_name,
           city: car.city,
           pickup_location: resolvedPickupLocation,
@@ -623,6 +622,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           customer_license_issue_date: customerLicenseIssueDate,
           days,
           daily_price: car.daily_price,
+          deposit_amount: Number(row.deposit_amount ?? carDepositAmount),
+          min_license_years_required: minLicenseYears,
+          rental_terms_snapshot: car.agency_additional_terms ?? null,
           total_amount: Number(row.total_amount),
           commission_amount: Number(row.commission_amount),
           agency_payout_amount: Number(row.agency_payout_amount),
@@ -873,11 +875,39 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-[var(--karya-border)]">
-                  <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--karya-action-soft)] text-[var(--karya-primary)] px-2.5 py-1 text-[11px] font-extrabold">
-                    <ShieldCheck className="w-3.5 h-3.5 text-[var(--karya-action)]" />
-                    <span>بدون ضمانة مالية</span>
-                  </span>
+                <div className="pt-2 border-t border-[var(--karya-border)] space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-extrabold ${
+                        showZeroDepositBadge
+                          ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                          : 'bg-[var(--karya-action-soft)] text-[var(--karya-primary)]'
+                      }`}
+                    >
+                      <ShieldCheck
+                        className={`w-3.5 h-3.5 ${
+                          showZeroDepositBadge ? 'text-emerald-700' : 'text-[var(--karya-action)]'
+                        }`}
+                      />
+                      <span>
+                        {showZeroDepositBadge
+                          ? 'الكراء بدون ضمانة مالية (0 درهم)'
+                          : `${depositTier.shortLabelAr} (${depositTier.titleAr})`}
+                      </span>
+                    </span>
+                    <span className="font-mono-tabular text-xs font-extrabold text-[var(--karya-primary)]">
+                      {formatDH(car.daily_price)} / يوم
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--karya-text-muted)] leading-relaxed">
+                    {depositTier.descriptionAr}
+                  </p>
+                  {car.agency_additional_terms && (
+                    <div className="rounded-lg bg-white border border-[var(--karya-border)] px-2.5 py-1.5 text-[11px] text-[var(--karya-text)]">
+                      <strong className="text-[var(--karya-primary)]">شروط إضافية من الوكالة:</strong>{' '}
+                      {car.agency_additional_terms}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1024,7 +1054,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
                   <FloatingField
                     id="booking-license-date"
-                    label="تاريخ إصدار الرخصة (منذ 3 سنوات+)"
+                    label={`تاريخ إصدار الرخصة (منذ ${minLicenseYearsLabel}+)`}
                     icon={<Calendar className="w-4 h-4" />}
                     value={customerLicenseIssueDate}
                     onChange={setCustomerLicenseIssueDate}
@@ -1098,6 +1128,38 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   </div>
                 </div>
 
+                {/* Pre-submission price & guarantee clarity box */}
+                <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3.5 space-y-1.5 text-xs">
+                  <div className="font-extrabold text-[var(--karya-primary)]">
+                    ملخص التكلفة والضمانة المالية
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[var(--karya-text-muted)]">
+                      الإجمالي ({days} {days <= 10 ? 'أيام' : 'يوماً'} × {formatDH(car.daily_price)})
+                    </span>
+                    <span className="font-mono-tabular font-bold text-[var(--karya-primary)]">
+                      {formatDH(totalAmount)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[var(--karya-text-muted)]">التسبيق المطلوب لتأكيد الحجز (10%)</span>
+                    <span className="font-mono-tabular font-extrabold text-[var(--karya-action)]">
+                      {formatDH(commissionAmount)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[var(--karya-text-muted)]">الضمانة المالية</span>
+                    <span className="font-bold text-[var(--karya-primary)]">
+                      {showZeroDepositBadge
+                        ? 'بدون ضمانة مالية (0 درهم)'
+                        : `${formatDH(carDepositAmount)} (عند الاستلام فقط)`}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--karya-text-muted)] pt-1 border-t border-[var(--karya-border)] leading-relaxed">
+                    {platformSettings.cheque_policy_note}
+                  </p>
+                </div>
+
                 <label className="flex items-start gap-2.5 rounded-lg border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3 text-xs text-[var(--karya-text)] cursor-pointer select-none leading-relaxed">
                   <input
                     type="checkbox"
@@ -1106,7 +1168,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                     className="mt-0.5 w-4 h-4 rounded border-slate-300 text-[var(--karya-action)] focus:ring-[var(--karya-action)] shrink-0"
                   />
                   <span>
-                    أقرّ بصحة تاريخ رخصة السياقة (منذ 3 سنوات على الأقل) وتقديم البطاقة الوطنية وتوقيع عقد الكراء عند الاستلام.
+                    أقرّ بصحة تاريخ رخصة السياقة (منذ {minLicenseYearsLabel} على الأقل) وتقديم البطاقة الوطنية وتوقيع عقد الكراء وفق الضمانة المالية المعلنة (
+                    {showZeroDepositBadge ? 'بدون ضمانة مالية' : formatDH(carDepositAmount)}) عند الاستلام.
                   </span>
                 </label>
               </div>
@@ -1131,6 +1194,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               totalAmount={totalAmount}
               commissionAmount={commissionAmount}
               agencyPayoutAmount={agencyPayoutAmount}
+              depositAmount={carDepositAmount}
               banks={banks}
               selectedBank={selectedBank}
               onSelectBank={setSelectedBank}
@@ -1200,6 +1264,35 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 </div>
 
                 <div className="px-4 py-3 flex items-center justify-between gap-3">
+                  <span className="text-[var(--karya-text-muted)]">الضمانة المالية</span>
+                  <span
+                    className={`font-bold ${
+                      showZeroDepositBadge ? 'text-emerald-700' : 'text-[var(--karya-primary)]'
+                    }`}
+                  >
+                    {showZeroDepositBadge
+                      ? 'الكراء بدون ضمانة مالية (0 درهم)'
+                      : `${formatDH(carDepositAmount)} (${depositTier.titleAr})`}
+                  </span>
+                </div>
+
+                <div className="px-4 py-3 flex items-center justify-between gap-3">
+                  <span className="text-[var(--karya-text-muted)]">شرط رخصة السياقة</span>
+                  <span className="font-bold text-[var(--karya-text)]">
+                    منذ {minLicenseYearsLabel} على الأقل
+                  </span>
+                </div>
+
+                {car.agency_additional_terms && (
+                  <div className="px-4 py-3 space-y-1">
+                    <div className="text-[var(--karya-text-muted)]">شروط الوكالة</div>
+                    <div className="font-semibold text-[var(--karya-text)]">
+                      {car.agency_additional_terms}
+                    </div>
+                  </div>
+                )}
+
+                <div className="px-4 py-3 flex items-center justify-between gap-3">
                   <span className="text-[var(--karya-text-muted)]">حالة إرفاق الوصل</span>
                   <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700 text-xs max-w-[60%] truncate">
                     <FileCheck2 className="w-4 h-4 shrink-0" />
@@ -1211,9 +1304,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               </div>
 
               <div className="rounded-lg bg-[var(--karya-bg)] border border-[var(--karya-border)] px-3.5 py-2.5 text-xs text-[var(--karya-text-muted)] leading-relaxed flex items-start gap-2">
-                <Clock className="w-4 h-4 text-[var(--karya-action)] shrink-0 mt-0.5" />
+                <ShieldCheck className="w-4 h-4 text-[var(--karya-action)] shrink-0 mt-0.5" />
                 <span>
-                  بعد إرسال طلب الحجز، تتم مراجعة وصل التحويل والتحقق من توفر السيارة مع الوكالة الشريكة قبل التأكيد النهائي.
+                  بياناتك الشخصية محمية ولا تُكشف للوكالة إلا بعد التحقق من الدفع وتأكيد الحجز لغرض التسليم. كما أن سياسة Karya المعتمدة: {platformSettings.cheque_policy_note}
                 </span>
               </div>
 
@@ -1241,13 +1334,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   تم استلام طلب الحجز بنجاح
                 </h4>
                 <p className="text-xs sm:text-sm text-[var(--karya-text-muted)] max-w-md mx-auto leading-relaxed">
-                  تم استلام طلب الحجز بنجاح. سنوافيك بتحديث حالة طلبك بعد مراجعة الوكالة.
+                  تم استلام طلب الحجز بنجاح. سنوافيك بتحديث حالة طلبك بعد التحقق من الدفع ومراجعة الوكالة.
                 </p>
               </div>
 
               <div className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 px-3 py-1.5 text-xs font-bold">
                 <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                <span>قيد مراجعة الوكالة الشريكة والتحقق من وصل التحويل</span>
+                <span>قيد مراجعة الدفع وتأكيد توفر السيارة من الوكالة</span>
               </div>
 
               <div className="rounded-xl bg-[var(--karya-bg)] border border-[var(--karya-border)] p-4 space-y-3">
@@ -1272,9 +1365,17 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
                 <div className="text-xs text-[var(--karya-text-muted)] pt-2.5 border-t border-[var(--karya-border)] flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    مبلغ تأكيد الحجز (10%):{' '}
+                    التسبيق (10%):{' '}
                     <strong className="font-mono-tabular text-[var(--karya-action)]">
                       {formatDH(createdBooking.commission_amount)}
+                    </strong>
+                  </span>
+                  <span>
+                    الضمانة المالية:{' '}
+                    <strong className="font-mono-tabular text-[var(--karya-primary)]">
+                      {createdBooking.deposit_amount === 0
+                        ? 'بدون ضمانة (0 درهم)'
+                        : formatDH(createdBooking.deposit_amount)}
                     </strong>
                   </span>
                   <span>

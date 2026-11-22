@@ -1,9 +1,11 @@
 import React, { useEffect, useId, useState } from 'react';
 import {
+  Award,
   BadgeCheck,
   Building2,
   ChevronDown,
   MapPin,
+  ShieldCheck,
   Star,
 } from 'lucide-react';
 import { getCityLabelAr } from '../lib/supabase';
@@ -11,8 +13,12 @@ import {
   formatCarsCountAr,
   type AgencyGroup,
 } from '../lib/agencyGrouping';
+import {
+  DEFAULT_PLATFORM_SETTINGS,
+  type PriceBenchmarkResult,
+} from '../lib/bookingPolicy';
 import { CarOfferCard } from './CarOfferCard';
-import type { CarOffer } from '../types/karya';
+import type { CarOffer, PlatformSettings } from '../types/karya';
 
 export {
   formatAgenciesCountAr,
@@ -26,6 +32,8 @@ interface AgencyGroupListProps {
   searchDays: number;
   resetKey: string;
   onSelectCar: (car: CarOffer) => void;
+  priceBenchmarkMap?: Map<string, PriceBenchmarkResult>;
+  settings?: PlatformSettings;
 }
 
 export const AgencyGroupList: React.FC<AgencyGroupListProps> = ({
@@ -33,6 +41,8 @@ export const AgencyGroupList: React.FC<AgencyGroupListProps> = ({
   searchDays,
   resetKey,
   onSelectCar,
+  priceBenchmarkMap,
+  settings = DEFAULT_PLATFORM_SETTINGS,
 }) => {
   const baseId = useId();
   const [openKeys, setOpenKeys] = useState<Set<string>>(() =>
@@ -61,7 +71,7 @@ export const AgencyGroupList: React.FC<AgencyGroupListProps> = ({
   };
 
   return (
-    <div className="space-y-3 sm:space-y-3.5">
+    <div className="space-y-3.5 sm:space-y-4">
       {groups.map((group, idx) => {
         const isOpen = openKeys.has(group.groupKey);
         const buttonId = `${baseId}-agency-btn-${idx}`;
@@ -72,10 +82,10 @@ export const AgencyGroupList: React.FC<AgencyGroupListProps> = ({
           <section
             key={group.groupKey}
             aria-labelledby={buttonId}
-            className={`bg-[var(--karya-surface)] rounded-xl border transition-colors overflow-hidden ${
+            className={`bg-[var(--karya-surface)] rounded-2xl border transition-all duration-150 overflow-hidden ${
               isOpen
-                ? 'border-[var(--karya-action)]/40'
-                : 'border-[var(--karya-border)] hover:border-slate-300'
+                ? 'border-[var(--karya-action)]/40 shadow-[0_8px_24px_-12px_rgba(23,59,87,0.14)]'
+                : 'border-[var(--karya-border)] shadow-[0_2px_10px_-6px_rgba(23,59,87,0.08)] hover:border-slate-300'
             }`}
           >
             {/* Compact, Calm Agency Header */}
@@ -85,54 +95,61 @@ export const AgencyGroupList: React.FC<AgencyGroupListProps> = ({
               aria-expanded={isOpen}
               aria-controls={panelId}
               onClick={() => toggleGroup(group.groupKey)}
-              className={`w-full flex items-center justify-between gap-2.5 sm:gap-3 text-right px-3.5 py-2.5 sm:px-5 sm:py-3.5 min-h-[58px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--karya-action)] ${
+              className={`w-full flex items-center justify-between gap-3.5 text-right px-4 py-4 sm:px-5 sm:py-4 min-h-[68px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--karya-action)] ${
                 isOpen
-                  ? 'bg-[var(--karya-action-soft)]/35 hover:bg-[var(--karya-action-soft)]/55'
+                  ? 'bg-[var(--karya-action-soft)]/35 hover:bg-[var(--karya-action-soft)]/50'
                   : 'bg-white hover:bg-[var(--karya-surface-muted)]'
               }`}
             >
-              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
                 <div
-                  className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                     isOpen
-                      ? 'bg-[var(--karya-primary)] text-white'
+                      ? 'bg-[var(--karya-primary)] text-white shadow-xs'
                       : 'bg-[var(--karya-bg)] text-[var(--karya-primary)] border border-[var(--karya-border)]/80'
                   }`}
                   aria-hidden="true"
                 >
-                  <Building2 className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+                  <Building2 className="w-[18px] h-[18px]" />
                 </div>
 
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <h3 className="text-[13.5px] sm:text-[15px] font-extrabold text-[var(--karya-primary)] truncate">
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <h3 className="text-[15px] sm:text-base font-extrabold text-[var(--karya-primary)] leading-snug truncate">
                       {group.agencyName}
                     </h3>
 
                     {group.isVerified && (
-                      <span className="inline-flex items-center gap-0.5 rounded bg-[var(--karya-bg)] border border-[var(--karya-border)]/80 text-[var(--karya-text-muted)] px-1.5 py-0.5 text-[10px] font-semibold shrink-0">
+                      <span className="inline-flex items-center gap-1 rounded-md bg-[var(--karya-action-soft)]/80 border border-[var(--karya-action)]/20 text-[var(--karya-primary)] px-2 py-0.5 text-[11px] font-bold shrink-0">
                         <BadgeCheck
-                          className="w-3 h-3 text-[var(--karya-action)] shrink-0"
+                          className="w-3.5 h-3.5 text-[var(--karya-action)] shrink-0"
                           aria-hidden="true"
                         />
                         <span>وكالة موثقة</span>
                       </span>
                     )}
+
+                    {group.isTrustedBadge && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 text-amber-800 px-2 py-0.5 text-[11px] font-bold shrink-0">
+                        <Award className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+                        <span>موثوقية عالية</span>
+                      </span>
+                    )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] sm:text-xs text-[var(--karya-text-muted)]">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--karya-text-muted)]">
                     <span className="inline-flex items-center gap-1">
-                      <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       <span>{getCityLabelAr(group.city)}</span>
                     </span>
 
                     {group.ratingCount > 0 && group.ratingAvg > 0 && (
                       <span className="inline-flex items-center gap-1 font-bold text-[var(--karya-primary)]">
                         <Star
-                          className="w-3 h-3 fill-[#D49A42] text-[#D49A42] shrink-0"
+                          className="w-3.5 h-3.5 fill-[#D49A42] text-[#D49A42] shrink-0"
                           aria-hidden="true"
                         />
-                        <span className="font-mono-tabular">
+                        <span className="tabular-nums">
                           {group.ratingAvg.toFixed(1)}
                         </span>
                         <span className="font-normal text-[var(--karya-text-muted)]">
@@ -141,8 +158,15 @@ export const AgencyGroupList: React.FC<AgencyGroupListProps> = ({
                       </span>
                     )}
 
+                    {group.hasZeroDepositCar && settings.allow_zero_deposit && (
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-[var(--karya-action)]">
+                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>توفر خيار بدون ضمانة مالية</span>
+                      </span>
+                    )}
+
                     {hasMixedOrFullBooked && (
-                      <span className="text-[11px] font-medium text-[var(--karya-text-muted)]">
+                      <span className="text-xs font-medium text-[var(--karya-text-muted)]">
                         {group.availableNowCount > 0
                           ? `· ${group.availableNowCount} متاحة الآن`
                           : '· محجوزة في هذا التاريخ'}
@@ -153,7 +177,7 @@ export const AgencyGroupList: React.FC<AgencyGroupListProps> = ({
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                <span className="rounded-md bg-[var(--karya-bg)] border border-[var(--karya-border)]/80 px-2 py-1 text-[11px] sm:text-xs font-bold text-[var(--karya-primary)] whitespace-nowrap">
+                <span className="rounded-lg bg-[var(--karya-bg)] border border-[var(--karya-border)] px-2.5 py-1 text-[11px] sm:text-xs font-extrabold text-[var(--karya-primary)] whitespace-nowrap">
                   {formatCarsCountAr(group.totalCount)}
                 </span>
 
@@ -184,7 +208,7 @@ export const AgencyGroupList: React.FC<AgencyGroupListProps> = ({
               }`}
             >
               <div className="overflow-hidden">
-                <div className="p-3.5 sm:p-5 border-t border-[var(--karya-border)] bg-[var(--karya-surface-muted)]/60">
+                <div className="p-3.5 sm:p-5 border-t border-[var(--karya-border)]/80 bg-[var(--karya-surface-muted)]/70">
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
                     {group.cars.map((car) => (
                       <CarOfferCard
@@ -192,6 +216,8 @@ export const AgencyGroupList: React.FC<AgencyGroupListProps> = ({
                         car={car}
                         searchDays={searchDays}
                         onSelect={onSelectCar}
+                        priceBenchmark={priceBenchmarkMap?.get(car.id)}
+                        settings={settings}
                       />
                     ))}
                   </div>
@@ -204,3 +230,4 @@ export const AgencyGroupList: React.FC<AgencyGroupListProps> = ({
     </div>
   );
 };
+

@@ -9,7 +9,6 @@ import {
   ChevronDown,
   Building2,
   ArrowLeft,
-  LayoutGrid,
 } from 'lucide-react';
 import { supabase, MOROCCAN_CITIES, getCityLabelAr } from '../lib/supabase';
 import {
@@ -24,11 +23,23 @@ import {
   groupCarsByAgency,
 } from './AgencyGroupList';
 import { filterCarOffers } from '../lib/agencyGrouping';
+import {
+  computePriceBenchmark,
+  fetchPlatformSettings,
+  getCachedPlatformSettings,
+  type PriceBenchmarkResult,
+} from '../lib/bookingPolicy';
 import { BookingModal } from './BookingModal';
 import { CarOfferCard } from './CarOfferCard';
 import { CitySelector } from './CitySelector';
 import { FaqSection } from './FaqSection';
-import type { CarOffer, CreatedBooking, TransmissionType } from '../types/karya';
+import type {
+  CarOffer,
+  CreatedBooking,
+  PlatformSettings,
+  RestrictionLevel,
+  TransmissionType,
+} from '../types/karya';
 
 interface CustomerPortalProps {
   onBookingCreated: (booking: CreatedBooking) => void;
@@ -54,36 +65,36 @@ function formatDays(d: number): string {
 
 const CUSTOMER_FAQS = [
   {
-    q: 'كيف أسترجع المبلغ الذي دفعته في حالة لم تتمكن الوكالة من تسليم السيارة؟',
-    a: 'إذا اعتذرت الوكالة عن توفير السيارة أو لم تتمكن من تسليمها في الموعد المتفق عليه، يمكنك طلب استرجاع المبلغ الذي دفعته لتأكيد الحجز (10%) من صفحة «حجوزاتي». سيتم مراجعة طلبك وإرجاع المبلغ كاملاً وفق إجراءات الاسترجاع المعتمدة، إلى رقم هاتفك أو حسابك البنكي. ويمكن لفريق Karya مساعدتك في إيجاد سيارة بديلة في نفس المدينة إذا رغبت في ذلك.',
+    q: 'كيف تعمل الضمانة المالية في Karya؟ وهل يتوفر كراء بدون ضمانة؟',
+    a: 'كل وكالة تختار الضمانة المالية المناسبة لسياراتها ضمن 4 خيارات واضحة: بدون ضمانة مالية (0 درهم)، أو 1000 أو 2000 أو 3000 درهم كحد أقصى. لا نعتمد شيك الضمان في المنصة، وتظهر لك قيمة الضمانة بكل شفافية قبل الحجز.',
   },
   {
-    q: 'متى أدفع المبلغ المتبقي؟ وهل يمكنني معاينة السيارة قبل الدفع؟',
-    a: 'تدفع 10% فقط عبر Karya لتأكيد الحجز، وهي جزء من السعر الإجمالي للكراء وليست رسماً إضافياً. أما المبلغ المتبقي (90%) فتدفعه مباشرة للوكالة عند استلام السيارة، بعد معاينتها والتأكد من حالتها وتوقيع عقد الكراء.',
+    q: 'متى أدفع 10% ومتى أدفع الـ 90% المتبقية؟',
+    a: 'تؤدي 10% فقط عبر Karya لتأكيد الحجز، وهي جزء من السعر الإجمالي للكراء وليست رسماً إضافياً. أما الـ 90% المتبقية فتدفعها مباشرة للوكالة عند استلام السيارة بعد معاينتها وتوقيع العقد.',
   },
   {
-    q: 'هل أحتاج إلى شيك ضمان أو ترك مبلغ مالي لدى الوكالة؟',
-    a: 'لا. في عروض Karya التي تعتمد هذه الخدمة، لا تحتاج إلى تقديم شيك ضمان أو ترك مبلغ مالي كضمانة لدى الوكالة، كما لا يتم حجز مبلغ مالي من بطاقتك البنكية كضمان. تحتاج فقط إلى: البطاقة الوطنية، ورخصة سياقة سارية المفعول، ويجب أن تكون لديك منذ 3 سنوات على الأقل.',
+    q: 'كيف أسترجع مبلغ التأكيد (10%) إذا اعتذرت الوكالة أو تعذّر التسليم؟',
+    a: 'إذا اعتذرت الوكالة عن توفير السيارة أو تعذّر تسليمها في الموعد، يمكنك طلب استرجاع الـ 10% كاملة من صفحة «حجوزاتي» مع إدخال رقم حسابك البنكي (RIB)، كما يمكن لفريق Karya اقتراح سيارة بديلة في نفس المدينة.',
   },
   {
-    q: 'ما هي شروط الكراء عبر المنصة؟',
-    a: 'لإتمام الحجز، يجب توفر: البطاقة الوطنية، رخصة سياقة منذ 3 سنوات على الأقل، ومدة كراء لا تقل عن 3 أيام، مع مطابقة الوثائق عند الاستلام للبيانات المسجلة.',
+    q: 'ما هي شروط الحجز وأقدمية رخصة السياقة المطلوبة؟',
+    a: 'لإتمام الحجز عبر Karya يلزم: بطاقة وطنية سارية، رخصة سياقة أقدميتها سنتان على الأقل (24 شهراً)، ومدة كراء لا تقل عن 3 أيام، مع مطابقة الوثائق الأصلية عند الاستلام.',
   },
   {
-    q: 'هل أوقّع عقد الكراء مع الوكالة؟',
-    a: 'نعم. عند استلام السيارة، توقّع عقد الكراء الرسمي مع الوكالة وتقدّم الوثائق المطلوبة بشكل عادي. عدم طلب شيك ضمان أو ضمانة مالية لا يعني الاستغناء عن العقد الرسمي أو الالتزام القانوني بشروط الكراء.',
+    q: 'هل أوقّع عقد كراء رسمي مع الوكالة؟',
+    a: 'نعم. عند استلام السيارة توقّع عقد الكراء الرسمي مع الوكالة وتوثّق حالة السيارة. اختيار «بدون ضمانة مالية» يخص الضمانة المالية فقط ولا يُلغي العقد القانوني أو شروط الكراء.',
   },
   {
-    q: 'كيف أتابع حالة حجزي بعد إرسال وصل الدفع؟',
-    a: 'يمكنك متابعة حالة حجزك من صفحة «حجوزاتي» باستخدام رمز الحجز ورقم الهاتف المسجل، دون الحاجة إلى إنشاء حساب أو كلمة مرور.',
+    q: 'كيف أتابع حجزي بعد رفع وصل الدفع؟',
+    a: 'من صفحة «حجوزاتي»، أدخل رمز الحجز ورقم الهاتف المسجل لمتابعة كل المراحل خطوة بخطوة، وتقييم الوكالة بعد إرجاع السيارة، أو الإبلاغ فوراً عن أي محاولة كراء خارج المنصة.',
   },
   {
-    q: 'ماذا لو وصلت إلى الوكالة وكانت السيارة غير مطابقة أو غير جاهزة؟',
-    a: 'يمكنك التواصل فوراً مع دعم Karya عبر زر المساعدة أو الواتساب، وسنساعدك في متابعة الطلب مع الوكالة، أو البحث عن بديل مناسب، أو معالجة طلب استرجاع المبلغ الذي دفعته لتأكيد الحجز وفق شروط المنصة.',
+    q: 'ماذا لو اختلفت شروط السيارة أو الضمانة عند الوصول للوكالة؟',
+    a: 'الوكالة ملزمة بالسعر ومبلغ الضمانة المثبتين عند إنشاء حجزك. في حال وجود أي مخالفة أو رسوم إضافية غير معلنة، قدّم بلاغاً فورياً من «حجوزاتي» وسيتدخل فريق Karya لحماية حقك.',
   },
   {
-    q: 'ماذا يحدث إذا لم أحضر في الموعد أو لم تستوفِ رخصتي الشرط المطلوب؟',
-    a: 'إذا لم تحضر في الموعد المتفق عليه أو تبيّن عند الاستلام أن رخصة السياقة لا تستوفي شرط الـ 3 سنوات على الأقل، قد يحق للوكالة رفض تسليم السيارة وتسجيل عدم التزام الزبون دون استرجاع مبلغ تأكيد الحجز (10%).',
+    q: 'ماذا يحدث إذا تغيّبت عن الموعد أو كانت رخصتي أقل من سنتين؟',
+    a: 'في حال عدم الحضور في الموعد المحدد أو عدم استيفاء شرط السنتين في رخصة السياقة عند المعاينة، يحق للوكالة رفض التسليم وتوثيق المخالفة، ولا يُسترجع مبلغ تأكيد الحجز (10%).',
   },
 ];
 
@@ -91,6 +102,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   onBookingCreated,
   onGoToAgency,
 }) => {
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(() =>
+    getCachedPlatformSettings(),
+  );
   const [selectedCity, setSelectedCity] = useState<string>('Casablanca');
   const [searchPickupDate, setSearchPickupDate] = useState<string>(getDefaultPickupDate);
   const [searchDays, setSearchDays] = useState<number>(3);
@@ -101,8 +115,14 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 
   const [brandFilter, setBrandFilter] = useState<string>('all');
   const [transmissionFilter, setTransmissionFilter] = useState<'all' | TransmissionType>('all');
+  const [maxDailyPriceFilter, setMaxDailyPriceFilter] = useState<number | null>(null);
+  const [zeroDepositOnly, setZeroDepositOnly] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'agencies' | 'cars'>('agencies');
   const [selectedCar, setSelectedCar] = useState<CarOffer | null>(null);
+
+  useEffect(() => {
+    fetchPlatformSettings().then((settings) => setPlatformSettings(settings));
+  }, []);
 
   const loadCars = async (
     cityToLoad: string,
@@ -138,38 +158,50 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       }
 
       if (!rpcRes.error && Array.isArray(rpcRes.data)) {
-        const mapped: CarOffer[] = rpcRes.data.map((row: Record<string, unknown>) => {
-          const brand = String(row.brand);
-          const model = String(row.model);
-          const img = resolveCatalogImage(brand, model, String(row.primary_image_url || ''));
-          return {
-            id: String(row.car_id),
-            agency_id: String(row.agency_id),
-            agency_name: String(row.agency_name || 'وكالة معتمدة'),
-            agency_verified: true,
-            agency_rating: Number(row.agency_rating ?? 5),
-            agency_rating_count: Number(row.agency_rating_count ?? 0),
-            brand,
-            model,
-            model_year: row.model_year ? Number(row.model_year) : null,
-            fuel_type: (row.fuel_type as CarOffer['fuel_type']) || 'diesel',
-            transmission: (row.transmission as CarOffer['transmission']) || 'manual',
-            seats: Number(row.seats ?? 5),
-            primary_image_url: img,
-            gallery_images:
-              Array.isArray(row.gallery_images) && row.gallery_images.length > 0
-                ? (row.gallery_images as string[])
-                : [img],
-            daily_price: Number(row.daily_price),
-            deposit_amount: 0,
-            city: String(row.city),
-            status: 'available',
-            distance_km: row.distance_km != null ? Number(row.distance_km) : null,
-            is_booked: Boolean(row.is_booked),
-            booked_until: row.booked_until ? String(row.booked_until) : null,
-            is_demo: false,
-          };
-        });
+        const mapped: CarOffer[] = rpcRes.data
+          .filter((row: Record<string, unknown>) => row.agency_restriction_level !== 'suspended')
+          .map((row: Record<string, unknown>) => {
+            const brand = String(row.brand);
+            const model = String(row.model);
+            const img = resolveCatalogImage(brand, model, String(row.primary_image_url || ''));
+            return {
+              id: String(row.car_id),
+              agency_id: String(row.agency_id),
+              agency_name: String(row.agency_name || 'وكالة معتمدة'),
+              agency_verified: true,
+              agency_trusted_badge: Boolean(row.agency_trusted_badge),
+              agency_trust_score:
+                row.agency_trust_score != null ? Number(row.agency_trust_score) : undefined,
+              agency_boost_priority:
+                row.agency_boost_priority != null ? Number(row.agency_boost_priority) : 0,
+              agency_restriction_level:
+                (row.agency_restriction_level as RestrictionLevel) || 'none',
+              agency_additional_terms: row.agency_additional_terms
+                ? String(row.agency_additional_terms)
+                : null,
+              agency_rating: Number(row.agency_rating ?? 5),
+              agency_rating_count: Number(row.agency_rating_count ?? 0),
+              brand,
+              model,
+              model_year: row.model_year ? Number(row.model_year) : null,
+              fuel_type: (row.fuel_type as CarOffer['fuel_type']) || 'diesel',
+              transmission: (row.transmission as CarOffer['transmission']) || 'manual',
+              seats: Number(row.seats ?? 5),
+              primary_image_url: img,
+              gallery_images:
+                Array.isArray(row.gallery_images) && row.gallery_images.length > 0
+                  ? (row.gallery_images as string[])
+                  : [img],
+              daily_price: Number(row.daily_price),
+              deposit_amount: Number(row.deposit_amount ?? 0),
+              city: String(row.city),
+              status: 'available',
+              distance_km: row.distance_km != null ? Number(row.distance_km) : null,
+              is_booked: Boolean(row.is_booked),
+              booked_until: row.booked_until ? String(row.booked_until) : null,
+              is_demo: false,
+            };
+          });
         setCars(mapped);
         setDbConnected(true);
         setLoadingCars(false);
@@ -178,13 +210,19 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 
       const { data: tableData, error: tableErr } = await supabase
         .from('agency_cars')
-        .select('*, car_catalog(*), agencies(name, rating_avg, rating_count, verification_status)')
+        .select(
+          '*, car_catalog(*), agencies(name, rating_avg, rating_count, verification_status, is_trusted_badge, trust_score, boost_priority, restriction_level, additional_terms)',
+        )
         .eq('city', cityToLoad)
         .eq('status', 'available');
 
       if (!tableErr && Array.isArray(tableData)) {
         const mapped: CarOffer[] = tableData
-          .filter((row: Record<string, any>) => row.agencies?.verification_status === 'verified')
+          .filter(
+            (row: Record<string, any>) =>
+              row.agencies?.verification_status === 'verified' &&
+              row.agencies?.restriction_level !== 'suspended',
+          )
           .map((row: Record<string, any>) => {
             const brand = String(row.brand || row.car_catalog?.brand || 'سيارة');
             const model = String(row.model || row.car_catalog?.model || '');
@@ -198,6 +236,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
               agency_id: String(row.agency_id),
               agency_name: String(row.agencies?.name || 'وكالة معتمدة'),
               agency_verified: row.agencies?.verification_status === 'verified',
+              agency_trusted_badge: Boolean(row.agencies?.is_trusted_badge),
+              agency_trust_score:
+                row.agencies?.trust_score != null ? Number(row.agencies.trust_score) : undefined,
+              agency_boost_priority: Number(row.agencies?.boost_priority ?? 0),
+              agency_restriction_level:
+                (row.agencies?.restriction_level as RestrictionLevel) || 'none',
+              agency_additional_terms: row.agencies?.additional_terms ?? null,
               agency_rating: Number(row.agencies?.rating_avg ?? 5),
               agency_rating_count: Number(row.agencies?.rating_count ?? 0),
               brand,
@@ -210,7 +255,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
               primary_image_url: img,
               gallery_images: [img],
               daily_price: Number(row.daily_price),
-              deposit_amount: 0,
+              deposit_amount: Number(row.deposit_amount ?? 0),
               city: String(row.city),
               status: 'available',
               distance_km: null,
@@ -243,6 +288,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   useEffect(() => {
     setBrandFilter('all');
     setTransmissionFilter('all');
+    setMaxDailyPriceFilter(null);
+    setZeroDepositOnly(false);
   }, [selectedCity]);
 
   useEffect(() => {
@@ -282,14 +329,29 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   }, [cars]);
 
   const filteredCars = useMemo(
-    () => filterCarOffers(cars, { brandFilter, transmissionFilter }),
-    [cars, brandFilter, transmissionFilter],
+    () =>
+      filterCarOffers(cars, {
+        brandFilter,
+        transmissionFilter,
+        maxDailyPrice: maxDailyPriceFilter,
+        zeroDepositOnly,
+        settings: platformSettings,
+      }),
+    [cars, brandFilter, transmissionFilter, maxDailyPriceFilter, zeroDepositOnly, platformSettings],
   );
 
   const agencyGroups = useMemo(
     () => groupCarsByAgency(filteredCars),
     [filteredCars],
   );
+
+  const priceBenchmarkMap = useMemo(() => {
+    const map = new Map<string, PriceBenchmarkResult>();
+    for (const car of cars) {
+      map.set(car.id, computePriceBenchmark(car, cars, platformSettings));
+    }
+    return map;
+  }, [cars, platformSettings]);
 
   const fieldClasses =
     'w-full min-h-[50px] rounded-lg bg-[var(--karya-bg)] border border-[var(--karya-border)] px-3.5 py-2.5 text-sm font-bold text-[var(--karya-text)] transition-colors focus:bg-white focus:border-[var(--karya-action)] focus:outline-none focus:ring-2 focus:ring-[var(--karya-action)]/15';
@@ -312,17 +374,19 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-10 space-y-3">
           <div className="max-w-2xl space-y-2.5">
             <h1 className="text-2xl sm:text-4xl font-extrabold text-white leading-[1.28] [text-wrap:balance]">
-              اكري سيارتك في المغرب بسهولة، بدون ضمانة مالية وبأسعار مناسبة.
+              اكري سيارتك في المغرب بأسعار وشروط واضحة، مع خيارات بدون ضمانة مالية.
             </h1>
             <p className="text-slate-100/90 text-sm sm:text-base leading-relaxed font-normal">
-              اعثر على سيارة للكراء لدى وكالات محلية. ادفع{' '}
+              اختر من وكالات موثقة بأسعار شفافة وضمانة مالية محددة مسبقاً. ادفع{' '}
               <span className="font-bold text-white">10% فقط لتأكيد الحجز</span>، والباقي عند استلام السيارة.
             </p>
           </div>
 
           <p className="flex items-center gap-2 text-xs text-slate-100">
             <ShieldCheck className="w-4 h-4 text-[var(--karya-accent)] shrink-0" aria-hidden="true" />
-            <span>رخصة سياقة منذ 3 سنوات على الأقل · كراء ابتداءً من 3 أيام</span>
+            <span>
+              رخصة سياقة منذ {platformSettings.min_license_years === 2 ? 'سنتين' : `${platformSettings.min_license_years} سنوات`} على الأقل · كراء ابتداءً من 3 أيام · بدون شيك ضمان
+            </span>
           </p>
         </div>
       </section>
@@ -415,7 +479,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
           </button>
 
           <p className="text-[11px] sm:text-xs text-[var(--karya-text-muted)] text-center leading-relaxed">
-            جميع السيارات متاحة بدون ضمانة مالية، مع احترام شروط الكراء الخاصة بكل عرض.
+            تظهر قيمة الضمانة المالية وشروط الكراء بوضوح في كل عرض، مع توفر خيار الكراء بدون ضمانة مالية لدى الوكالات المفعلة له.
           </p>
         </form>
       </div>
@@ -429,89 +493,111 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       {/* ===================== SCREEN 5: FLEET LISTING ===================== */}
       <section
         id="fleet-offers"
-        className="max-w-6xl mx-auto px-4 sm:px-6 py-7 sm:py-10 space-y-6 scroll-mt-16"
+        className="max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-7 space-y-3.5 scroll-mt-16"
       >
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="text-xl sm:text-2xl font-extrabold text-[var(--karya-primary)]">
-                  {viewMode === 'agencies'
-                    ? `الوكالات المتاحة في ${getCityLabelAr(selectedCity)}`
-                    : `السيارات المتاحة في ${getCityLabelAr(selectedCity)}`}
-                </h2>
-                {!dbConnected && !loadingCars && cars.length > 0 && (
-                  <span className="inline-flex items-center gap-2 text-xs">
-                    <span className="text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5 font-semibold">
-                      عروض توضيحية
-                    </span>
-                    <button
-                      type="button"
-                      onClick={onGoToAgency}
-                      className="font-bold text-[var(--karya-action)] hover:underline"
-                    >
-                      سجل وكالتك الآن
-                    </button>
+        <div className="space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <h2 className="text-lg sm:text-2xl font-extrabold text-[var(--karya-primary)]">
+                {viewMode === 'agencies'
+                  ? `الوكالات المتاحة في ${getCityLabelAr(selectedCity)}`
+                  : `السيارات المتاحة في ${getCityLabelAr(selectedCity)}`}
+              </h2>
+              {!dbConnected && !loadingCars && cars.length > 0 && (
+                <span className="inline-flex items-center gap-2 text-xs">
+                  <span className="text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5 font-semibold">
+                    عروض توضيحية
                   </span>
-                )}
-              </div>
-
-              {!loadingCars && filteredCars.length > 0 && (
-                <p className="text-xs sm:text-sm text-[var(--karya-text-muted)]">
-                  تم العثور على{' '}
-                  <strong className="text-[var(--karya-primary)]">
-                    {formatAgenciesCountAr(agencyGroups.length)}
-                  </strong>{' '}
-                  توفر{' '}
-                  <strong className="text-[var(--karya-primary)]">
-                    {formatCarsCountAr(filteredCars.length)}
-                  </strong>{' '}
-                  للحجز
-                </p>
+                  <button
+                    type="button"
+                    onClick={onGoToAgency}
+                    className="font-bold text-[var(--karya-action)] hover:underline"
+                  >
+                    سجل وكالتك الآن
+                  </button>
+                </span>
               )}
             </div>
 
-            {/* View Switcher: Agencies (default) vs All Cars */}
-            <div
-              role="group"
-              aria-label="طريقة عرض النتائج"
-              className="self-start sm:self-auto inline-flex items-center p-1 rounded-xl bg-[var(--karya-surface)] border border-[var(--karya-border)] shadow-xs shrink-0"
-            >
-              <button
-                type="button"
-                aria-pressed={viewMode === 'agencies'}
-                onClick={() => setViewMode('agencies')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-colors min-h-[38px] ${
-                  viewMode === 'agencies'
-                    ? 'bg-[var(--karya-primary)] text-white shadow-xs'
-                    : 'text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)]'
-                }`}
+            {/* View Switcher: Visual 2-Card Selector ("طريقة عرض السيارات") */}
+            <div className="w-full lg:w-[400px] shrink-0 rounded-2xl bg-[var(--karya-surface)] border border-[var(--karya-border)] p-2.5 sm:p-3 shadow-[0_2px_10px_-6px_rgba(23,59,87,0.06)]">
+              <div className="text-xs sm:text-[13px] font-extrabold text-[var(--karya-primary)] mb-2 px-0.5">
+                طريقة عرض السيارات
+              </div>
+              <div
+                role="group"
+                aria-label="طريقة عرض السيارات"
+                className="grid grid-cols-2 gap-2"
               >
-                <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>حسب الوكالات</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={viewMode === 'cars'}
-                onClick={() => setViewMode('cars')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-colors min-h-[38px] ${
-                  viewMode === 'cars'
-                    ? 'bg-[var(--karya-primary)] text-white shadow-xs'
-                    : 'text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)]'
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>جميع السيارات</span>
-              </button>
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'agencies'}
+                  onClick={() => setViewMode('agencies')}
+                  className={`flex flex-col items-center justify-center text-center gap-1 rounded-xl border px-2.5 py-2.5 min-h-[72px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                    viewMode === 'agencies'
+                      ? 'bg-[var(--karya-primary)] border-[var(--karya-primary)] text-white shadow-sm'
+                      : 'bg-[var(--karya-bg)] border-[var(--karya-border)] text-[var(--karya-primary)] hover:border-[var(--karya-action)]/45 hover:bg-[var(--karya-action-soft)]/35'
+                  }`}
+                >
+                  <Building2
+                    className={`w-[18px] h-[18px] shrink-0 ${
+                      viewMode === 'agencies' ? 'text-white' : 'text-[var(--karya-primary)]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="text-xs sm:text-[13px] font-extrabold leading-tight whitespace-nowrap">
+                    حسب الوكالات
+                  </span>
+                  <span
+                    className={`text-[10.5px] sm:text-[11px] font-medium leading-tight whitespace-nowrap ${
+                      viewMode === 'agencies'
+                        ? 'text-slate-200'
+                        : 'text-[var(--karya-text-muted)]'
+                    }`}
+                  >
+                    الطريقة الموصى بها
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'cars'}
+                  onClick={() => setViewMode('cars')}
+                  className={`flex flex-col items-center justify-center text-center gap-1 rounded-xl border px-2.5 py-2.5 min-h-[72px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                    viewMode === 'cars'
+                      ? 'bg-[var(--karya-primary)] border-[var(--karya-primary)] text-white shadow-sm'
+                      : 'bg-[var(--karya-bg)] border-[var(--karya-border)] text-[var(--karya-primary)] hover:border-[var(--karya-action)]/45 hover:bg-[var(--karya-action-soft)]/35'
+                  }`}
+                >
+                  <CarFront
+                    className={`w-[18px] h-[18px] shrink-0 ${
+                      viewMode === 'cars' ? 'text-white' : 'text-[var(--karya-primary)]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="text-xs sm:text-[13px] font-extrabold leading-tight whitespace-nowrap">
+                    كل السيارات
+                  </span>
+                  <span
+                    className={`text-[10.5px] sm:text-[11px] font-medium leading-tight whitespace-nowrap ${
+                      viewMode === 'cars'
+                        ? 'text-slate-200'
+                        : 'text-[var(--karya-text-muted)]'
+                    }`}
+                  >
+                    عرض مباشر للمقارنة
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
 
           {!loadingCars && cars.length > 0 && (
-            <div className="flex flex-col gap-2.5 pt-1">
+            <div className="space-y-2">
               {availableBrands.length > 1 && (
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div className="flex items-center gap-2">
                   <span className="text-xs font-bold text-[var(--karya-text-muted)] shrink-0">
-                    تصفية حسب الماركة:
+                    الماركة:
                   </span>
                   <div
                     className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
@@ -522,13 +608,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                       type="button"
                       aria-pressed={brandFilter === 'all'}
                       onClick={() => setBrandFilter('all')}
-                      className={`shrink-0 rounded-lg border px-3 py-1.5 min-h-[36px] text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                      className={`shrink-0 whitespace-nowrap rounded-lg border px-3 py-1.5 min-h-[36px] text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
                         brandFilter === 'all'
                           ? 'bg-[var(--karya-action)] border-[var(--karya-action)] text-white'
                           : 'bg-[var(--karya-surface)] border-[var(--karya-border)] text-[var(--karya-text)] hover:border-[var(--karya-action)]/45'
                       }`}
                     >
-                      الكل ({cars.length})
+                      الكل <span className="tabular-nums">({cars.length})</span>
                     </button>
 
                     {availableBrands.map(({ brand, count }) => {
@@ -543,7 +629,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                               prev.toLowerCase() === brand.toLowerCase() ? 'all' : brand,
                             )
                           }
-                          className={`shrink-0 rounded-lg border px-3 py-1.5 min-h-[36px] text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                          className={`shrink-0 whitespace-nowrap rounded-lg border px-3 py-1.5 min-h-[36px] text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
                             isSelected
                               ? 'bg-[var(--karya-action)] border-[var(--karya-action)] text-white'
                               : 'bg-[var(--karya-surface)] border-[var(--karya-border)] text-[var(--karya-text)] hover:border-[var(--karya-action)]/45'
@@ -551,7 +637,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                         >
                           {brand}{' '}
                           <span
-                            className={`font-mono-tabular text-[11px] ${
+                            className={`tabular-nums text-[11px] ${
                               isSelected ? 'text-white/90' : 'text-[var(--karya-text-muted)]'
                             }`}
                           >
@@ -564,41 +650,144 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-bold text-[var(--karya-text-muted)] shrink-0">
-                  ناقل الحركة:
-                </span>
-                <div
-                  className="inline-flex items-center gap-1.5"
-                  role="group"
-                  aria-label="تصفية حسب ناقل الحركة"
-                >
-                  {(
-                    [
-                      { value: 'all', label: 'الكل' },
-                      { value: 'automatic', label: 'أوتوماتيك' },
-                      { value: 'manual', label: 'يدوي' },
-                    ] as const
-                  ).map((opt) => {
-                    const isSelected = transmissionFilter === opt.value;
-                    return (
+              {/* Compact Filter Controls: Transmission + Equal Daily Price Row + Standalone Zero-Deposit */}
+              <div className="flex flex-col lg:flex-row lg:items-center lg:flex-wrap gap-2">
+                {/* Transmission: Equal 3-column Single Horizontal Row */}
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-xs font-bold text-[var(--karya-text-muted)] shrink-0">
+                    ناقل الحركة:
+                  </span>
+                  <div
+                    className="flex-1 sm:flex-initial sm:min-w-[264px] grid grid-cols-3 items-center gap-1 p-1 rounded-xl bg-[var(--karya-surface)] border border-[var(--karya-border)]"
+                    role="group"
+                    aria-label="تصفية حسب ناقل الحركة"
+                  >
+                    {(
+                      [
+                        { value: 'all', label: 'الكل' },
+                        { value: 'automatic', label: 'أوتوماتيك' },
+                        { value: 'manual', label: 'يدوي' },
+                      ] as const
+                    ).map((opt) => {
+                      const isSelected = transmissionFilter === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => setTransmissionFilter(opt.value)}
+                          className={`w-full whitespace-nowrap rounded-lg px-2 sm:px-3 py-1.5 min-h-[34px] text-xs font-bold text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                            isSelected
+                              ? 'bg-[var(--karya-primary)] text-white shadow-xs'
+                              : 'text-[var(--karya-text)] hover:bg-[var(--karya-bg)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Daily Price Row: 3 Equal Horizontal Buttons */}
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-xs font-bold text-[var(--karya-text-muted)] shrink-0 hidden sm:inline">
+                    السعر اليومي:
+                  </span>
+                  <div
+                    className="w-full sm:w-auto grid grid-cols-3 items-center gap-1.5 sm:gap-2"
+                    role="group"
+                    aria-label="تصفية سريعة حسب الحد الأقصى للسعر اليومي"
+                  >
+                    {platformSettings.quick_price_filters.map((cap) => {
+                      const isSelected = maxDailyPriceFilter === cap;
+                      return (
+                        <button
+                          key={cap}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() =>
+                            setMaxDailyPriceFilter((prev) => (prev === cap ? null : cap))
+                          }
+                          className={`w-full whitespace-nowrap rounded-xl border px-1.5 sm:px-3.5 py-2 min-h-[40px] text-[11px] sm:text-xs font-bold text-center inline-flex items-center justify-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                            isSelected
+                              ? 'bg-[var(--karya-action)] border-[var(--karya-action)] text-white shadow-xs'
+                              : 'bg-[var(--karya-surface)] border-[var(--karya-border)] text-[var(--karya-text)] hover:border-[var(--karya-action)]/45'
+                          }`}
+                        >
+                          <span>حتى</span>
+                          <span className="tabular-nums font-extrabold">{cap}</span>
+                          <span>درهم/يوم</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Standalone Zero-Deposit Badge Button + Optional Inline Reset */}
+                {(platformSettings.allow_zero_deposit ||
+                  brandFilter !== 'all' ||
+                  transmissionFilter !== 'all' ||
+                  maxDailyPriceFilter !== null) && (
+                  <div className="flex items-center justify-between lg:justify-start gap-2">
+                    {platformSettings.allow_zero_deposit && (
                       <button
-                        key={opt.value}
                         type="button"
-                        aria-pressed={isSelected}
-                        onClick={() => setTransmissionFilter(opt.value)}
-                        className={`shrink-0 rounded-lg border px-3 py-1.5 min-h-[34px] text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
-                          isSelected
-                            ? 'bg-[var(--karya-primary)] border-[var(--karya-primary)] text-white'
-                            : 'bg-[var(--karya-surface)] border-[var(--karya-border)] text-[var(--karya-text)] hover:border-[var(--karya-primary)]/45'
+                        aria-pressed={zeroDepositOnly}
+                        onClick={() => setZeroDepositOnly((v) => !v)}
+                        className={`whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2 min-h-[40px] text-xs font-extrabold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                          zeroDepositOnly
+                            ? 'bg-[var(--karya-primary)] border-[var(--karya-primary)] text-white shadow-xs'
+                            : 'bg-[var(--karya-surface)] border-[var(--karya-action)]/30 text-[var(--karya-primary)] hover:border-[var(--karya-action)] hover:bg-[var(--karya-action-soft)]/50'
                         }`}
                       >
-                        {opt.label}
+                        <ShieldCheck
+                          className={`w-4 h-4 shrink-0 ${
+                            zeroDepositOnly ? 'text-[var(--karya-accent)]' : 'text-[var(--karya-action)]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span>بدون ضمانة مالية فقط</span>
                       </button>
-                    );
-                  })}
-                </div>
+                    )}
+
+                    {(brandFilter !== 'all' ||
+                      transmissionFilter !== 'all' ||
+                      maxDailyPriceFilter !== null ||
+                      zeroDepositOnly) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBrandFilter('all');
+                          setTransmissionFilter('all');
+                          setMaxDailyPriceFilter(null);
+                          setZeroDepositOnly(false);
+                        }}
+                        className="whitespace-nowrap text-xs font-bold text-[var(--karya-action)] hover:text-[var(--karya-primary)] hover:underline px-2 py-1.5 min-h-[36px] transition-colors"
+                      >
+                        مسح الفلاتر
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
+            </div>
+          )}
+
+          {/* Balanced Results Summary Bridging Filters and Cards */}
+          {!loadingCars && filteredCars.length > 0 && (
+            <div className="pt-2.5 pb-0.5 border-t border-[var(--karya-border)]/80">
+              <p className="text-[13.5px] sm:text-sm font-semibold text-[var(--karya-text-muted)] leading-relaxed">
+                تم العثور على{' '}
+                <strong className="font-extrabold text-[var(--karya-primary)]">
+                  {formatAgenciesCountAr(agencyGroups.length)}
+                </strong>{' '}
+                توفر{' '}
+                <strong className="font-extrabold text-[var(--karya-primary)]">
+                  {formatCarsCountAr(filteredCars.length)}
+                </strong>{' '}
+                للحجز
+              </p>
             </div>
           )}
         </div>
@@ -638,6 +827,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
               onClick={() => {
                 setBrandFilter('all');
                 setTransmissionFilter('all');
+                setMaxDailyPriceFilter(null);
+                setZeroDepositOnly(false);
               }}
               className="inline-flex items-center gap-1.5 mt-2 px-5 py-2.5 rounded-lg bg-[var(--karya-primary)] text-white text-sm font-bold hover:bg-[var(--karya-primary-hover)] transition-colors"
             >
@@ -648,8 +839,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
           <AgencyGroupList
             groups={agencyGroups}
             searchDays={searchDays}
-            resetKey={`${selectedCity}::${brandFilter}::${transmissionFilter}::${searchPickupDate}::${searchDays}`}
+            resetKey={`${selectedCity}::${brandFilter}::${transmissionFilter}::${maxDailyPriceFilter ?? 'any'}::${zeroDepositOnly}::${searchPickupDate}::${searchDays}`}
             onSelectCar={setSelectedCar}
+            priceBenchmarkMap={priceBenchmarkMap}
+            settings={platformSettings}
           />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -659,6 +852,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 car={car}
                 searchDays={searchDays}
                 onSelect={setSelectedCar}
+                priceBenchmark={priceBenchmarkMap.get(car.id)}
+                settings={platformSettings}
               />
             ))}
           </div>
@@ -668,7 +863,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       {/* ===================== CUSTOMER CARE FAQ SECTION ===================== */}
       <FaqSection
         title="الأسئلة الشائعة – الزبائن"
-        subtitle="كل ما تحتاج معرفته للكراء بدون ضمانة مالية، وبشروط واضحة"
+        subtitle="كل ما تحتاج معرفته حول الأسعار، الضمانة المالية، وشروط الحجز عبر Karya"
         ariaLabel="أسئلة شائعة تهمّ عملاء Karya"
         items={CUSTOMER_FAQS}
         className="max-w-6xl mx-auto px-4 sm:px-6 pb-8 pt-2"
@@ -704,6 +899,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
           car={selectedCar}
           initialPickupDate={searchPickupDate}
           initialDays={searchDays}
+          settings={platformSettings}
           onClose={() => setSelectedCar(null)}
           onBookingCompleted={(booking) => {
             onBookingCreated(booking);

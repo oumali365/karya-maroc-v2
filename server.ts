@@ -64,7 +64,19 @@ function safePinCompare(input: string, expected: string): boolean {
 
 async function startServer() {
   const app = express();
-  app.use(express.json());
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+  app.use(express.json({ limit: '1mb' }));
+  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err instanceof SyntaxError && 'status' in err) {
+      return res.status(400).json({ ok: false, error: 'صيغة الطلب غير صالحة.' });
+    }
+    return next(err);
+  });
 
   // Health endpoint for Cloud Run / deployment readiness checks
   app.get('/api/health', (_req, res) => {

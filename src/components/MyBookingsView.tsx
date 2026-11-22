@@ -18,10 +18,24 @@ import {
   Check,
   Fuel,
   Gauge,
+  Star,
+  AlertTriangle,
 } from 'lucide-react';
 import { supabase, formatDH, getCityLabelAr } from '../lib/supabase';
+import {
+  canCustomerReviewBooking,
+  fetchPlatformSettings,
+  getBookingStatusLabelAr,
+  getCachedPlatformSettings,
+  getDepositTierInfo,
+} from '../lib/bookingPolicy';
 import { CarImage } from './CarImage';
-import type { BookingStatus, CreatedBooking } from '../types/karya';
+import type {
+  BookingStatus,
+  ComplaintType,
+  CreatedBooking,
+  PlatformSettings,
+} from '../types/karya';
 
 const PICKUP_CHECKLIST_STORAGE_KEY = 'karya_pickup_checklist_v1';
 
@@ -60,7 +74,7 @@ const PICKUP_CHECKLIST_ITEMS: PickupChecklistItemDef[] = [
   {
     id: 'contract_docs',
     title: 'العقد الرسمي والوثائق الشخصية',
-    hint: 'تقديم البطاقة الوطنية ورخصة السياقة (3 سنوات+) وتوقيع عقد الكراء الرسمي مع الاحتفاظ بنسخة.',
+    hint: 'تقديم البطاقة الوطنية ورخصة السياقة (سنتين+ على الأقل) وتوقيع عقد الكراء الرسمي مع الاحتفاظ بنسخة والالتزام بالضمانة المالية المعلنة.',
   },
   {
     id: 'fuel_remaining_pay',
@@ -111,48 +125,52 @@ function getStatusBadge(status: BookingStatus): {
   badgeClasses: string;
   icon: React.ReactNode;
 } {
+  const label = getBookingStatusLabelAr(status);
   switch (status) {
     case 'payment_verified':
+    case 'confirmed':
+    case 'ready_for_pickup':
       return {
-        label: 'مؤكد',
+        label,
         badgeClasses: 'bg-emerald-50 text-emerald-800 border border-emerald-200',
         icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />,
       };
     case 'car_delivered':
-    case 'completed':
+    case 'rental_in_progress':
       return {
-        label: 'تم الاستلام',
-        badgeClasses: 'bg-[var(--karya-primary-soft)] text-[var(--karya-primary)] border border-[var(--karya-border)]',
+        label,
+        badgeClasses:
+          'bg-[var(--karya-primary-soft)] text-[var(--karya-primary)] border border-[var(--karya-border)]',
         icon: <CarFront className="w-3.5 h-3.5 text-[var(--karya-primary)] shrink-0" />,
       };
-    case 'refund_requested':
-      return {
-        label: 'قيد مراجعة الاسترجاع',
-        badgeClasses: 'bg-red-50 text-red-700 border border-red-200',
-        icon: <RotateCcw className="w-3.5 h-3.5 text-red-600 shrink-0" />,
-      };
+    case 'returned':
+    case 'completed':
     case 'refunded':
       return {
-        label: 'تم إرجاع مبلغ التأكيد',
+        label,
         badgeClasses: 'bg-emerald-50 text-emerald-800 border border-emerald-200',
         icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />,
       };
+    case 'refund_requested':
+    case 'rejected':
+    case 'disputed':
+      return {
+        label,
+        badgeClasses: 'bg-red-50 text-red-700 border border-red-200',
+        icon: <RotateCcw className="w-3.5 h-3.5 text-red-600 shrink-0" />,
+      };
     case 'cancelled':
       return {
-        label: 'ملغى',
-        badgeClasses: 'bg-slate-100 text-[var(--karya-text-muted)] border border-[var(--karya-border)]',
+        label,
+        badgeClasses:
+          'bg-slate-100 text-[var(--karya-text-muted)] border border-[var(--karya-border)]',
         icon: <XCircle className="w-3.5 h-3.5 text-[var(--karya-text-muted)] shrink-0" />,
       };
     case 'pending_payment':
-      return {
-        label: 'بانتظار إرفاق الوصل',
-        badgeClasses: 'bg-amber-50 text-amber-800 border border-amber-200',
-        icon: <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />,
-      };
     case 'payment_uploaded':
     default:
       return {
-        label: 'قيد الانتظار',
+        label,
         badgeClasses: 'bg-amber-50 text-amber-800 border border-amber-200',
         icon: <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />,
       };
@@ -206,7 +224,12 @@ function getRefundEligibility(booking: CreatedBooking): {
   eligible: boolean;
   blockedMessage: string | null;
 } {
-  if (booking.status !== 'payment_uploaded' && booking.status !== 'payment_verified') {
+  if (
+    booking.status !== 'payment_uploaded' &&
+    booking.status !== 'payment_verified' &&
+    booking.status !== 'confirmed' &&
+    booking.status !== 'rejected'
+  ) {
     return { eligible: false, blockedMessage: null };
   }
 
@@ -218,13 +241,17 @@ function getRefundEligibility(booking: CreatedBooking): {
     };
   }
 
-  if (booking.agency_ack_status === 'unavailable' || booking.refund_allowed_by_admin) {
+  if (
+    booking.status === 'rejected' ||
+    booking.agency_ack_status === 'unavailable' ||
+    booking.refund_allowed_by_admin
+  ) {
     return { eligible: true, blockedMessage: null };
   }
 
   const deliveryTime = new Date(booking.delivery_at).getTime();
   if (
-    booking.status === 'payment_verified' &&
+    (booking.status === 'payment_verified' || booking.status === 'confirmed') &&
     !Number.isNaN(deliveryTime) &&
     Date.now() > deliveryTime
   ) {
@@ -267,6 +294,9 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   const [refundFeedback, setRefundFeedback] = useState<string | null>(null);
   const [refundError, setRefundError] = useState<string | null>(null);
 
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(() =>
+    getCachedPlatformSettings(),
+  );
   const [checklistsByCode, setChecklistsByCode] = useState<Record<string, PickupInspectionRecord>>(() =>
     loadAllChecklists(),
   );
@@ -278,8 +308,29 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   const [checklistSavedMsg, setChecklistSavedMsg] = useState<string | null>(null);
   const [checklistCopied, setChecklistCopied] = useState(false);
 
+  // Verified Review State (only after returned / completed)
+  const [reviewTarget, setReviewTarget] = useState<CreatedBooking | null>(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewPhone, setReviewPhone] = useState('');
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewFeedback, setReviewFeedback] = useState<string | null>(null);
+
+  // Anti-circumvention & Policy Complaint State
+  const [complaintTarget, setComplaintTarget] = useState<CreatedBooking | null>(null);
+  const [complaintType, setComplaintType] = useState<ComplaintType>('off_platform_solicitation');
+  const [complaintDescription, setComplaintDescription] = useState('');
+  const [complaintPhone, setComplaintPhone] = useState('');
+  const [complaintSubmitting, setComplaintSubmitting] = useState(false);
+  const [complaintError, setComplaintError] = useState<string | null>(null);
+  const [complaintFeedback, setComplaintFeedback] = useState<string | null>(null);
+
   useEffect(() => {
     let active = true;
+    fetchPlatformSettings().then((s) => {
+      if (active) setPlatformSettings(s);
+    });
 
     const loadAuthenticatedCustomerBookings = async () => {
       try {
@@ -300,11 +351,18 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
               booking_code: String(row.booking_code),
               car_label: `${row.agency_cars?.brand || ''} ${row.agency_cars?.model || ''}`.trim(),
               car_image: String(row.agency_cars?.primary_image_url || ''),
+              agency_id: row.agency_id ? String(row.agency_id) : undefined,
+              agency_car_id: row.agency_car_id ? String(row.agency_car_id) : undefined,
               agency_name: String(row.agencies?.name || ''),
               city: String(row.agency_cars?.city || ''),
               pickup_location: row.pickup_location ?? undefined,
               days: Number(row.days),
               daily_price: Number(row.daily_price),
+              deposit_amount: Number(row.deposit_amount ?? 0),
+              min_license_years_required: row.min_license_years_required
+                ? Number(row.min_license_years_required)
+                : 2,
+              rental_terms_snapshot: row.rental_terms_snapshot ?? null,
               total_amount: Number(row.total_amount),
               commission_amount: Number(row.commission_amount),
               agency_payout_amount: Number(row.agency_payout_amount),
@@ -313,6 +371,8 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
               agency_ack_status: row.agency_ack_status ?? 'pending',
               dispute_flag: row.dispute_flag ?? null,
               refund_allowed_by_admin: Boolean(row.refund_allowed_by_admin),
+              delivery_checklist: row.delivery_checklist ?? null,
+              return_checklist: row.return_checklist ?? null,
               is_demo: false,
             })),
           );
@@ -339,6 +399,13 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
               ...item,
               booking_id: String(r.booking_id),
               car_image: item.car_image || String(r.car_image || ''),
+              agency_id: r.agency_id ? String(r.agency_id) : item.agency_id,
+              deposit_amount: Number(r.deposit_amount ?? item.deposit_amount ?? 0),
+              min_license_years_required: Number(
+                r.min_license_years_required ?? item.min_license_years_required ?? 2,
+              ),
+              rental_terms_snapshot: r.rental_terms_snapshot ?? item.rental_terms_snapshot ?? null,
+              has_review: Boolean(r.has_review ?? item.has_review),
               status: r.status,
               agency_ack_status: r.agency_ack_status ?? 'pending',
               dispute_flag: r.dispute_flag ?? null,
@@ -391,10 +458,15 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           booking_code: String(r.booking_code),
           car_label: String(r.car_label),
           car_image: String(r.car_image || ''),
+          agency_id: r.agency_id ? String(r.agency_id) : undefined,
           agency_name: String(r.agency_name),
           city: String(r.city),
           days: Number(r.days),
           daily_price: 0,
+          deposit_amount: Number(r.deposit_amount ?? 0),
+          min_license_years_required: Number(r.min_license_years_required ?? 2),
+          rental_terms_snapshot: r.rental_terms_snapshot ?? null,
+          has_review: Boolean(r.has_review),
           total_amount: Number(r.total_amount),
           commission_amount: Number(r.commission_amount),
           agency_payout_amount: Number(r.agency_payout_amount),
@@ -570,6 +642,97 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
     }
   };
 
+  const openReviewForBooking = (booking: CreatedBooking) => {
+    setReviewTarget(booking);
+    setReviewRating(5);
+    setReviewComment('');
+    setReviewPhone(booking.customer_phone || trackPhone.trim() || '');
+    setReviewError(null);
+    setReviewFeedback(null);
+  };
+
+  const handleSubmitReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewTarget) return;
+    setReviewError(null);
+
+    if (!canCustomerReviewBooking(reviewTarget.status, reviewTarget.has_review)) {
+      setReviewError('التقييم متاح فقط مرة واحدة بعد إرجاع السيارة أو إغلاق الحجز.');
+      return;
+    }
+
+    setReviewSubmitting(true);
+    try {
+      if (!reviewTarget.is_demo) {
+        const { error } = await supabase.rpc('submit_booking_review', {
+          p_booking_id: reviewTarget.booking_id,
+          p_booking_code: reviewTarget.booking_code,
+          p_customer_phone: reviewPhone.trim() || reviewTarget.customer_phone || '',
+          p_rating: reviewRating,
+          p_comment: reviewComment.trim() || null,
+        });
+        if (error) throw new Error(error.message);
+      }
+
+      const code = reviewTarget.booking_code;
+      setLookupBookings((prev) =>
+        prev.map((b) => (b.booking_code === code ? { ...b, has_review: true } : b)),
+      );
+      setAccountBookings((prev) =>
+        prev.map((b) => (b.booking_code === code ? { ...b, has_review: true } : b)),
+      );
+      setReviewFeedback('شكراً لك! تم تسجيل تقييمك للوكالة بنجاح.');
+      setReviewTarget(null);
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : 'تعذر إرسال التقييم حالياً.');
+    } finally {
+      setReviewSubmitting(false);
+    }
+  };
+
+  const openComplaintForBooking = (booking: CreatedBooking) => {
+    setComplaintTarget(booking);
+    setComplaintType('off_platform_solicitation');
+    setComplaintDescription('');
+    setComplaintPhone(booking.customer_phone || trackPhone.trim() || '');
+    setComplaintError(null);
+    setComplaintFeedback(null);
+  };
+
+  const handleSubmitComplaint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!complaintTarget) return;
+    setComplaintError(null);
+
+    if (complaintDescription.trim().length < 10) {
+      setComplaintError('يرجى كتابة وصف واضح للمخالفة أو تفاصيل الحادثة (10 أحرف على الأقل).');
+      return;
+    }
+
+    setComplaintSubmitting(true);
+    try {
+      if (!complaintTarget.is_demo) {
+        const { error } = await supabase.rpc('submit_booking_complaint', {
+          p_booking_id: complaintTarget.booking_id,
+          p_booking_code: complaintTarget.booking_code,
+          p_reporter_phone: complaintPhone.trim() || complaintTarget.customer_phone || '',
+          p_complaint_type: complaintType,
+          p_description: complaintDescription.trim(),
+        });
+        if (error) throw new Error(error.message);
+      }
+
+      setComplaintFeedback(
+        'تم استلام بلاغك بسرية تامة وستراجعه إدارة Karya لاتخاذ الإجراءات اللازمة وحماية حقوقك.',
+      );
+      setComplaintTarget(null);
+    } catch (err) {
+      setComplaintError(err instanceof Error ? err.message : 'تعذر إرسال البلاغ حالياً.');
+    } finally {
+      setComplaintSubmitting(false);
+    }
+  };
+
   return (
     <section className="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-6" dir="rtl">
       {/* Page Title */}
@@ -641,6 +804,26 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         >
           <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-700" />
           <span>{refundFeedback}</span>
+        </div>
+      )}
+
+      {reviewFeedback && (
+        <div
+          role="status"
+          className="rounded-xl bg-emerald-50 border border-emerald-200 px-5 py-3.5 text-xs sm:text-sm text-emerald-800 flex items-center gap-2.5"
+        >
+          <Star className="w-5 h-5 shrink-0 text-[#D49A42] fill-[#D49A42]" />
+          <span>{reviewFeedback}</span>
+        </div>
+      )}
+
+      {complaintFeedback && (
+        <div
+          role="status"
+          className="rounded-xl bg-amber-50 border border-amber-200 px-5 py-3.5 text-xs sm:text-sm text-amber-900 flex items-center gap-2.5"
+        >
+          <ShieldCheck className="w-5 h-5 shrink-0 text-amber-700" />
+          <span>{complaintFeedback}</span>
         </div>
       )}
 
@@ -741,7 +924,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                   <div className="rounded-lg bg-[var(--karya-bg)] border border-[var(--karya-border)]/70 p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-3 items-center">
                     <div>
                       <div className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
-                        مبلغ تأكيد الحجز (10%)
+                        التسبيق لتأكيد الحجز (10%)
                       </div>
                       <div className="text-base sm:text-lg font-extrabold text-[var(--karya-action)] font-mono-tabular mt-0.5">
                         {formatDH(booking.commission_amount)}
@@ -757,29 +940,54 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="col-span-2 sm:col-span-1 flex sm:justify-end">
-                      <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--karya-action)]">
-                        <ShieldCheck className="w-4 h-4" />
-                        <span>بدون ضمانة مالية</span>
-                      </div>
-                    </div>
+                    {(() => {
+                      const depositAmt = Number(booking.deposit_amount ?? 0);
+                      const depositInfo = getDepositTierInfo(depositAmt);
+                      const isZero = depositInfo.isZeroDeposit && platformSettings.allow_zero_deposit;
+                      return (
+                        <div className="col-span-2 sm:col-span-1 flex sm:justify-end">
+                          <div
+                            className={`inline-flex items-center gap-1.5 text-xs font-extrabold ${
+                              isZero ? 'text-emerald-700' : 'text-[var(--karya-primary)]'
+                            }`}
+                          >
+                            <ShieldCheck
+                              className={`w-4 h-4 ${
+                                isZero ? 'text-emerald-700' : 'text-[var(--karya-action)]'
+                              }`}
+                            />
+                            <span>
+                              {isZero ? 'الكراء بدون ضمانة مالية' : depositInfo.shortLabelAr}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
+
+                  {booking.rental_terms_snapshot && (
+                    <div className="rounded-lg bg-slate-50 border border-[var(--karya-border)] px-3 py-2 text-[11px] text-[var(--karya-text)]">
+                      <strong className="text-[var(--karya-primary)]">شروط الوكالة:</strong>{' '}
+                      {booking.rental_terms_snapshot}
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <span className="text-[11px] text-[var(--karya-text-muted)]">
-                      أي تمديد خارج المنصة لا يشمله مسار حماية مبلغ تأكيد الحجز.
+                      أي تمديد خارج المنصة لا يشمله مسار حماية التسبيق أو الدعم.
                     </span>
 
-                    {booking.agency_ack_status === 'unavailable' &&
-                      (booking.status === 'payment_uploaded' ||
-                        booking.status === 'payment_verified') && (
+                    {(booking.agency_ack_status === 'unavailable' || booking.status === 'rejected') &&
+                      ['payment_uploaded', 'payment_verified', 'confirmed', 'rejected'].includes(
+                        booking.status,
+                      ) && (
                         <div className="w-full rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-800">
-                          اعتذرت الوكالة عن توفير السيارة — يمكنك الآن طلب استرجاع مبلغ تأكيد الحجز كاملاً.
+                          اعتذرت الوكالة عن توفير السيارة — يمكنك الآن طلب استرجاع التسبيق كاملاً.
                         </div>
                       )}
 
                     <div className="flex flex-wrap items-center gap-2">
-                      {!['cancelled', 'refund_requested', 'refunded'].includes(booking.status) && (() => {
+                      {!['cancelled', 'refund_requested', 'refunded', 'rejected'].includes(booking.status) && (() => {
                         const savedChecklist = checklistsByCode[booking.booking_code];
                         const checkedCount = savedChecklist?.checkedIds.length ?? 0;
                         const totalItems = PICKUP_CHECKLIST_ITEMS.length;
@@ -814,6 +1022,35 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                           </button>
                         );
                       })()}
+
+                      {canCustomerReviewBooking(booking.status, booking.has_review) && (
+                        <button
+                          type="button"
+                          onClick={() => openReviewForBooking(booking)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 px-3.5 py-2 min-h-[38px] text-xs font-extrabold transition-colors whitespace-nowrap"
+                        >
+                          <Star className="w-3.5 h-3.5 text-[#D49A42] fill-[#D49A42]" />
+                          <span>تقييم الوكالة</span>
+                        </button>
+                      )}
+
+                      {booking.has_review && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>تم إرسال التقييم</span>
+                        </span>
+                      )}
+
+                      {!['pending_payment', 'cancelled'].includes(booking.status) && (
+                        <button
+                          type="button"
+                          onClick={() => openComplaintForBooking(booking)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--karya-border)] bg-white hover:bg-slate-50 text-[var(--karya-text-muted)] hover:text-red-700 px-3 py-2 min-h-[38px] text-xs font-bold transition-colors whitespace-nowrap"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          <span>الإبلاغ عن مخالفة</span>
+                        </button>
+                      )}
 
                       {refundEligibility.eligible && (
                         <button
@@ -995,7 +1232,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                   />
                 </div>
                 <p className="text-[11px] text-[var(--karya-text-muted)] leading-relaxed">
-                  افحص السيارة مع مسؤول الوكالة قبل تسليم المبلغ المتبقي (<strong className="text-[var(--karya-primary)] font-mono-tabular">{formatDH(checklistTarget.agency_payout_amount)}</strong>) وتوقيع العقد، لتفادي أي خلاف عند الإرجاع.
+                  افحص السيارة مع مسؤول الوكالة قبل تسليم المبلغ المتبقي (<strong className="text-[var(--karya-primary)] font-mono-tabular">{formatDH(checklistTarget.agency_payout_amount)}</strong>) وتأكيد الضمانة المالية (<strong className="text-[var(--karya-primary)] font-mono-tabular">{Number(checklistTarget.deposit_amount ?? 0) === 0 ? 'بدون ضمانة (0 درهم)' : formatDH(Number(checklistTarget.deposit_amount ?? 0))}</strong>) وتوقيع العقد، لتفادي أي خلاف عند الإرجاع.
                 </p>
               </div>
 
@@ -1164,6 +1401,208 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Verified Post-Return Agency Review Modal */}
+      {reviewTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-[#173B57]/60 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setReviewTarget(null)}
+        >
+          <form
+            onSubmit={handleSubmitReview}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[var(--karya-surface)] w-full sm:max-w-md rounded-t-2xl sm:rounded-xl shadow-2xl border border-[var(--karya-border)] p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-extrabold text-[var(--karya-primary)]">
+                  تقييم تجربة الكراء مع {reviewTarget.agency_name}
+                </h2>
+                <p className="text-xs text-[var(--karya-text-muted)] mt-0.5">
+                  {reviewTarget.car_label} · <span className="font-mono-tabular">{reviewTarget.booking_code}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReviewTarget(null)}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold text-[var(--karya-primary)]">التقييم العام</div>
+              <div className="flex items-center gap-2">
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <button
+                    key={star}
+                    type="button"
+                    onClick={() => setReviewRating(star)}
+                    className="p-1.5 rounded-lg hover:bg-amber-50 transition-colors"
+                    aria-label={`تقييم ${star} من 5`}
+                  >
+                    <Star
+                      className={`w-7 h-7 ${
+                        star <= reviewRating
+                          ? 'text-[#D49A42] fill-[#D49A42]'
+                          : 'text-slate-300'
+                      }`}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                رقم الهاتف المرتبط بالحجز (للتحقق)
+              </label>
+              <input
+                type="tel"
+                dir="ltr"
+                required
+                placeholder="06XXXXXXXX"
+                value={reviewPhone}
+                onChange={(e) => setReviewPhone(e.target.value)}
+                className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] bg-white px-3 py-2 text-sm font-mono focus:border-[var(--karya-action)] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                ملاحظتك حول نظافة السيارة والالتزام بالموعد والضمانة المالية (اختياري)
+              </label>
+              <textarea
+                rows={3}
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value)}
+                placeholder="شاركنا تجربتك بموضوعية لمساعدة العملاء الآخرين..."
+                className="w-full rounded-lg border border-[var(--karya-border)] bg-white px-3 py-2 text-xs sm:text-sm focus:border-[var(--karya-action)] focus:outline-none"
+              />
+            </div>
+
+            {reviewError && (
+              <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-semibold">
+                {reviewError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={reviewSubmitting}
+              className="w-full min-h-[44px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-2"
+            >
+              {reviewSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>إرسال التقييم الموثق</span>
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Policy / Anti-Circumvention Complaint Modal */}
+      {complaintTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-[#173B57]/60 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setComplaintTarget(null)}
+        >
+          <form
+            onSubmit={handleSubmitComplaint}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[var(--karya-surface)] w-full sm:max-w-md rounded-t-2xl sm:rounded-xl shadow-2xl border border-[var(--karya-border)] p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-extrabold text-[var(--karya-primary)] flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-red-600" />
+                  <span>الإبلاغ عن مخالفة ({complaintTarget.booking_code})</span>
+                </h2>
+                <p className="text-xs text-[var(--karya-text-muted)] mt-0.5">
+                  {complaintTarget.agency_name} · بلاغك يُعالج بسرية لحماية حقوقك
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setComplaintTarget(null)}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                نوع المخالفة
+              </label>
+              <select
+                value={complaintType}
+                onChange={(e) => setComplaintType(e.target.value as ComplaintType)}
+                className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] bg-white px-3 py-2 text-xs sm:text-sm focus:border-[var(--karya-action)] focus:outline-none"
+              >
+                <option value="off_platform_solicitation">
+                  طلب إلغاء الحجز وإتمام الكراء خارج منصة Karya
+                </option>
+                <option value="deposit_mismatch">
+                  طلب ضمانة مالية مخالفة للمعلن أو طلب شيك ضمان
+                </option>
+                <option value="car_condition">عدم مطابقة السيارة للمواصفات أو الحالة</option>
+                <option value="hidden_fees">طلب مصاريف إضافية غير معلنة</option>
+                <option value="other">مخالفة أخرى</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                رقم الهاتف المرتبط بالحجز (للتحقق)
+              </label>
+              <input
+                type="tel"
+                dir="ltr"
+                required
+                placeholder="06XXXXXXXX"
+                value={complaintPhone}
+                onChange={(e) => setComplaintPhone(e.target.value)}
+                className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] bg-white px-3 py-2 text-sm font-mono focus:border-[var(--karya-action)] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                تفاصيل المخالفة
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={complaintDescription}
+                onChange={(e) => setComplaintDescription(e.target.value)}
+                placeholder="اذكر ما حدث بوضوح (مثل طلب ضمانة أعلى من المعلن أو محاولة تحويل الكراء خارج المنصة)..."
+                className="w-full rounded-lg border border-[var(--karya-border)] bg-white px-3 py-2 text-xs sm:text-sm focus:border-[var(--karya-action)] focus:outline-none"
+              />
+            </div>
+
+            {complaintError && (
+              <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-semibold">
+                {complaintError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={complaintSubmitting}
+              className="w-full min-h-[44px] rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-2"
+            >
+              {complaintSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>إرسال البلاغ للإدارة</span>
+            </button>
+          </form>
         </div>
       )}
     </section>

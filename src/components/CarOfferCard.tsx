@@ -6,15 +6,24 @@ import {
   Gauge,
   ArrowLeft,
   ShieldCheck,
+  ShieldAlert,
   CalendarClock,
+  BadgeCheck,
+  TrendingDown,
 } from 'lucide-react';
 import { CarImage } from './CarImage';
-import type { CarOffer } from '../types/karya';
+import {
+  DEFAULT_PLATFORM_SETTINGS,
+  type PriceBenchmarkResult,
+} from '../lib/bookingPolicy';
+import type { CarOffer, PlatformSettings } from '../types/karya';
 
 interface CarOfferCardProps {
   car: CarOffer;
   searchDays: number;
   onSelect: (car: CarOffer) => void;
+  priceBenchmark?: PriceBenchmarkResult;
+  settings?: PlatformSettings;
 }
 
 function getFuelLabel(fuel: CarOffer['fuel_type']): string {
@@ -43,17 +52,21 @@ export const CarOfferCard: React.FC<CarOfferCardProps> = ({
   car,
   searchDays,
   onSelect,
+  priceBenchmark,
+  settings = DEFAULT_PLATFORM_SETTINGS,
 }) => {
   const total = car.daily_price * searchDays;
   const isBooked = Boolean(car.is_booked);
   const bookedUntilText = formatBookedUntil(car.booked_until);
+  const depositAmount = Number(car.deposit_amount ?? 0);
+  const showZeroDepositBadge = depositAmount === 0 && settings.allow_zero_deposit;
 
   return (
     <article
       className={`group bg-[var(--karya-surface)] rounded-xl border overflow-hidden flex flex-col transition-all duration-200 ${
         isBooked
           ? 'border-red-200/90 bg-slate-50/60'
-          : 'border-[var(--karya-border)] hover:border-[var(--karya-action)]/45 hover:shadow-[0_10px_28px_-10px_rgba(23,59,87,0.16)] hover:-translate-y-0.5'
+          : 'border-[var(--karya-border)] shadow-[0_2px_12px_-6px_rgba(23,59,87,0.08)] hover:border-[var(--karya-action)]/45 hover:shadow-[0_10px_28px_-10px_rgba(23,59,87,0.16)] hover:-translate-y-0.5'
       }`}
     >
       {/* Automotive Showcase Image */}
@@ -98,13 +111,13 @@ export const CarOfferCard: React.FC<CarOfferCardProps> = ({
               className="w-3.5 h-3.5 fill-[#D49A42] text-[#D49A42]"
               aria-hidden="true"
             />
-            <span className="font-mono-tabular">{car.agency_rating.toFixed(1)}</span>
+            <span className="tabular-nums">{car.agency_rating.toFixed(1)}</span>
           </div>
         )}
 
         {/* Model Year Label */}
         {car.model_year && !isBooked && (
-          <span className="absolute top-3 right-3 inline-flex items-center rounded-lg bg-[#173B57]/90 backdrop-blur-xs text-white text-[11px] font-bold px-2.5 py-1 shadow-sm font-mono-tabular">
+          <span className="absolute top-3 right-3 inline-flex items-center rounded-lg bg-[#173B57]/90 backdrop-blur-xs text-white text-[11px] font-bold px-2.5 py-1 shadow-sm tabular-nums">
             {car.model_year}
           </span>
         )}
@@ -126,27 +139,53 @@ export const CarOfferCard: React.FC<CarOfferCardProps> = ({
       </button>
 
       {/* Card Body */}
-      <div className="p-3.5 sm:p-5 flex-1 flex flex-col gap-3 sm:gap-3.5">
-        {/* Car Title, Agency & No-Deposit Indicator */}
-        <div className="space-y-1">
+      <div className="p-4 sm:p-5 flex-1 flex flex-col gap-3.5">
+        {/* Car Title, Agency & Deposit Policy Indicator */}
+        <div className="space-y-2">
           <div className="flex items-start justify-between gap-2">
             <h3 className="font-extrabold text-base sm:text-lg text-[var(--karya-primary)] leading-snug truncate">
               {car.brand} {car.model}
             </h3>
+            {priceBenchmark?.tier === 'competitive' && (
+              <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 px-2 py-0.5 text-[10.5px] font-extrabold">
+                <TrendingDown className="w-3 h-3" aria-hidden="true" />
+                <span>سعر تنافسي</span>
+              </span>
+            )}
+            {priceBenchmark?.tier === 'high' && (
+              <span className="shrink-0 inline-flex items-center rounded-md bg-amber-50 border border-amber-200 text-amber-800 px-2 py-0.5 text-[10.5px] font-bold">
+                مرتفع نسبياً عن المشابه
+              </span>
+            )}
           </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="text-[var(--karya-text-muted)] font-medium truncate">
-              {car.agency_name}
+            <span className="inline-flex items-center gap-1 text-[var(--karya-text-muted)] font-semibold truncate">
+              <span className="truncate">{car.agency_name}</span>
+              {car.agency_trusted_badge && (
+                <BadgeCheck
+                  className="w-3.5 h-3.5 text-[var(--karya-action)] shrink-0"
+                  aria-label="وكالة موثوقة"
+                />
+              )}
             </span>
-            <span className="inline-flex items-center gap-1 font-bold text-[var(--karya-action)] shrink-0">
-              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>بدون ضمانة مالية</span>
-            </span>
+
+            {showZeroDepositBadge ? (
+              <span className="inline-flex items-center gap-1 font-bold text-[var(--karya-action)] bg-[var(--karya-action-soft)] border border-[var(--karya-action)]/25 rounded-md px-2.5 py-0.5 text-[11px] shrink-0">
+                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>الكراء بدون ضمانة مالية</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 font-bold text-slate-700 bg-slate-100 border border-slate-200 rounded-md px-2.5 py-0.5 text-[11px] shrink-0">
+                <ShieldAlert className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
+                <span className="tabular-nums">الضمانة المالية: {depositAmount} درهم</span>
+              </span>
+            )}
           </div>
         </div>
 
         {/* Unified Specs Bar with Neutral Icons & Hairline Dividers */}
-        <div className="grid grid-cols-3 divide-x divide-x-reverse divide-[var(--karya-border)] rounded-lg bg-[var(--karya-bg)] border border-[var(--karya-border)]/70 py-2">
+        <div className="grid grid-cols-3 divide-x divide-x-reverse divide-[var(--karya-border)] rounded-lg bg-[var(--karya-surface-muted)] border border-[var(--karya-border)]/80 py-2.5">
           <div className="px-2 flex items-center justify-center gap-1.5 text-[11px] font-bold text-[var(--karya-text)]">
             <Fuel className="w-3.5 h-3.5 text-[var(--karya-text-muted)] shrink-0" aria-hidden="true" />
             <span className="truncate">{getFuelLabel(car.fuel_type)}</span>
@@ -164,20 +203,20 @@ export const CarOfferCard: React.FC<CarOfferCardProps> = ({
         </div>
 
         {/* Prominent Daily Price & Booking CTA */}
-        <div className="mt-auto pt-3 sm:pt-3.5 border-t border-[var(--karya-border)] flex items-center justify-between gap-3">
+        <div className="mt-auto pt-3.5 border-t border-[var(--karya-border)]/80 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="text-[11px] font-semibold text-[var(--karya-text-muted)] mb-0.5">
               السعر اليومي
             </div>
             <div className="flex items-baseline gap-1">
-              <span className="text-xl sm:text-2xl font-extrabold text-[var(--karya-primary)] font-mono-tabular leading-none">
+              <span className="text-xl sm:text-2xl font-extrabold text-[var(--karya-primary)] tabular-nums leading-none">
                 {car.daily_price}
               </span>
-              <span className="text-xs font-bold text-[var(--karya-text-muted)]">DH / يوم</span>
+              <span className="text-xs font-bold text-[var(--karya-text-muted)]">درهم / يوم</span>
             </div>
             {total > 0 && (
-              <p className="text-[11px] text-[var(--karya-text-muted)] mt-1 font-mono-tabular truncate">
-                الإجمالي <strong className="text-[var(--karya-text)]">{total} DH</strong> ·{' '}
+              <p className="text-[11px] text-[var(--karya-text-muted)] mt-1 tabular-nums truncate">
+                الإجمالي <strong className="text-[var(--karya-text)]">{total} درهم</strong> ·{' '}
                 {formatDays(searchDays)}
               </p>
             )}
@@ -209,3 +248,4 @@ export const CarOfferCard: React.FC<CarOfferCardProps> = ({
     </article>
   );
 };
+

@@ -20,6 +20,10 @@ import {
   X,
   RefreshCw,
   Search,
+  Award,
+  Settings,
+  History,
+  ShieldAlert,
 } from 'lucide-react';
 import { supabase, formatDH, getCityLabelAr } from '../lib/supabase';
 import {
@@ -27,6 +31,13 @@ import {
   logoutAdminAccess,
   verifyAdminAccess,
 } from '../lib/adminAuth';
+import {
+  DEFAULT_PLATFORM_SETTINGS,
+  getBookingStatusLabelAr,
+  getDepositTierInfo,
+  mergePlatformSettings,
+  setCachedPlatformSettings,
+} from '../lib/bookingPolicy';
 import { compressImageFile, formatFileSize } from '../lib/imageCompression';
 import {
   KNOWN_ECONOMIC_BRANDS,
@@ -38,9 +49,13 @@ import type {
   AdminReassignCarOption,
   AgencyBookingRecord,
   AgencyProfile,
+  AuditLogEntry,
+  BookingComplaint,
   CatalogCar,
+  EnforcementAction,
   FuelType,
   PayoutRecord,
+  PlatformSettings,
   TransmissionType,
 } from '../types/karya';
 
@@ -50,7 +65,9 @@ interface AdminConsoleProps {
 }
 
 export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLogout }) => {
-  const [tab, setTab] = useState<'receipts' | 'payouts' | 'agencies' | 'catalog'>('receipts');
+  const [tab, setTab] = useState<
+    'receipts' | 'payouts' | 'agencies' | 'catalog' | 'complaints' | 'settings' | 'audit'
+  >('receipts');
   const [loading, setLoading] = useState(true);
   const [authorized, setAuthorized] = useState(false);
 
@@ -59,6 +76,17 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
   const [agencies, setAgencies] = useState<AgencyProfile[]>([]);
   const [catalog, setCatalog] = useState<CatalogCar[]>([]);
   const [availableCars, setAvailableCars] = useState<AdminReassignCarOption[]>([]);
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(
+    DEFAULT_PLATFORM_SETTINGS,
+  );
+  const [settingsDraft, setSettingsDraft] = useState<PlatformSettings>(DEFAULT_PLATFORM_SETTINGS);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsFeedback, setSettingsFeedback] = useState<string | null>(null);
+  const [complaints, setComplaints] = useState<BookingComplaint[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [complaintNotes, setComplaintNotes] = useState<Record<string, string>>({});
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
+
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [reassignBookingId, setReassignBookingId] = useState<string | null>(null);
@@ -115,16 +143,25 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       });
 
       if (!dashErr && dashData && typeof dashData === 'object') {
-        const payload = dashData as Record<string, any[]>;
-        setBookings((payload.bookings || []) as AgencyBookingRecord[]);
-        setPayouts((payload.payouts || []) as PayoutRecord[]);
-        setAgencies((payload.agencies || []) as AgencyProfile[]);
-        setAvailableCars((payload.available_cars || []) as AdminReassignCarOption[]);
+        const payload = dashData as Record<string, unknown>;
+        setBookings(((payload.bookings as AgencyBookingRecord[]) || []) as AgencyBookingRecord[]);
+        setPayouts(((payload.payouts as PayoutRecord[]) || []) as PayoutRecord[]);
+        setAgencies(((payload.agencies as AgencyProfile[]) || []) as AgencyProfile[]);
+        setAvailableCars(((payload.available_cars as AdminReassignCarOption[]) || []) as AdminReassignCarOption[]);
         setCatalog(
           Array.isArray(payload.catalog) && payload.catalog.length > 0
-            ? payload.catalog.map((r) => mapCatalogRow(r))
+            ? payload.catalog.map((r) => mapCatalogRow(r as Record<string, any>))
             : STARTER_CATALOG,
         );
+        const mergedSettings = mergePlatformSettings(
+          ((payload.platform_settings ?? payload.settings) as Partial<PlatformSettings> | undefined) ||
+            null,
+        );
+        setPlatformSettings(mergedSettings);
+        setSettingsDraft(mergedSettings);
+        setCachedPlatformSettings(mergedSettings);
+        setComplaints(((payload.complaints as BookingComplaint[]) || []) as BookingComplaint[]);
+        setAuditLogs(((payload.audit_logs as AuditLogEntry[]) || []) as AuditLogEntry[]);
         setLastRefreshedAt(new Date());
         setLoading(false);
         setRefreshing(false);
@@ -132,14 +169,22 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       }
 
       // Fallback direct table queries if admin logged in via Supabase Auth or schema RPC isn't updated yet
-      const [bRes, pRes, aRes, cRes] = await Promise.all([
+      const [bRes, pRes, aRes, cRes, sRes, compRes, auditRes] = await Promise.all([
         supabase
           .from('bookings')
           .select('*, agencies(name), agency_cars(brand, model)')
           .order('created_at', { ascending: false }),
         supabase.from('payouts').select('*').order('created_at', { ascending: false }),
-        supabase.from('agencies').select('*').order('created_at', { ascending: false }),
+        supabase
+          .from('agencies')
+          .select(
+            'id, name, phone, whatsapp_phone, city, address, latitude, longitude, verification_status, rating_avg, rating_count, terms_accepted_at, strike_count, last_strike_at, trust_score, is_trusted_badge, commission_override, boost_priority, warning_count, restriction_level, completed_bookings_count, cancelled_by_agency_count, additional_terms, created_at',
+          )
+          .order('created_at', { ascending: false }),
         supabase.from('car_catalog').select('*').order('brand', { ascending: true }),
+        supabase.from('platform_settings').select('*').limit(1),
+        supabase.from('booking_complaints').select('*').order('created_at', { ascending: false }),
+        supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100),
       ]);
 
       if (bRes.error && mode === 'supabase') throw new Error(bRes.error.message);
@@ -161,6 +206,18 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
           ? cRes.data.map((r) => mapCatalogRow(r as Record<string, any>))
           : STARTER_CATALOG,
       );
+      if (!sRes.error && Array.isArray(sRes.data) && sRes.data[0]) {
+        const merged = mergePlatformSettings(sRes.data[0] as Partial<PlatformSettings>);
+        setPlatformSettings(merged);
+        setSettingsDraft(merged);
+        setCachedPlatformSettings(merged);
+      }
+      if (!compRes.error && Array.isArray(compRes.data)) {
+        setComplaints(compRes.data as BookingComplaint[]);
+      }
+      if (!auditRes.error && Array.isArray(auditRes.data)) {
+        setAuditLogs(auditRes.data as AuditLogEntry[]);
+      }
       setLastRefreshedAt(new Date());
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'تعذر تحميل بيانات الإدارة من قاعدة البيانات.');
@@ -290,6 +347,100 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
     }
   };
 
+  const handleManageAgencyPerks = async (
+    agencyId: string,
+    patch: {
+      is_trusted_badge?: boolean;
+      boost_priority?: number;
+      commission_override?: number | null;
+      restriction_level?: 'none' | 'restricted' | 'suspended';
+      reset_warnings?: boolean;
+    },
+  ) => {
+    setBusyActionId(agencyId);
+    setErrorMsg(null);
+    const adminPin = getAdminSessionPin();
+    const { error } = await supabase.rpc('admin_manage_agency_perks', {
+      p_agency_id: agencyId,
+      p_admin_pin: adminPin,
+      p_is_trusted_badge: patch.is_trusted_badge ?? null,
+      p_boost_priority: patch.boost_priority ?? null,
+      p_commission_override:
+        patch.commission_override === undefined ? null : patch.commission_override,
+      p_restriction_level: patch.restriction_level ?? null,
+      p_reset_warnings: patch.reset_warnings ?? false,
+    });
+    setBusyActionId(null);
+    if (error) {
+      setErrorMsg(error.message);
+      return;
+    }
+    await loadAdminData(true);
+  };
+
+  const handleResolveComplaint = async (
+    complaintId: string,
+    action: EnforcementAction | 'dismissed',
+  ) => {
+    setBusyActionId(complaintId);
+    setErrorMsg(null);
+    const adminPin = getAdminSessionPin();
+    const resolutionNote =
+      complaintNotes[complaintId]?.trim() ||
+      (action === 'dismissed'
+        ? 'تمت مراجعة التبليغ وإغلاقه بدون مخالفة'
+        : action === 'warning'
+          ? 'تم توجيه تنبيه رسمي للوكالة بضرورة الالتزام بشروط المنصة'
+          : action === 'restriction'
+            ? 'تم تقييد ظهور الوكالة مؤقتاً لمخالفة السياسة'
+            : 'تم تعليق حساب الوكالة بسبب مخالفة جسيمة أو تكرر التحايل');
+    const { error } = await supabase.rpc('admin_handle_complaint', {
+      p_complaint_id: complaintId,
+      p_enforcement_action: action,
+      p_admin_note: resolutionNote,
+      p_admin_pin: adminPin,
+    });
+    setBusyActionId(null);
+    if (error) {
+      setErrorMsg(error.message);
+      return;
+    }
+    await loadAdminData(true);
+  };
+
+  const handleSavePlatformSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    setSettingsFeedback(null);
+    setErrorMsg(null);
+
+    try {
+      const normalized = mergePlatformSettings(settingsDraft);
+      const adminPin = getAdminSessionPin();
+      const { error } = await supabase.rpc('admin_update_platform_settings', {
+        p_admin_pin: adminPin,
+        p_settings: normalized,
+      });
+      if (error) throw new Error(error.message);
+      setPlatformSettings(normalized);
+      setSettingsDraft(normalized);
+      setCachedPlatformSettings(normalized);
+      setSettingsFeedback('تم حفظ إعدادات المنصة وتطبيقها مباشرة.');
+      await loadAdminData(true);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر حفظ إعدادات المنصة.');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const minLicenseLabel =
+    platformSettings.min_license_years === 2
+      ? 'سنتين'
+      : platformSettings.min_license_years === 1
+        ? 'سنة واحدة'
+        : `${platformSettings.min_license_years} سنوات`;
+
   const buildAgencyWhatsAppUrl = (b: AgencyBookingRecord): string | null => {
     const rawPhone = (b.agency_phone || '').replace(/[^0-9]/g, '');
     if (!rawPhone) return null;
@@ -312,9 +463,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
           });
     })();
 
+    const depAmt = Number(b.deposit_amount ?? 0);
+    const depLine =
+      depAmt === 0
+        ? 'الكراء بدون ضمانة مالية (0 درهم)'
+        : `الضمانة المالية عند الاستلام: ${formatDH(depAmt)}`;
+
     const lines = [
       `السلام عليكم وكالة ${b.agency_name || ''}،`,
-      `لديكم حجز مؤكد من منصة Karya (بدون ضمانة مالية):`,
+      `لديكم حجز مؤكد من منصة Karya (${depLine}):`,
       `• رمز الحجز: ${b.booking_code}`,
       `• السيارة: ${b.car_brand || ''} ${b.car_model || ''}`.trim(),
       `• المدة: ${b.days} أيام | موعد الاستلام: ${formattedDate}`,
@@ -322,7 +479,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       `• العميل: ${b.customer_name} | الهاتف: ${b.customer_phone}`,
       `• البطاقة الوطنية: ${b.customer_cin}${b.customer_license_number ? ` | الرخصة: ${b.customer_license_number}` : ''}`,
       `• المبلغ المتبقي عند التسليم (90%): ${formatDH(Number(b.agency_payout_amount))}`,
-      `ملاحظة: يرجى التحقق من البطاقة الوطنية ورخصة السياقة (منذ 3 سنوات+) وتوقيع عقد الكراء الرسمي، ثم تأكيد تسليم السيارة في بوابة الوكالات.`,
+      `ملاحظة: يرجى التحقق من البطاقة الوطنية ورخصة السياقة (منذ ${minLicenseLabel}+) وتوقيع عقد الكراء الرسمي، ثم توثيق تسليم السيارة في بوابة الوكالات.`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -369,12 +526,22 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
     return null;
   }
 
+  const verifiedStatuses = [
+    'payment_verified',
+    'confirmed',
+    'ready_for_pickup',
+    'car_delivered',
+    'rental_in_progress',
+    'returned',
+    'completed',
+  ];
+
   const totalCommission = bookings
-    .filter((b) => ['payment_verified', 'car_delivered', 'completed'].includes(b.status))
+    .filter((b) => verifiedStatuses.includes(b.status))
     .reduce((sum, b) => sum + Number(b.commission_amount || 0), 0);
 
   const totalAgencyPayoutsVolume = bookings
-    .filter((b) => ['payment_verified', 'car_delivered', 'completed'].includes(b.status))
+    .filter((b) => verifiedStatuses.includes(b.status))
     .reduce((sum, b) => sum + Number(b.agency_payout_amount || 0), 0);
 
   const pendingReceiptsCount = bookings.filter((b) => b.status === 'payment_uploaded').length;
@@ -383,30 +550,43 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
   const pendingPayoutsCount = payouts.filter((p) => p.status === 'pending').length;
   const pendingAgenciesCount = agencies.filter((a) => a.verification_status === 'pending').length;
   const verifiedAgenciesCount = agencies.filter((a) => a.verification_status === 'verified').length;
+  const openComplaintsCount = complaints.filter(
+    (c) => c.status === 'open' || c.status === 'under_review',
+  ).length;
   const urgentActionsTotal =
-    pendingReceiptsCount + unavailableBookingsCount + pendingPayoutsCount + pendingAgenciesCount;
+    pendingReceiptsCount +
+    unavailableBookingsCount +
+    pendingPayoutsCount +
+    pendingAgenciesCount +
+    openComplaintsCount;
 
   const availableCarCountByAgency = availableCars.reduce<Record<string, number>>((acc, car) => {
     acc[car.agency_id] = (acc[car.agency_id] || 0) + 1;
     return acc;
   }, {});
 
-  const getBookingStatusMeta = (status: string) => {
+  const getBookingStatusMeta = (status: AgencyBookingRecord['status']) => {
+    const label = getBookingStatusLabelAr(status);
     switch (status) {
       case 'payment_uploaded':
-        return { label: 'بانتظار التحقق', cls: 'text-amber-700' };
+        return { label, cls: 'text-amber-700' };
       case 'payment_verified':
-        return { label: 'مؤكد', cls: 'text-emerald-700' };
-      case 'car_delivered':
+      case 'confirmed':
+      case 'ready_for_pickup':
+      case 'returned':
       case 'completed':
-        return { label: 'تم التسليم', cls: 'text-[var(--karya-primary)]' };
+        return { label, cls: 'text-emerald-700' };
+      case 'car_delivered':
+      case 'rental_in_progress':
+        return { label, cls: 'text-[var(--karya-primary)]' };
       case 'refund_requested':
-        return { label: 'طلب استرجاع', cls: 'text-red-700' };
       case 'refunded':
       case 'cancelled':
-        return { label: 'مسترجع / ملغى', cls: 'text-red-700' };
+      case 'rejected':
+      case 'disputed':
+        return { label, cls: 'text-red-700' };
       default:
-        return { label: 'بانتظار الدفع', cls: 'text-[var(--karya-text-muted)]' };
+        return { label, cls: 'text-[var(--karya-text-muted)]' };
     }
   };
 
@@ -583,7 +763,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
         <button
           type="button"
           onClick={() => setTab('receipts')}
-          className={`min-h-[40px] px-4 py-2 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 ${
+          className={`min-h-[40px] px-3.5 py-2 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 ${
             tab === 'receipts'
               ? 'bg-[var(--karya-primary)] text-white'
               : 'text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)]'
@@ -596,7 +776,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
         <button
           type="button"
           onClick={() => setTab('payouts')}
-          className={`min-h-[40px] px-4 py-2 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 ${
+          className={`min-h-[40px] px-3.5 py-2 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 ${
             tab === 'payouts'
               ? 'bg-[var(--karya-primary)] text-white'
               : 'text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)]'
@@ -609,7 +789,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
         <button
           type="button"
           onClick={() => setTab('agencies')}
-          className={`min-h-[40px] px-4 py-2 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 ${
+          className={`min-h-[40px] px-3.5 py-2 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 ${
             tab === 'agencies'
               ? 'bg-[var(--karya-primary)] text-white'
               : 'text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)]'
@@ -621,8 +801,21 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
 
         <button
           type="button"
+          onClick={() => setTab('complaints')}
+          className={`min-h-[40px] px-3.5 py-2 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 ${
+            tab === 'complaints'
+              ? 'bg-[var(--karya-primary)] text-white'
+              : 'text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)]'
+          }`}
+        >
+          <ShieldAlert className="w-3.5 h-3.5" />
+          <span>التبليغات ({openComplaintsCount})</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setTab('catalog')}
-          className={`min-h-[40px] px-4 py-2 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 ${
+          className={`min-h-[40px] px-3.5 py-2 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 ${
             tab === 'catalog'
               ? 'bg-[var(--karya-primary)] text-white'
               : 'text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)]'
@@ -630,6 +823,32 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
         >
           <CarFront className="w-3.5 h-3.5" />
           <span>الكتالوج ({catalog.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('settings')}
+          className={`min-h-[40px] px-3.5 py-2 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 ${
+            tab === 'settings'
+              ? 'bg-[var(--karya-primary)] text-white'
+              : 'text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)]'
+          }`}
+        >
+          <Settings className="w-3.5 h-3.5" />
+          <span>السياسات والإعدادات</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('audit')}
+          className={`min-h-[40px] px-3.5 py-2 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 ${
+            tab === 'audit'
+              ? 'bg-[var(--karya-primary)] text-white'
+              : 'text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)]'
+          }`}
+        >
+          <History className="w-3.5 h-3.5" />
+          <span>سجل العمليات</span>
         </button>
       </div>
 
@@ -789,6 +1008,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                                 {formatDH(Number(b.agency_payout_amount))}
                               </span>
                             </span>
+                            <span>·</span>
+                            <span>
+                              الضمانة المالية:{' '}
+                              <span className="font-mono-tabular font-bold text-[var(--karya-primary)]">
+                                {getDepositTierInfo(Number(b.deposit_amount ?? 0)).shortLabelAr}
+                              </span>
+                            </span>
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -812,7 +1038,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                               <span className="bg-red-100 text-red-800 border border-red-200 px-2 py-0.5 rounded-md font-bold">
                                 تبليغ الوكالة:{' '}
                                 {b.dispute_flag === 'invalid_license'
-                                  ? 'رخصة < 3 سنوات'
+                                  ? `رخصة < ${minLicenseLabel}`
                                   : 'تغيب العميل'}
                               </span>
                             )}
@@ -1195,6 +1421,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                           <span className="text-[11px] font-semibold text-[var(--karya-text-muted)] bg-[var(--karya-bg)] border border-[var(--karya-border)] px-2 py-0.5 rounded">
                             سيارات متاحة: <span className="font-mono-tabular font-bold text-[var(--karya-primary)]">{availableCarCountByAgency[ag.id] || 0}</span>
                           </span>
+                          {ag.is_trusted_badge && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                              <Award className="w-3 h-3" />
+                              <span>وكالة موثوقة</span>
+                            </span>
+                          )}
+                          <span className="text-[11px] font-mono-tabular font-bold text-[var(--karya-primary)] bg-[var(--karya-bg)] border border-[var(--karya-border)] px-2 py-0.5 rounded">
+                            الثقة: {ag.trust_score ?? 80}/100
+                          </span>
                         </div>
                         <div className="text-xs text-[var(--karya-text-muted)] flex flex-wrap items-center gap-2">
                           <span>
@@ -1203,9 +1438,25 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                           <span>·</span>
                           <span className={ag.terms_accepted_at ? 'text-emerald-700 font-semibold' : 'text-amber-700'}>
                             {ag.terms_accepted_at
-                              ? 'موافق على: بدون ضمانة مالية + عمولة 10%'
+                              ? 'موافق على شروط المنصة والضمانة المرنة + عمولة 10%'
                               : 'إقرار قديم'}
                           </span>
+                          <span>·</span>
+                          <span>حجوزات مكتملة: <strong className="font-mono-tabular text-[var(--karya-primary)]">{ag.completed_bookings_count ?? 0}</strong></span>
+                          {(ag.warning_count ?? 0) > 0 && (
+                            <>
+                              <span>·</span>
+                              <span className="text-amber-700 font-bold">تنبيهات: {ag.warning_count}</span>
+                            </>
+                          )}
+                          {ag.restriction_level && ag.restriction_level !== 'none' && (
+                            <>
+                              <span>·</span>
+                              <span className="text-red-700 font-bold">
+                                التقييد: {ag.restriction_level === 'restricted' ? 'مقيد في البحث' : ag.restriction_level === 'suspended' ? 'موقوف' : 'إنذار'}
+                              </span>
+                            </>
+                          )}
                           {(ag.strike_count ?? 0) > 0 && (
                             <>
                               <span>·</span>
@@ -1218,6 +1469,39 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busyActionId === ag.id}
+                          onClick={() =>
+                            handleManageAgencyPerks(ag.id, {
+                              is_trusted_badge: !ag.is_trusted_badge,
+                              boost_priority: !ag.is_trusted_badge ? 10 : 0,
+                            })
+                          }
+                          className={`min-h-[38px] rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors inline-flex items-center gap-1.5 ${
+                            ag.is_trusted_badge
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                              : 'border-[var(--karya-border)] bg-[var(--karya-surface)] text-[var(--karya-primary)] hover:bg-[var(--karya-bg)]'
+                          }`}
+                        >
+                          <Award className="w-3.5 h-3.5" />
+                          <span>{ag.is_trusted_badge ? 'إلغاء شارة الثقة' : 'منح شارة موثوقة + أولوية'}</span>
+                        </button>
+                        {(ag.restriction_level === 'restricted' || (ag.warning_count ?? 0) > 0) && (
+                          <button
+                            type="button"
+                            disabled={busyActionId === ag.id}
+                            onClick={() =>
+                              handleManageAgencyPerks(ag.id, {
+                                restriction_level: 'none',
+                                reset_warnings: true,
+                              })
+                            }
+                            className="min-h-[38px] rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 px-3 py-1.5 text-xs font-bold"
+                          >
+                            رفع التقييد
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -1308,8 +1592,389 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
         </div>
       )}
 
+      {tab === 'complaints' && (
+        <div className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs overflow-hidden">
+          {complaints.length === 0 ? (
+            <div className="p-10 text-center text-sm text-[var(--karya-text-muted)]">
+              لا توجد شكاوى أو تبليغات مسجلة حالياً.
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--karya-border)]">
+              {complaints.map((c) => {
+                const isResolved = c.status === 'resolved' || c.status === 'dismissed';
+                const linkedBooking = bookings.find((b) => b.id === c.booking_id);
+                return (
+                  <div key={c.id} className="p-4 sm:p-5 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-extrabold text-sm text-[var(--karya-primary)]">
+                            {c.complaint_type === 'off_platform_solicitation'
+                              ? 'طلب حجز خارج المنصة'
+                              : c.complaint_type === 'deposit_mismatch'
+                                ? 'اختلاف مبلغ الضمانة المالية'
+                                : c.complaint_type === 'hidden_fees'
+                                  ? 'رسوم أو شروط مخفية'
+                                  : c.complaint_type === 'car_condition'
+                                    ? 'حالة السيارة غير مطابقة'
+                                    : 'شكوى خدمة'}
+                          </span>
+                          {linkedBooking && (
+                            <span className="font-mono-tabular text-xs font-bold bg-[var(--karya-bg)] border border-[var(--karya-border)] px-2 py-0.5 rounded">
+                              {linkedBooking.booking_code}
+                            </span>
+                          )}
+                          {c.agency_name && (
+                            <span className="text-xs font-bold text-[var(--karya-text-muted)]">
+                              · {c.agency_name}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[var(--karya-text)] leading-relaxed">{c.description}</p>
+                        <div className="text-[11px] text-[var(--karya-text-muted)]">
+                          الحالة:{' '}
+                          <strong className="text-[var(--karya-primary)]">
+                            {c.status === 'open'
+                              ? 'مفتوح'
+                              : c.status === 'resolved'
+                                ? 'تمت المعالجة'
+                                : c.status === 'dismissed'
+                                  ? 'مغلق بدون مخالفة'
+                                  : 'قيد المراجعة'}
+                          </strong>
+                          {(c.admin_note || c.enforcement_action) &&
+                            ` · الإجراء: ${c.admin_note || c.enforcement_action}`}
+                        </div>
+                      </div>
+                    </div>
+
+                    {!isResolved && (
+                      <div className="space-y-2.5 pt-2 border-t border-[var(--karya-border)]">
+                        <input
+                          type="text"
+                          placeholder="ملاحظة الإدارة على القرار (اختياري)..."
+                          value={complaintNotes[c.id] || ''}
+                          onChange={(e) =>
+                            setComplaintNotes((prev) => ({ ...prev, [c.id]: e.target.value }))
+                          }
+                          className="w-full min-h-[38px] rounded-lg border border-[var(--karya-border)] px-3 py-1.5 text-xs focus:border-[var(--karya-action)] focus:outline-none"
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busyActionId === c.id}
+                            onClick={() => handleResolveComplaint(c.id, 'warning')}
+                            className="min-h-[36px] rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 px-3 py-1.5 text-xs font-bold"
+                          >
+                            إصدار تنبيه للوكالة
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyActionId === c.id}
+                            onClick={() => handleResolveComplaint(c.id, 'restriction')}
+                            className="min-h-[36px] rounded-lg border border-orange-200 bg-orange-50 hover:bg-orange-100 text-orange-900 px-3 py-1.5 text-xs font-bold"
+                          >
+                            تقييد مؤقت في البحث
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyActionId === c.id}
+                            onClick={() => handleResolveComplaint(c.id, 'suspension')}
+                            className="min-h-[36px] rounded-lg bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 text-xs font-bold"
+                          >
+                            تعليق حساب الوكالة
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyActionId === c.id}
+                            onClick={() => handleResolveComplaint(c.id, 'dismissed')}
+                            className="min-h-[36px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-bg)] text-[var(--karya-text-muted)] px-3 py-1.5 text-xs font-semibold"
+                          >
+                            إغلاق بدون إجراء
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {tab === 'catalog' && (
         <AdminCatalogManager catalog={catalog} onRefresh={loadAdminData} />
+      )}
+
+      {tab === 'settings' && (
+        <form
+          onSubmit={handleSavePlatformSettings}
+          className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs p-5 sm:p-6 space-y-5 max-w-3xl"
+        >
+          <div>
+            <h2 className="text-lg font-extrabold text-[var(--karya-primary)]">
+              إعدادات السياسة والضمانة المالية والأسعار
+            </h2>
+            <p className="text-xs text-[var(--karya-text-muted)] mt-0.5">
+              تتحكم هذه القواعد في خيارات الضمانة المالية، شرط أقدمية رخصة السياقة، وتنبيهات الأسعار عبر المنصة.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                الحد الأقصى للضمانة المالية (درهم)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={3000}
+                step={500}
+                value={settingsDraft.max_deposit_amount}
+                onChange={(e) => {
+                  const max = Math.min(3000, Math.max(0, Number(e.target.value)));
+                  setSettingsDraft((prev) => ({
+                    ...prev,
+                    max_deposit_amount: max,
+                    deposit_options: prev.deposit_options.filter((v) => v <= max),
+                  }));
+                }}
+                className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] px-3 py-2 text-sm font-mono-tabular focus:border-[var(--karya-action)] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                الحد الأدنى لأقدمية رخصة السياقة (بالسنوات)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={10}
+                value={settingsDraft.min_license_years}
+                onChange={(e) =>
+                  setSettingsDraft((prev) => ({
+                    ...prev,
+                    min_license_years: Math.max(1, Number(e.target.value)),
+                  }))
+                }
+                className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] px-3 py-2 text-sm font-mono-tabular focus:border-[var(--karya-action)] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                نسبة تنبيه ارتفاع السعر عن متوسط السوق (%)
+              </label>
+              <input
+                type="number"
+                min={5}
+                max={100}
+                value={settingsDraft.price_alert_threshold_pct}
+                onChange={(e) =>
+                  setSettingsDraft((prev) => ({
+                    ...prev,
+                    price_alert_threshold_pct: Math.max(5, Number(e.target.value)),
+                  }))
+                }
+                className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] px-3 py-2 text-sm font-mono-tabular focus:border-[var(--karya-action)] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                الحد الأدنى لحجم العينة لمقارنة السوق
+              </label>
+              <input
+                type="number"
+                min={2}
+                max={20}
+                value={settingsDraft.price_alert_min_sample}
+                onChange={(e) =>
+                  setSettingsDraft((prev) => ({
+                    ...prev,
+                    price_alert_min_sample: Math.max(2, Number(e.target.value)),
+                  }))
+                }
+                className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] px-3 py-2 text-sm font-mono-tabular focus:border-[var(--karya-action)] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                نسبة تسبيق تأكيد الحجز الافتراضية (مثال: 0.10 = 10%)
+              </label>
+              <input
+                type="number"
+                step={0.01}
+                min={0.05}
+                max={0.5}
+                value={settingsDraft.default_commission_rate}
+                onChange={(e) =>
+                  setSettingsDraft((prev) => ({
+                    ...prev,
+                    default_commission_rate: Math.min(0.5, Math.max(0.05, Number(e.target.value))),
+                  }))
+                }
+                className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] px-3 py-2 text-sm font-mono-tabular focus:border-[var(--karya-action)] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                فلاتر الأسعار اليومية السريعة للعملاء (مفصولة بفاصلة)
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                value={settingsDraft.quick_price_filters.join(', ')}
+                onChange={(e) => {
+                  const nums = e.target.value
+                    .split(',')
+                    .map((s) => Number(s.trim()))
+                    .filter((n) => !Number.isNaN(n) && n > 0);
+                  if (nums.length > 0) {
+                    setSettingsDraft((prev) => ({ ...prev, quick_price_filters: nums }));
+                  }
+                }}
+                className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] px-3 py-2 text-sm font-mono focus:border-[var(--karya-action)] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <span className="block text-xs font-bold text-[var(--karya-primary)]">
+              خيارات الضمانة المالية المفعّلة للوكالات
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {[0, 1000, 2000, 3000].map((val) => {
+                const enabled = settingsDraft.deposit_options.includes(val);
+                const overMax = val > settingsDraft.max_deposit_amount;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    disabled={overMax}
+                    onClick={() => {
+                      setSettingsDraft((prev) => {
+                        const exists = prev.deposit_options.includes(val);
+                        const next = exists
+                          ? prev.deposit_options.filter((x) => x !== val)
+                          : [...prev.deposit_options, val].sort((a, b) => a - b);
+                        return { ...prev, deposit_options: next.length ? next : [val] };
+                      });
+                    }}
+                    className={`min-h-[38px] rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
+                      overMax
+                        ? 'opacity-40 cursor-not-allowed border-[var(--karya-border)] bg-[var(--karya-bg)]'
+                        : enabled
+                          ? 'border-[var(--karya-action)] bg-[var(--karya-action-soft)] text-[var(--karya-primary)]'
+                          : 'border-[var(--karya-border)] bg-white text-[var(--karya-text-muted)]'
+                    }`}
+                  >
+                    {val === 0 ? 'الكراء بدون ضمانة مالية (0 درهم)' : `${val} درهم`}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <label className="flex items-center gap-2 rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3 text-xs font-bold text-[var(--karya-primary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settingsDraft.allow_zero_deposit}
+                onChange={(e) =>
+                  setSettingsDraft((prev) => ({ ...prev, allow_zero_deposit: e.target.checked }))
+                }
+                className="w-4 h-4 accent-[var(--karya-action)]"
+              />
+              <span>السماح بخيار «الكراء بدون ضمانة مالية»</span>
+            </label>
+
+            <label className="flex items-center gap-2 rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3 text-xs font-bold text-[var(--karya-primary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settingsDraft.allow_check_guarantee}
+                onChange={(e) =>
+                  setSettingsDraft((prev) => ({ ...prev, allow_check_guarantee: e.target.checked }))
+                }
+                className="w-4 h-4 accent-[var(--karya-action)]"
+              />
+              <span>تفعيل شيك الضمان (غير معتمد حالياً)</span>
+            </label>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+              نص سياسة شيك الضمان المعروض في المنصة
+            </label>
+            <input
+              type="text"
+              value={settingsDraft.cheque_policy_note}
+              onChange={(e) =>
+                setSettingsDraft((prev) => ({ ...prev, cheque_policy_note: e.target.value }))
+              }
+              className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] px-3 py-2 text-xs focus:border-[var(--karya-action)] focus:outline-none"
+            />
+          </div>
+
+          {settingsFeedback && (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800 font-bold">
+              {settingsFeedback}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end pt-2 border-t border-[var(--karya-border)]">
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="min-h-[44px] rounded-xl bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-60 text-white px-5 py-2.5 text-xs sm:text-sm font-extrabold inline-flex items-center gap-2"
+            >
+              {savingSettings && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>حفظ وتحديث إعدادات السياسة</span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      {tab === 'audit' && (
+        <div className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs overflow-hidden">
+          {auditLogs.length === 0 ? (
+            <div className="p-10 text-center text-sm text-[var(--karya-text-muted)]">
+              لا توجد عمليات مسجلة في سجل التدقيق بعد.
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--karya-border)]">
+              {auditLogs.map((log) => (
+                <div
+                  key={log.id}
+                  className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-bold text-[var(--karya-primary)]">
+                        {log.action}
+                      </span>
+                      <span className="rounded bg-[var(--karya-bg)] border border-[var(--karya-border)] px-2 py-0.5 text-[11px] font-bold text-[var(--karya-text-muted)]">
+                        {log.actor_role} · {log.entity_type}
+                      </span>
+                    </div>
+                    {log.details && (
+                      <div className="text-[11px] text-[var(--karya-text-muted)] font-mono truncate max-w-2xl">
+                        {JSON.stringify(log.details)}
+                      </div>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-[var(--karya-text-muted)] font-mono-tabular shrink-0">
+                    {new Date(log.created_at).toLocaleString('ar-MA')}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       {receiptPreview && (
