@@ -496,7 +496,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         className="max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-7 space-y-3.5 scroll-mt-16"
       >
         <div className="space-y-3">
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <h2 className="text-lg sm:text-2xl font-extrabold text-[var(--karya-primary)]">
                 {viewMode === 'agencies'
@@ -518,265 +518,225 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 </span>
               )}
             </div>
-
-            {/* View Switcher: Visual 2-Card Selector ("طريقة عرض السيارات") */}
-            <div className="w-full lg:w-[400px] shrink-0 rounded-2xl bg-[var(--karya-surface)] border border-[var(--karya-border)] p-2.5 sm:p-3 shadow-[0_2px_10px_-6px_rgba(23,59,87,0.06)]">
-              <div className="text-xs sm:text-[13px] font-extrabold text-[var(--karya-primary)] mb-2 px-0.5">
-                طريقة عرض السيارات
-              </div>
-              <div
-                role="group"
-                aria-label="طريقة عرض السيارات"
-                className="grid grid-cols-2 gap-2"
-              >
-                <button
-                  type="button"
-                  aria-pressed={viewMode === 'agencies'}
-                  onClick={() => setViewMode('agencies')}
-                  className={`flex flex-col items-center justify-center text-center gap-1 rounded-xl border px-2.5 py-2.5 min-h-[72px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
-                    viewMode === 'agencies'
-                      ? 'bg-[var(--karya-primary)] border-[var(--karya-primary)] text-white shadow-sm'
-                      : 'bg-[var(--karya-bg)] border-[var(--karya-border)] text-[var(--karya-primary)] hover:border-[var(--karya-action)]/45 hover:bg-[var(--karya-action-soft)]/35'
-                  }`}
-                >
-                  <Building2
-                    className={`w-[18px] h-[18px] shrink-0 ${
-                      viewMode === 'agencies' ? 'text-white' : 'text-[var(--karya-primary)]'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <span className="text-xs sm:text-[13px] font-extrabold leading-tight whitespace-nowrap">
-                    حسب الوكالات
-                  </span>
-                  <span
-                    className={`text-[10.5px] sm:text-[11px] font-medium leading-tight whitespace-nowrap ${
-                      viewMode === 'agencies'
-                        ? 'text-slate-200'
-                        : 'text-[var(--karya-text-muted)]'
-                    }`}
-                  >
-                    الطريقة الموصى بها
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  aria-pressed={viewMode === 'cars'}
-                  onClick={() => setViewMode('cars')}
-                  className={`flex flex-col items-center justify-center text-center gap-1 rounded-xl border px-2.5 py-2.5 min-h-[72px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
-                    viewMode === 'cars'
-                      ? 'bg-[var(--karya-primary)] border-[var(--karya-primary)] text-white shadow-sm'
-                      : 'bg-[var(--karya-bg)] border-[var(--karya-border)] text-[var(--karya-primary)] hover:border-[var(--karya-action)]/45 hover:bg-[var(--karya-action-soft)]/35'
-                  }`}
-                >
-                  <CarFront
-                    className={`w-[18px] h-[18px] shrink-0 ${
-                      viewMode === 'cars' ? 'text-white' : 'text-[var(--karya-primary)]'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <span className="text-xs sm:text-[13px] font-extrabold leading-tight whitespace-nowrap">
-                    كل السيارات
-                  </span>
-                  <span
-                    className={`text-[10.5px] sm:text-[11px] font-medium leading-tight whitespace-nowrap ${
-                      viewMode === 'cars'
-                        ? 'text-slate-200'
-                        : 'text-[var(--karya-text-muted)]'
-                    }`}
-                  >
-                    عرض مباشر للمقارنة
-                  </span>
-                </button>
-              </div>
-            </div>
           </div>
 
-          {!loadingCars && cars.length > 0 && (
-            <div className="space-y-2">
-              {availableBrands.length > 1 && (
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-[var(--karya-text-muted)] shrink-0">
-                    الماركة:
-                  </span>
-                  <div
-                    className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
-                    role="group"
-                    aria-label="تصفية حسب الماركة"
+          {/* Unified View Switcher & Quick Filters Card */}
+          <div className="rounded-3xl bg-[var(--karya-surface)] border border-[var(--karya-border)] p-3 sm:p-4 shadow-[0_4px_20px_-10px_rgba(23,59,87,0.08)] space-y-3">
+            {/* Top Inner Frame: 2-Card View Switcher */}
+            <div
+              role="group"
+              aria-label="طريقة عرض السيارات"
+              className="rounded-2xl border border-[var(--karya-border)]/80 p-2 sm:p-2.5 grid grid-cols-2 gap-2.5 bg-[var(--karya-surface)]"
+            >
+              <button
+                type="button"
+                aria-pressed={viewMode === 'agencies'}
+                onClick={() => setViewMode('agencies')}
+                className={`flex flex-col items-center justify-center text-center gap-1 rounded-xl sm:rounded-2xl border px-3 py-3 sm:py-3.5 min-h-[80px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                  viewMode === 'agencies'
+                    ? 'bg-[var(--karya-primary)] border-[var(--karya-primary)] text-white shadow-sm'
+                    : 'bg-[var(--karya-bg)] border-[var(--karya-border)] text-[var(--karya-primary)] hover:border-[var(--karya-action)]/45 hover:bg-[var(--karya-action-soft)]/35'
+                }`}
+              >
+                <Building2
+                  className={`w-5 h-5 shrink-0 ${
+                    viewMode === 'agencies' ? 'text-white' : 'text-[var(--karya-primary)]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="text-xs sm:text-sm font-extrabold leading-tight whitespace-nowrap">
+                  حسب الوكالات
+                </span>
+                <span
+                  className={`text-[10.5px] sm:text-xs font-medium leading-tight whitespace-nowrap ${
+                    viewMode === 'agencies'
+                      ? 'text-slate-200'
+                      : 'text-[var(--karya-text-muted)]'
+                  }`}
+                >
+                  الطريقة الموصى بها
+                </span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={viewMode === 'cars'}
+                onClick={() => setViewMode('cars')}
+                className={`flex flex-col items-center justify-center text-center gap-1 rounded-xl sm:rounded-2xl border px-3 py-3 sm:py-3.5 min-h-[80px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                  viewMode === 'cars'
+                    ? 'bg-[var(--karya-primary)] border-[var(--karya-primary)] text-white shadow-sm'
+                    : 'bg-[var(--karya-bg)] border-[var(--karya-border)] text-[var(--karya-primary)] hover:border-[var(--karya-action)]/45 hover:bg-[var(--karya-action-soft)]/35'
+                }`}
+              >
+                <CarFront
+                  className={`w-5 h-5 shrink-0 ${
+                    viewMode === 'cars' ? 'text-white' : 'text-[var(--karya-primary)]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="text-xs sm:text-sm font-extrabold leading-tight whitespace-nowrap">
+                  كل السيارات
+                </span>
+                <span
+                  className={`text-[10.5px] sm:text-xs font-medium leading-tight whitespace-nowrap ${
+                    viewMode === 'cars'
+                      ? 'text-slate-200'
+                      : 'text-[var(--karya-text-muted)]'
+                  }`}
+                >
+                  عرض مباشر للمقارنة
+                </span>
+              </button>
+            </div>
+
+            {/* 2-Column Pill Filter Grid: Transmission + Price Caps + Zero Deposit */}
+            {!loadingCars && cars.length > 0 && (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    aria-pressed={transmissionFilter === 'automatic'}
+                    onClick={() =>
+                      setTransmissionFilter((prev) =>
+                        prev === 'automatic' ? 'all' : 'automatic',
+                      )
+                    }
+                    className={`w-full whitespace-nowrap rounded-full border px-3 py-2.5 min-h-[44px] text-xs sm:text-[13px] font-extrabold text-center inline-flex items-center justify-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                      transmissionFilter === 'automatic'
+                        ? 'bg-[var(--karya-primary)] border-[var(--karya-primary)] text-white shadow-xs'
+                        : 'bg-[var(--karya-bg)]/85 border-[var(--karya-border)] text-[var(--karya-primary)] hover:border-[var(--karya-action)]/45 hover:bg-[var(--karya-action-soft)]/45'
+                    }`}
                   >
-                    <button
-                      type="button"
-                      aria-pressed={brandFilter === 'all'}
-                      onClick={() => setBrandFilter('all')}
-                      className={`shrink-0 whitespace-nowrap rounded-lg border px-3 py-1.5 min-h-[36px] text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
-                        brandFilter === 'all'
-                          ? 'bg-[var(--karya-action)] border-[var(--karya-action)] text-white'
-                          : 'bg-[var(--karya-surface)] border-[var(--karya-border)] text-[var(--karya-text)] hover:border-[var(--karya-action)]/45'
-                      }`}
-                    >
-                      الكل <span className="tabular-nums">({cars.length})</span>
-                    </button>
+                    أوتوماتيك
+                  </button>
 
-                    {availableBrands.map(({ brand, count }) => {
-                      const isSelected = brandFilter.toLowerCase() === brand.toLowerCase();
-                      return (
-                        <button
-                          key={brand}
-                          type="button"
-                          aria-pressed={isSelected}
-                          onClick={() =>
-                            setBrandFilter((prev) =>
-                              prev.toLowerCase() === brand.toLowerCase() ? 'all' : brand,
-                            )
-                          }
-                          className={`shrink-0 whitespace-nowrap rounded-lg border px-3 py-1.5 min-h-[36px] text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
-                            isSelected
-                              ? 'bg-[var(--karya-action)] border-[var(--karya-action)] text-white'
-                              : 'bg-[var(--karya-surface)] border-[var(--karya-border)] text-[var(--karya-text)] hover:border-[var(--karya-action)]/45'
-                          }`}
-                        >
-                          {brand}{' '}
-                          <span
-                            className={`tabular-nums text-[11px] ${
-                              isSelected ? 'text-white/90' : 'text-[var(--karya-text-muted)]'
-                            }`}
-                          >
-                            ({count})
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Compact Filter Controls: Transmission + Equal Daily Price Row + Standalone Zero-Deposit */}
-              <div className="flex flex-col lg:flex-row lg:items-center lg:flex-wrap gap-2">
-                {/* Transmission: Equal 3-column Single Horizontal Row */}
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-xs font-bold text-[var(--karya-text-muted)] shrink-0">
-                    ناقل الحركة:
-                  </span>
-                  <div
-                    className="flex-1 sm:flex-initial sm:min-w-[264px] grid grid-cols-3 items-center gap-1 p-1 rounded-xl bg-[var(--karya-surface)] border border-[var(--karya-border)]"
-                    role="group"
-                    aria-label="تصفية حسب ناقل الحركة"
+                  <button
+                    type="button"
+                    aria-pressed={transmissionFilter === 'manual'}
+                    onClick={() =>
+                      setTransmissionFilter((prev) =>
+                        prev === 'manual' ? 'all' : 'manual',
+                      )
+                    }
+                    className={`w-full whitespace-nowrap rounded-full border px-3 py-2.5 min-h-[44px] text-xs sm:text-[13px] font-extrabold text-center inline-flex items-center justify-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                      transmissionFilter === 'manual'
+                        ? 'bg-[var(--karya-primary)] border-[var(--karya-primary)] text-white shadow-xs'
+                        : 'bg-[var(--karya-bg)]/85 border-[var(--karya-border)] text-[var(--karya-primary)] hover:border-[var(--karya-action)]/45 hover:bg-[var(--karya-action-soft)]/45'
+                    }`}
                   >
-                    {(
-                      [
-                        { value: 'all', label: 'الكل' },
-                        { value: 'automatic', label: 'أوتوماتيك' },
-                        { value: 'manual', label: 'يدوي' },
-                      ] as const
-                    ).map((opt) => {
-                      const isSelected = transmissionFilter === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          aria-pressed={isSelected}
-                          onClick={() => setTransmissionFilter(opt.value)}
-                          className={`w-full whitespace-nowrap rounded-lg px-2 sm:px-3 py-1.5 min-h-[34px] text-xs font-bold text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
-                            isSelected
-                              ? 'bg-[var(--karya-primary)] text-white shadow-xs'
-                              : 'text-[var(--karya-text)] hover:bg-[var(--karya-bg)]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                    يدوي
+                  </button>
 
-                {/* Daily Price Row: 3 Equal Horizontal Buttons */}
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-xs font-bold text-[var(--karya-text-muted)] shrink-0 hidden sm:inline">
-                    السعر اليومي:
-                  </span>
-                  <div
-                    className="w-full sm:w-auto grid grid-cols-3 items-center gap-1.5 sm:gap-2"
-                    role="group"
-                    aria-label="تصفية سريعة حسب الحد الأقصى للسعر اليومي"
-                  >
-                    {platformSettings.quick_price_filters.map((cap) => {
-                      const isSelected = maxDailyPriceFilter === cap;
-                      return (
-                        <button
-                          key={cap}
-                          type="button"
-                          aria-pressed={isSelected}
-                          onClick={() =>
-                            setMaxDailyPriceFilter((prev) => (prev === cap ? null : cap))
-                          }
-                          className={`w-full whitespace-nowrap rounded-xl border px-1.5 sm:px-3.5 py-2 min-h-[40px] text-[11px] sm:text-xs font-bold text-center inline-flex items-center justify-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
-                            isSelected
-                              ? 'bg-[var(--karya-action)] border-[var(--karya-action)] text-white shadow-xs'
-                              : 'bg-[var(--karya-surface)] border-[var(--karya-border)] text-[var(--karya-text)] hover:border-[var(--karya-action)]/45'
-                          }`}
-                        >
-                          <span>حتى</span>
-                          <span className="tabular-nums font-extrabold">{cap}</span>
-                          <span>درهم/يوم</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Standalone Zero-Deposit Badge Button + Optional Inline Reset */}
-                {(platformSettings.allow_zero_deposit ||
-                  brandFilter !== 'all' ||
-                  transmissionFilter !== 'all' ||
-                  maxDailyPriceFilter !== null) && (
-                  <div className="flex items-center justify-between lg:justify-start gap-2">
-                    {platformSettings.allow_zero_deposit && (
+                  {platformSettings.quick_price_filters.map((cap) => {
+                    const isSelected = maxDailyPriceFilter === cap;
+                    return (
                       <button
+                        key={cap}
                         type="button"
-                        aria-pressed={zeroDepositOnly}
-                        onClick={() => setZeroDepositOnly((v) => !v)}
-                        className={`whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2 min-h-[40px] text-xs font-extrabold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
-                          zeroDepositOnly
-                            ? 'bg-[var(--karya-primary)] border-[var(--karya-primary)] text-white shadow-xs'
-                            : 'bg-[var(--karya-surface)] border-[var(--karya-action)]/30 text-[var(--karya-primary)] hover:border-[var(--karya-action)] hover:bg-[var(--karya-action-soft)]/50'
+                        aria-pressed={isSelected}
+                        onClick={() =>
+                          setMaxDailyPriceFilter((prev) => (prev === cap ? null : cap))
+                        }
+                        className={`w-full whitespace-nowrap rounded-full border px-3 py-2.5 min-h-[44px] text-xs sm:text-[13px] font-extrabold text-center inline-flex items-center justify-center gap-1 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                          isSelected
+                            ? 'bg-[var(--karya-action)] border-[var(--karya-action)] text-white shadow-xs'
+                            : 'bg-[var(--karya-bg)]/85 border-[var(--karya-border)] text-[var(--karya-primary)] hover:border-[var(--karya-action)]/45 hover:bg-[var(--karya-action-soft)]/45'
                         }`}
                       >
-                        <ShieldCheck
-                          className={`w-4 h-4 shrink-0 ${
-                            zeroDepositOnly ? 'text-[var(--karya-accent)]' : 'text-[var(--karya-action)]'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span>بدون ضمانة مالية فقط</span>
+                        <span>حتى</span>
+                        <span className="tabular-nums">{cap}</span>
+                        <span>درهم/يوم</span>
                       </button>
-                    )}
+                    );
+                  })}
 
-                    {(brandFilter !== 'all' ||
-                      transmissionFilter !== 'all' ||
-                      maxDailyPriceFilter !== null ||
-                      zeroDepositOnly) && (
+                  {platformSettings.allow_zero_deposit && (
+                    <button
+                      type="button"
+                      aria-pressed={zeroDepositOnly}
+                      onClick={() => setZeroDepositOnly((v) => !v)}
+                      className={`w-full whitespace-nowrap rounded-full border px-3 py-2.5 min-h-[44px] text-xs sm:text-[13px] font-extrabold text-center inline-flex items-center justify-center gap-1.5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                        zeroDepositOnly
+                          ? 'bg-[var(--karya-primary)] border-[var(--karya-primary)] text-white shadow-xs'
+                          : 'bg-[var(--karya-bg)]/85 border-[var(--karya-border)] text-[var(--karya-primary)] hover:border-[var(--karya-action)]/45 hover:bg-[var(--karya-action-soft)]/45'
+                      }`}
+                    >
+                      <ShieldCheck
+                        className={`w-4 h-4 shrink-0 ${
+                          zeroDepositOnly
+                            ? 'text-[var(--karya-accent)]'
+                            : 'text-[var(--karya-action)]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>بدون ضمانة مالية</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Brand Filter Strip (when multiple brands are available) */}
+                {availableBrands.length > 1 && (
+                  <div className="flex items-center gap-2 pt-2.5 border-t border-[var(--karya-border)]/70">
+                    <span className="text-xs font-bold text-[var(--karya-text-muted)] shrink-0">
+                      الماركة:
+                    </span>
+                    <div
+                      className="flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+                      role="group"
+                      aria-label="تصفية حسب الماركة"
+                    >
                       <button
                         type="button"
-                        onClick={() => {
-                          setBrandFilter('all');
-                          setTransmissionFilter('all');
-                          setMaxDailyPriceFilter(null);
-                          setZeroDepositOnly(false);
-                        }}
-                        className="whitespace-nowrap text-xs font-bold text-[var(--karya-action)] hover:text-[var(--karya-primary)] hover:underline px-2 py-1.5 min-h-[36px] transition-colors"
+                        aria-pressed={brandFilter === 'all'}
+                        onClick={() => setBrandFilter('all')}
+                        className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 min-h-[34px] text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                          brandFilter === 'all'
+                            ? 'bg-[var(--karya-action)] border-[var(--karya-action)] text-white shadow-xs'
+                            : 'bg-[var(--karya-bg)]/85 border-[var(--karya-border)] text-[var(--karya-text)] hover:border-[var(--karya-action)]/45'
+                        }`}
                       >
-                        مسح الفلاتر
+                        الكل <span className="tabular-nums">({cars.length})</span>
                       </button>
-                    )}
+
+                      {availableBrands.map(({ brand, count }) => {
+                        const isSelected = brandFilter.toLowerCase() === brand.toLowerCase();
+                        return (
+                          <button
+                            key={brand}
+                            type="button"
+                            aria-pressed={isSelected}
+                            onClick={() =>
+                              setBrandFilter((prev) =>
+                                prev.toLowerCase() === brand.toLowerCase() ? 'all' : brand,
+                              )
+                            }
+                            className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 min-h-[34px] text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                              isSelected
+                                ? 'bg-[var(--karya-action)] border-[var(--karya-action)] text-white shadow-xs'
+                                : 'bg-[var(--karya-bg)]/85 border-[var(--karya-border)] text-[var(--karya-text)] hover:border-[var(--karya-action)]/45'
+                            }`}
+                          >
+                            {brand}{' '}
+                            <span
+                              className={`tabular-nums text-[11px] ${
+                                isSelected ? 'text-white/90' : 'text-[var(--karya-text-muted)]'
+                              }`}
+                            >
+                              ({count})
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
-          {/* Balanced Results Summary Bridging Filters and Cards */}
+          {/* Balanced Results Summary & Inline Reset */}
           {!loadingCars && filteredCars.length > 0 && (
-            <div className="pt-2.5 pb-0.5 border-t border-[var(--karya-border)]/80">
+            <div className="pt-1 pb-0.5 flex flex-wrap items-center justify-between gap-2">
               <p className="text-[13.5px] sm:text-sm font-semibold text-[var(--karya-text-muted)] leading-relaxed">
                 تم العثور على{' '}
                 <strong className="font-extrabold text-[var(--karya-primary)]">
@@ -788,6 +748,24 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 </strong>{' '}
                 للحجز
               </p>
+
+              {(brandFilter !== 'all' ||
+                transmissionFilter !== 'all' ||
+                maxDailyPriceFilter !== null ||
+                zeroDepositOnly) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBrandFilter('all');
+                    setTransmissionFilter('all');
+                    setMaxDailyPriceFilter(null);
+                    setZeroDepositOnly(false);
+                  }}
+                  className="whitespace-nowrap text-xs font-bold text-[var(--karya-action)] hover:text-[var(--karya-primary)] hover:underline px-1.5 py-1 transition-colors"
+                >
+                  مسح الفلاتر
+                </button>
+              )}
             </div>
           )}
         </div>
