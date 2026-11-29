@@ -10,6 +10,7 @@ interface AdminPinModalProps {
 
 export const AdminPinModal: React.FC<AdminPinModalProps> = ({ onClose, onSuccess }) => {
   const [authMode, setAuthMode] = useState<'pin' | 'supabase'>('pin');
+  const [adminUserId, setAdminUserId] = useState('');
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
 
@@ -21,6 +22,19 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({ onClose, onSuccess
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const pinInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (data?.session?.user?.id) {
+          setAdminUserId((prev) => prev || data.session!.user.id);
+        }
+      })
+      .catch(() => {
+        // Ignore auth check error
+      });
+  }, []);
 
   useEffect(() => {
     if (authMode === 'pin') {
@@ -45,12 +59,13 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({ onClose, onSuccess
     setLoading(true);
 
     try {
-      const result = await verifyAdminPin(pin);
+      const result = await verifyAdminPin(pin, adminUserId);
+      setPin('');
       if (result.ok) {
         onSuccess();
         return;
       }
-      setErrorMsg(result.error || 'الرمز السري غير صحيح. يرجى المحاولة مرة أخرى.');
+      setErrorMsg(result.error || 'الرمز السري أو معرّف المسؤول غير صحيح. يرجى المحاولة مرة أخرى.');
     } finally {
       setLoading(false);
     }
@@ -125,6 +140,31 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({ onClose, onSuccess
         <div className="p-5 space-y-4">
           {authMode === 'pin' ? (
             <form onSubmit={handlePinSubmit} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="admin-user-id-input"
+                  className="block text-xs font-semibold text-[var(--karya-text)] mb-1.5"
+                >
+                  معرّف المسؤول (User ID)
+                </label>
+                <input
+                  id="admin-user-id-input"
+                  type="text"
+                  autoComplete="off"
+                  dir="ltr"
+                  placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                  value={adminUserId}
+                  onChange={(e) => {
+                    setAdminUserId(e.target.value);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] px-3 py-2 text-xs font-mono text-[var(--karya-text)] focus:border-[var(--karya-action)] focus:outline-none focus:ring-2 focus:ring-[var(--karya-action)]/15"
+                />
+                <p className="text-[11px] text-[var(--karya-text-muted)] mt-1">
+                  مرتبط بحساب المسؤول في platform_admins لإصدار جلسة مؤقتة آمنة (8 ساعات).
+                </p>
+              </div>
+
               <div>
                 <label
                   htmlFor="admin-pin-input"

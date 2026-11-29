@@ -35,6 +35,8 @@ import {
   fetchPlatformSettings,
   getCachedPlatformSettings,
   getDepositTierInfo,
+  reportRpcError,
+  verifyReceiptSubmissionResponse,
 } from '../lib/bookingPolicy';
 import { STARTER_BANKS } from '../data/starterData';
 import { BankTransferCheckout } from './BankTransferCheckout';
@@ -221,11 +223,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   // Step 3 state: submission & final success
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  const receiptIdempotencyKeyRef = useRef<string | null>(null);
+  const uploadedReceiptPathRef = useRef<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [createdBooking, setCreatedBooking] = useState<CreatedBooking | null>(null);
   const [draftSignature, setDraftSignature] = useState<string | null>(null);
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [signedInUser, setSignedInUser] = useState<{ id: string; email?: string | null } | null>(null);
 
   const modalBodyRef = useRef<HTMLDivElement | null>(null);
 
@@ -267,6 +272,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         if (mounted) setPlatformSettings(s);
       });
     }
+    supabase.auth.getSession().then(({ data }) => {
+      if (mounted && data.session?.user) {
+        setSignedInUser({ id: data.session.user.id, email: data.session.user.email });
+      }
+    }).catch(() => {});
     return () => {
       mounted = false;
     };
@@ -387,6 +397,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     if (receiptPreviewUrl && receiptPreviewUrl !== previewUrl) {
       URL.revokeObjectURL(receiptPreviewUrl);
     }
+    receiptIdempotencyKeyRef.current = null;
+    uploadedReceiptPathRef.current = null;
     setReceiptFile(file);
     setReceiptPreviewUrl(previewUrl);
   };
@@ -562,6 +574,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           // Ignore if RPC unavailable
         }
         activeBooking = null;
+        receiptIdempotencyKeyRef.current = null;
+        uploadedReceiptPathRef.current = null;
         setCreatedBooking(null);
         setDraftSignature(null);
       }
@@ -576,6 +590,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           p_days: days,
           p_delivery_at: deliveryDateObj.toISOString(),
           p_platform_bank_id: selectedBank.id,
+          p_customer_email: signedInUser?.email || null,
           p_delivery_notes: packedNotes,
           p_customer_license_number: customerLicenseNumber.trim().toUpperCase(),
           p_customer_license_issue_date: customerLicenseIssueDate,
@@ -600,6 +615,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         }
 
         if (rpcResult.error) {
+          void reportRpcError('BookingModal.create_booking', rpcResult.error, {
+            agency_car_id: car.id,
+            days,
+          });
           throw new Error(rpcResult.error.message);
         }
 
@@ -639,34 +658,62 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         setDraftSignature(currentBookingSignature);
       }
 
-      // 2. Upload receipt file to payment-receipts bucket
-      const ext = receiptFile.name.split('.').pop()?.toLowerCase() || 'jpg';
-      const objectPath = `receipts/${activeBooking.booking_code}_${Date.now()}.${ext}`;
-      const { error: uploadErr } = await supabase.storage
-        .from('payment-receipts')
-        .upload(objectPath, receiptFile, { upsert: true });
+      // 2. Upload receipt file once per idempotency key to private payment-receipts bucket
+      const idempotencyKey = receiptIdempotencyKeyRef.current ?? crypto.randomUUID();
+      receiptIdempotencyKeyRef.current = idempotencyKey;
 
-      if (uploadErr) {
-        throw new Error(`تعذر رفع وصل التحويل: ${uploadErr.message}`);
+      let objectPath = uploadedReceiptPathRef.current;
+      if (!objectPath) {
+        const ext = receiptFile.name.split('.').pop()?.toLowerCase() || 'jpg';
+        objectPath = `receipts/${activeBooking.booking_code}_${idempotencyKey}.${ext}`;
+        const { error: uploadErr } = await supabase.storage
+          .from('payment-receipts')
+          .upload(objectPath, receiptFile, { upsert: false });
+
+        if (uploadErr) {
+          throw new Error(`تعذر رفع وصل التحويل: ${uploadErr.message}`);
+        }
+        uploadedReceiptPathRef.current = objectPath;
       }
 
-      // 3. Submit payment receipt on the booking
-      const { error: submitErr } = await supabase.rpc('submit_payment_receipt', {
+      // 3. Submit payment receipt on the booking and wait for explicit RPC confirmation
+      const { data: submitData, error: submitErr } = await supabase.rpc('submit_payment_receipt', {
         p_booking_id: activeBooking.booking_id,
         p_booking_code: activeBooking.booking_code,
         p_platform_bank_id: selectedBank.id,
         p_receipt_url: objectPath,
+        p_idempotency_key: idempotencyKey,
       });
 
-      if (submitErr && !submitErr.message.includes('Could not find the function')) {
-        throw new Error(submitErr.message);
+      if (submitErr) {
+        void reportRpcError('BookingModal.submit_payment_receipt', submitErr, {
+          booking_id: activeBooking.booking_id,
+          booking_code: activeBooking.booking_code,
+          idempotency_key: idempotencyKey,
+        });
+        throw new Error(submitErr.message || 'تعذر تأكيد إرسال وصل التحويل البنكي.');
+      }
+
+      const verification = verifyReceiptSubmissionResponse(
+        submitData,
+        activeBooking.booking_id,
+        activeBooking.booking_code,
+      );
+
+      if (!verification.confirmed) {
+        const msg = verification.error || 'لم يتم استلام تأكيد حفظ وصل الدفع من الخادم.';
+        void reportRpcError('BookingModal.submit_payment_receipt_unconfirmed', msg, {
+          booking_id: activeBooking.booking_id,
+          booking_code: activeBooking.booking_code,
+        });
+        throw new Error(msg);
       }
 
       const finalBooking: CreatedBooking = {
         ...activeBooking,
         status: 'payment_uploaded',
         selected_bank_code: selectedBank.short_name,
-        receipt_url: objectPath,
+        receipt_url: verification.receiptUrl || objectPath,
       };
 
       setCreatedBooking(finalBooking);
@@ -1341,6 +1388,12 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               <div className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 px-3 py-1.5 text-xs font-bold">
                 <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
                 <span>قيد مراجعة الدفع وتأكيد توفر السيارة من الوكالة</span>
+              </div>
+
+              <div className="rounded-lg bg-emerald-50/70 border border-emerald-200 px-3.5 py-2 text-[11px] font-semibold text-emerald-900 max-w-md mx-auto leading-relaxed">
+                {signedInUser
+                  ? 'تم ربط هذا الحجز بحسابك الموثق ويمكنك استعادته من أي جهاز عبر صفحة «حجوزاتي».'
+                  : 'تم حفظ الحجز كزائر. يمكنك استعادته وربطه من أي جهاز عبر صفحة «حجوزاتي» بتأكيد رقم هاتفك (OTP) أو برمز الحجز.'}
               </div>
 
               <div className="rounded-xl bg-[var(--karya-bg)] border border-[var(--karya-border)] p-4 space-y-3">

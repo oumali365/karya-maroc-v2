@@ -2,8 +2,11 @@ import { supabase } from './supabase';
 import type {
   ActorRole,
   AgencyBookingRecord,
+  AuditLogEntry,
+  AuditLogQueryFilters,
   BookingStatus,
   CarOffer,
+  CreatedBooking,
   PlatformSettings,
   RestrictionLevel,
 } from '../types/karya';
@@ -731,3 +734,454 @@ export function computeCarSearchScore(
     restrictionPenalty
   );
 }
+
+// ============================================================================
+// 7. CAR OPERATIONAL STATUS & RENTAL RETURN VALIDATION
+// ============================================================================
+
+export function validateCarReturnStatus(
+  nextStatus: string,
+  damageFlag: boolean,
+  hasConflictingBooking: boolean,
+): { valid: boolean; error?: string } {
+  const allowed = ['available', 'inspection', 'maintenance', 'unavailable'];
+  const clean = (nextStatus || 'inspection').toLowerCase().trim();
+  if (!allowed.includes(clean)) {
+    return { valid: false, error: 'حالة السيارة التشغيلية التالية غير صالحة.' };
+  }
+  if (damageFlag && clean === 'available') {
+    return {
+      valid: false,
+      error: 'لا يمكن جعل السيارة متاحة للاستئجار (available) في حال وجود أضرار مسجلة.',
+    };
+  }
+  if (clean === 'available' && hasConflictingBooking) {
+    return {
+      valid: false,
+      error: 'لا يمكن جعل السيارة متاحة لوجود حجوزات مستقبلية متعارضة.',
+    };
+  }
+  return { valid: true };
+}
+
+// ============================================================================
+// 8. PAYMENT RECEIPT SECURITY & SIGNED URL VALIDATION
+// ============================================================================
+
+export function verifyReceiptSubmissionResponse(
+  data: unknown,
+  expectedBookingId: string,
+  expectedBookingCode: string,
+): { confirmed: boolean; receiptUrl?: string; error?: string } {
+  if (!data || typeof data !== 'object') {
+    return {
+      confirmed: false,
+      error: 'لم يتم استلام تأكيد حفظ وصل الدفع من الخادم.',
+    };
+  }
+
+  const payload = data as Record<string, unknown>;
+  const bookingIdMatches =
+    typeof payload.booking_id === 'string' && payload.booking_id === expectedBookingId;
+  const bookingCodeMatches =
+    typeof payload.booking_code === 'string' &&
+    payload.booking_code.trim().toUpperCase() === expectedBookingCode.trim().toUpperCase();
+  const isConfirmed =
+    payload.confirmed === true &&
+    payload.status === 'payment_uploaded' &&
+    bookingIdMatches &&
+    bookingCodeMatches;
+
+  if (!isConfirmed) {
+    return {
+      confirmed: false,
+      error: 'استجابة تأكيد الدفع غير مكتملة أو لا تطابق الحجز الحالي.',
+    };
+  }
+
+  return {
+    confirmed: true,
+    receiptUrl: typeof payload.receipt_url === 'string' ? payload.receipt_url : undefined,
+  };
+}
+
+export function extractReceiptStoragePath(rawUrlOrPath: string): string | null {
+  const trimmed = (rawUrlOrPath || '').trim();
+  if (!trimmed || trimmed.startsWith('local://')) return null;
+
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('data:')) return null;
+
+  let pathCandidate = trimmed;
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const marker = '/payment-receipts/';
+      const idx = parsed.pathname.indexOf(marker);
+      if (idx === -1) return null;
+      pathCandidate = decodeURIComponent(parsed.pathname.slice(idx + marker.length));
+    } catch {
+      return null;
+    }
+  }
+
+  const normalized = pathCandidate.replace(/^\/+/, '');
+  if (!normalized || normalized.includes('..') || normalized.includes('\\')) {
+    return null;
+  }
+  return normalized;
+}
+
+export function isSignedReceiptUrl(url: string): boolean {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    if (parsed.pathname.includes('/object/public/')) return false;
+    const token = parsed.searchParams.get('token');
+    if (!token || token.trim().length < 8) return false;
+    return parsed.pathname.includes('/object/sign/payment-receipts/');
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchSignedReceiptUrl(
+  rawReceiptPath: string,
+  expiresInSeconds = 300,
+): Promise<{ signedUrl: string | null; error?: string }> {
+  const trimmed = (rawReceiptPath || '').trim();
+  if (!trimmed) {
+    return { signedUrl: null, error: 'مسار وصل التحويل غير موجود.' };
+  }
+
+  if (/^https?:\/\//i.test(trimmed) && isSignedReceiptUrl(trimmed)) {
+    return { signedUrl: trimmed };
+  }
+
+  const storagePath = extractReceiptStoragePath(trimmed);
+  if (!storagePath) {
+    return {
+      signedUrl: null,
+      error: 'رابط الوصل غير موقّع أو غير صالح للعرض الآمن.',
+    };
+  }
+
+  const { data, error } = await supabase.storage
+    .from('payment-receipts')
+    .createSignedUrl(storagePath, expiresInSeconds);
+
+  if (error || !data?.signedUrl || !isSignedReceiptUrl(data.signedUrl)) {
+    return {
+      signedUrl: null,
+      error: error?.message || 'تعذر إنشاء رابط مؤقت موقّع لمعاينة الوصل (صلاحية مقيدة).',
+    };
+  }
+
+  return { signedUrl: data.signedUrl };
+}
+
+// ============================================================================
+// 9. CUSTOMER IDENTITY, OTP PHONE NORMALIZATION & DISPLAY CACHE SANITIZATION
+// ============================================================================
+
+export function normalizeMoroccanPhoneLocal(raw: string): string {
+  const digits = (raw || '').replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  if (/^00212[5-9]\d{8}$/.test(digits)) {
+    return `0${digits.slice(5)}`;
+  }
+  if (/^212[5-9]\d{8}$/.test(digits)) {
+    return `0${digits.slice(3)}`;
+  }
+  return digits;
+}
+
+export function normalizeMoroccanPhoneToE164(raw: string): string | null {
+  const trimmed = (raw || '').trim();
+  const digits = trimmed.replace(/[^0-9]/g, '');
+  if (digits.length < 8) return null;
+
+  if (/^0[5-9]\d{8}$/.test(digits)) {
+    return `+212${digits.slice(1)}`;
+  }
+  if (/^00212[5-9]\d{8}$/.test(digits)) {
+    return `+212${digits.slice(5)}`;
+  }
+  if (/^212[5-9]\d{8}$/.test(digits)) {
+    return `+${digits}`;
+  }
+  if (trimmed.startsWith('+') && digits.length >= 8 && digits.length <= 15) {
+    return `+${digits}`;
+  }
+  if (digits.length >= 9 && digits.length <= 15 && !digits.startsWith('0')) {
+    return `+${digits}`;
+  }
+  return null;
+}
+
+/**
+ * Strips sensitive customer identity fields before writing booking summaries
+ * to localStorage display cache. Never persists phone, CIN, license, email,
+ * pickup GPS/address, or private receipt URLs in browser storage.
+ */
+export function sanitizeBookingForDisplayCache(booking: CreatedBooking): CreatedBooking {
+  return {
+    booking_id: String(booking.booking_id || ''),
+    booking_code: String(booking.booking_code || ''),
+    car_label: String(booking.car_label || ''),
+    car_image: String(booking.car_image || ''),
+    agency_id: booking.agency_id,
+    agency_car_id: booking.agency_car_id,
+    agency_name: String(booking.agency_name || ''),
+    city: String(booking.city || ''),
+    days: Number(booking.days || 0),
+    daily_price: Number(booking.daily_price || 0),
+    deposit_amount: Number(booking.deposit_amount ?? 0),
+    min_license_years_required: booking.min_license_years_required,
+    rental_terms_snapshot: booking.rental_terms_snapshot ?? null,
+    total_amount: Number(booking.total_amount || 0),
+    commission_amount: Number(booking.commission_amount || 0),
+    agency_payout_amount: Number(booking.agency_payout_amount || 0),
+    delivery_at: String(booking.delivery_at || ''),
+    status: booking.status,
+    selected_bank_code: booking.selected_bank_code,
+    agency_ack_status: booking.agency_ack_status,
+    dispute_flag: booking.dispute_flag ?? null,
+    refund_allowed_by_admin: booking.refund_allowed_by_admin,
+    delivery_checklist: booking.delivery_checklist ?? null,
+    return_checklist: booking.return_checklist ?? null,
+    has_review: booking.has_review,
+    is_demo: booking.is_demo,
+  };
+}
+
+export function sanitizeBookingsForStorage(bookings: CreatedBooking[]): CreatedBooking[] {
+  if (!Array.isArray(bookings)) return [];
+  return bookings
+    .filter((b) => Boolean(b && typeof b === 'object' && b.booking_code))
+    .slice(0, 30)
+    .map(sanitizeBookingForDisplayCache);
+}
+
+/**
+ * Merges customer bookings with strict authority priority:
+ * 1) Server authenticated session bookings (highest authority)
+ * 2) Guest recovery RPC (get_customer_booking_by_phone)
+ * 3) localStorage display cache (lowest authority, display fallback only)
+ */
+export function mergeCustomerBookingsByPriority(params: {
+  serverBookings: CreatedBooking[];
+  lookupBookings: CreatedBooking[];
+  cachedBookings: CreatedBooking[];
+}): CreatedBooking[] {
+  const merged = new Map<string, CreatedBooking>();
+  for (const b of params.cachedBookings) {
+    if (b?.booking_code) merged.set(b.booking_code, b);
+  }
+  for (const b of params.lookupBookings) {
+    if (b?.booking_code) {
+      const prev = merged.get(b.booking_code);
+      merged.set(b.booking_code, prev ? { ...prev, ...b } : b);
+    }
+  }
+  for (const b of params.serverBookings) {
+    if (b?.booking_code) {
+      const prev = merged.get(b.booking_code);
+      merged.set(b.booking_code, prev ? { ...prev, ...b } : b);
+    }
+  }
+  return Array.from(merged.values());
+}
+
+export function mapServerBookingRowToCreatedBooking(row: Record<string, any>): CreatedBooking {
+  const agencyObj = Array.isArray(row.agencies) ? row.agencies[0] : row.agencies;
+  const carObj = Array.isArray(row.agency_cars) ? row.agency_cars[0] : row.agency_cars;
+  const reviewsArr = Array.isArray(row.agency_reviews) ? row.agency_reviews : [];
+  return {
+    booking_id: String(row.id),
+    booking_code: String(row.booking_code),
+    car_label: `${carObj?.brand || ''} ${carObj?.model || ''}`.trim() || 'سيارة اقتصادية',
+    car_image: String(carObj?.primary_image_url || ''),
+    agency_id: row.agency_id ? String(row.agency_id) : undefined,
+    agency_car_id: row.agency_car_id ? String(row.agency_car_id) : undefined,
+    agency_name: String(agencyObj?.name || 'وكالة معتمدة'),
+    city: String(carObj?.city || ''),
+    pickup_location: row.pickup_location ?? undefined,
+    days: Number(row.days),
+    daily_price: Number(row.daily_price),
+    deposit_amount: Number(row.deposit_amount ?? 0),
+    min_license_years_required: row.min_license_years_required
+      ? Number(row.min_license_years_required)
+      : 2,
+    rental_terms_snapshot: row.rental_terms_snapshot ?? null,
+    total_amount: Number(row.total_amount),
+    commission_amount: Number(row.commission_amount),
+    agency_payout_amount: Number(row.agency_payout_amount),
+    delivery_at: String(row.delivery_at),
+    status: row.status,
+    agency_ack_status: row.agency_ack_status ?? 'pending',
+    dispute_flag: row.dispute_flag ?? null,
+    refund_allowed_by_admin: Boolean(row.refund_allowed_by_admin),
+    delivery_checklist: row.delivery_checklist ?? null,
+    return_checklist: row.return_checklist ?? null,
+    has_review: reviewsArr.length > 0,
+    is_demo: false,
+  };
+}
+
+// ============================================================================
+// 10. FRONTEND RPC ERROR CAPTURE (error_events) & AUDIT LOG FILTERING
+// ============================================================================
+
+const SENSITIVE_ERROR_CONTEXT_KEYS = new Set([
+  'pin',
+  'p_pin',
+  'admin_pin',
+  'p_admin_pin',
+  'current_pin',
+  'p_current_pin',
+  'new_pin',
+  'p_new_pin',
+  'password',
+  'token',
+  'access_token',
+  'refresh_token',
+  'secret',
+  'cin',
+  'customer_cin',
+  'p_customer_cin',
+  'rib',
+  'customer_rib',
+  'p_customer_rib',
+  'phone',
+  'customer_phone',
+  'p_customer_phone',
+  'license_number',
+  'customer_license_number',
+  'p_customer_license_number',
+]);
+
+export function sanitizeErrorContext(
+  context?: Record<string, unknown> | null,
+): Record<string, unknown> {
+  if (!context || typeof context !== 'object' || Array.isArray(context)) {
+    return {};
+  }
+
+  const sanitizeValue = (val: unknown, depth: number): unknown => {
+    if (val === null || val === undefined) return val;
+    if (typeof val === 'boolean' || typeof val === 'number') return val;
+    if (typeof val === 'string') return val.slice(0, 500);
+    if (depth >= 2) return '[truncated]';
+    if (Array.isArray(val)) {
+      return val.slice(0, 10).map((item) => sanitizeValue(item, depth + 1));
+    }
+    if (typeof val === 'object') {
+      const nested: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+        const lowerKey = k.toLowerCase();
+        if (SENSITIVE_ERROR_CONTEXT_KEYS.has(lowerKey) || lowerKey.includes('pin') || lowerKey.includes('token') || lowerKey.includes('secret')) {
+          continue;
+        }
+        nested[k] = sanitizeValue(v, depth + 1);
+      }
+      return nested;
+    }
+    return String(val).slice(0, 200);
+  };
+
+  return sanitizeValue(context, 0) as Record<string, unknown>;
+}
+
+export function extractErrorMessage(error: unknown): string {
+  if (typeof error === 'string') return error.trim().slice(0, 2000) || 'Unknown error';
+  if (error && typeof error === 'object') {
+    const maybeMsg = (error as { message?: unknown }).message;
+    if (typeof maybeMsg === 'string' && maybeMsg.trim()) {
+      return maybeMsg.trim().slice(0, 2000);
+    }
+  }
+  return 'Unknown RPC error';
+}
+
+export interface ReportRpcErrorResult {
+  logged: boolean;
+  payload: {
+    source: string;
+    message: string;
+    context: Record<string, unknown>;
+  };
+}
+
+export async function reportRpcError(
+  source: string,
+  error: unknown,
+  context?: Record<string, unknown> | null,
+): Promise<ReportRpcErrorResult> {
+  const cleanSource = (source || 'unknown').trim().slice(0, 120) || 'unknown';
+  const cleanMessage = extractErrorMessage(error);
+  const cleanContext = sanitizeErrorContext(context);
+  const payload = {
+    source: cleanSource,
+    message: cleanMessage,
+    context: cleanContext,
+  };
+
+  try {
+    const { error: insertErr } = await supabase.from('error_events').insert(payload);
+    if (!insertErr) {
+      return { logged: true, payload };
+    }
+    const { error: rpcErr } = await supabase.rpc('log_error_event', {
+      p_source: cleanSource,
+      p_message: cleanMessage,
+      p_context: cleanContext,
+    });
+    return { logged: !rpcErr, payload };
+  } catch {
+    return { logged: false, payload };
+  }
+}
+
+export function buildAuditLogFilterPayload(
+  filters: AuditLogQueryFilters,
+): Record<string, string> {
+  const payload: Record<string, string> = {};
+  if (filters.actor_role) payload.actor_role = filters.actor_role;
+  if (filters.action?.trim()) payload.action = filters.action.trim();
+  if (filters.entity_type?.trim()) payload.entity_type = filters.entity_type.trim();
+  if (filters.date_from?.trim()) payload.date_from = filters.date_from.trim();
+  if (filters.date_to?.trim()) payload.date_to = filters.date_to.trim();
+  return payload;
+}
+
+export function filterAuditLogsClientSide(
+  logs: AuditLogEntry[],
+  filters: AuditLogQueryFilters,
+): AuditLogEntry[] {
+  const actionNeedle = filters.action?.trim().toLowerCase() || '';
+  const fromMs = filters.date_from ? Date.parse(filters.date_from) : NaN;
+  const toMs = filters.date_to
+    ? Date.parse(
+        /^\d{4}-\d{2}-\d{2}$/.test(filters.date_to.trim())
+          ? `${filters.date_to.trim()}T23:59:59.999Z`
+          : filters.date_to.trim(),
+      )
+    : NaN;
+
+  return logs.filter((log) => {
+    if (filters.actor_role && log.actor_role !== filters.actor_role) return false;
+    if (filters.entity_type && log.entity_type !== filters.entity_type) return false;
+    if (actionNeedle && !log.action.toLowerCase().includes(actionNeedle)) return false;
+    const createdMs = Date.parse(log.created_at);
+    if (!Number.isNaN(fromMs) && !Number.isNaN(createdMs) && createdMs < fromMs) return false;
+    if (!Number.isNaN(toMs) && !Number.isNaN(createdMs) && createdMs > toMs) return false;
+    return true;
+  });
+}
+
+
+
+

@@ -1,6 +1,12 @@
 export type FuelType = 'diesel' | 'essence' | 'hybrid' | 'electric';
 export type TransmissionType = 'manual' | 'automatic';
-export type CarAvailability = 'available' | 'unavailable';
+export type CarAvailability =
+  | 'available'
+  | 'unavailable'
+  | 'rented'
+  | 'inspection'
+  | 'maintenance';
+export type CarReturnStatus = 'available' | 'inspection' | 'maintenance' | 'unavailable';
 
 export type BookingStatus =
   | 'pending_payment'
@@ -281,6 +287,22 @@ export interface AuditLogEntry {
   entity_type: string;
   entity_id?: string | null;
   details?: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface AuditLogQueryFilters {
+  actor_role?: ActorRole | '';
+  action?: string;
+  entity_type?: string;
+  date_from?: string;
+  date_to?: string;
+}
+
+export interface ErrorEventRecord {
+  id: string;
+  source: string;
+  message: string;
+  context?: Record<string, unknown> | null;
   created_at: string;
 }
 

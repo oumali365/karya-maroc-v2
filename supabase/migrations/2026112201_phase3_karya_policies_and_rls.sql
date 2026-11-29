@@ -1,8 +1,3 @@
--- ============================================================================
--- Karya Phase 3 Up Migration: Financial Guarantee (0/1000/2000/3000 DH),
--- 2-Year License Rule, Booking Snapshots, Lifecycle Guard, and Strict RLS
--- Idempotent & non-destructive: preserves all existing agencies, cars & bookings.
--- ============================================================================
 BEGIN;
 
 -- ============================================================================
@@ -17,6 +12,7 @@ BEGIN;
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 -- ============================================================================
 -- 1. CITIES (المدن المغربية وإحداثياتها للبحث بالـ GPS)
@@ -63,7 +59,25 @@ ALTER TABLE public.platform_admins
 ALTER TABLE public.platform_admins
     ADD COLUMN IF NOT EXISTS pin_hash TEXT;
 
-CREATE OR REPLACE FUNCTION public.verify_admin_pin(p_pin TEXT)
+CREATE TABLE IF NOT EXISTS public.admin_sessions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    admin_user_id UUID NOT NULL REFERENCES public.platform_admins(user_id) ON DELETE CASCADE,
+    token_hash TEXT UNIQUE NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_active
+    ON public.admin_sessions(token_hash, expires_at)
+    WHERE revoked_at IS NULL;
+
+DROP FUNCTION IF EXISTS public.verify_admin_pin(TEXT);
+DROP FUNCTION IF EXISTS public.verify_admin_pin(TEXT, UUID);
+CREATE OR REPLACE FUNCTION public.verify_admin_pin(
+    p_pin TEXT,
+    p_user_id UUID DEFAULT auth.uid()
+)
 RETURNS BOOLEAN
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -71,17 +85,160 @@ SET search_path = public, extensions
 AS $$
 DECLARE
     v_clean_pin TEXT := NULLIF(TRIM(COALESCE(p_pin, '')), '');
+    v_target_user_id UUID := COALESCE(p_user_id, auth.uid());
+    v_matched BOOLEAN := false;
 BEGIN
-    IF v_clean_pin IS NULL THEN
+    IF v_clean_pin IS NULL OR v_target_user_id IS NULL THEN
         RETURN false;
     END IF;
 
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.platform_admins pa
+        WHERE pa.user_id = v_target_user_id
+          AND pa.pin_hash IS NOT NULL
+          AND pa.pin_hash = crypt(v_clean_pin, pa.pin_hash)
+    ) INTO v_matched;
+
+    PERFORM public.log_audit_event(
+        'admin',
+        v_target_user_id::TEXT,
+        CASE WHEN v_matched THEN 'admin_pin_verified' ELSE 'admin_pin_verification_failed' END,
+        'platform_admin',
+        v_target_user_id::TEXT,
+        jsonb_build_object('bound_user_id', v_target_user_id)
+    );
+
+    RETURN v_matched;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.create_admin_session(
+    p_pin TEXT,
+    p_user_id UUID DEFAULT auth.uid()
+)
+RETURNS TABLE (
+    session_token TEXT,
+    expires_at TIMESTAMPTZ,
+    admin_user_id UUID
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_target_uid UUID := COALESCE(p_user_id, auth.uid());
+    v_raw_token TEXT;
+    v_token_hash TEXT;
+    v_expires_at TIMESTAMPTZ := NOW() + INTERVAL '8 hours';
+    v_session_id UUID;
+BEGIN
+    IF v_target_uid IS NULL THEN
+        RAISE EXCEPTION 'يجب تحديد معرّف المسؤول (user_id) أو تسجيل الدخول أولاً للتحقق من الرمز السري.';
+    END IF;
+
+    IF NOT public.verify_admin_pin(p_pin, v_target_uid) THEN
+        RAISE EXCEPTION 'الرمز السري أو معرّف المسؤول غير صحيح.';
+    END IF;
+
+    v_raw_token := encode(extensions.gen_random_bytes(32), 'hex');
+    v_token_hash := encode(extensions.digest(v_raw_token, 'sha256'), 'hex');
+
+    INSERT INTO public.admin_sessions (admin_user_id, token_hash, expires_at)
+    VALUES (v_target_uid, v_token_hash, v_expires_at)
+    RETURNING id INTO v_session_id;
+
+    PERFORM public.log_audit_event(
+        'admin',
+        v_target_uid::TEXT,
+        'admin_session_created',
+        'admin_session',
+        v_session_id::TEXT,
+        jsonb_build_object('expires_at', v_expires_at)
+    );
+
+    RETURN QUERY SELECT v_raw_token, v_expires_at, v_target_uid;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.verify_admin_session(p_session_token TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_clean_token TEXT := NULLIF(TRIM(COALESCE(p_session_token, '')), '');
+    v_token_hash TEXT;
+BEGIN
+    IF v_clean_token IS NULL THEN
+        RETURN false;
+    END IF;
+
+    v_token_hash := encode(extensions.digest(v_clean_token, 'sha256'), 'hex');
     RETURN EXISTS (
         SELECT 1
-        FROM public.platform_admins
-        WHERE pin_hash IS NOT NULL
-          AND pin_hash = crypt(v_clean_pin, pin_hash)
+        FROM public.admin_sessions s
+        WHERE s.token_hash = v_token_hash
+          AND s.revoked_at IS NULL
+          AND s.expires_at > NOW()
     );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.revoke_admin_session(p_session_token TEXT DEFAULT NULL)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_clean_token TEXT := NULLIF(TRIM(COALESCE(p_session_token, '')), '');
+    v_token_hash TEXT;
+    v_revoked_id UUID;
+    v_revoked_uid UUID;
+BEGIN
+    IF v_clean_token IS NOT NULL THEN
+        v_token_hash := encode(extensions.digest(v_clean_token, 'sha256'), 'hex');
+        UPDATE public.admin_sessions
+        SET revoked_at = NOW()
+        WHERE token_hash = v_token_hash
+          AND revoked_at IS NULL
+        RETURNING id, admin_user_id INTO v_revoked_id, v_revoked_uid;
+
+        IF FOUND THEN
+            PERFORM public.log_audit_event(
+                'admin',
+                v_revoked_uid::TEXT,
+                'admin_session_revoked',
+                'admin_session',
+                v_revoked_id::TEXT,
+                '{}'::JSONB
+            );
+            RETURN true;
+        END IF;
+        RETURN false;
+    END IF;
+
+    IF auth.uid() IS NOT NULL AND public.is_admin() THEN
+        UPDATE public.admin_sessions
+        SET revoked_at = NOW()
+        WHERE admin_user_id = auth.uid()
+          AND revoked_at IS NULL;
+
+        PERFORM public.log_audit_event(
+            'admin',
+            auth.uid()::TEXT,
+            'admin_sessions_revoked_all',
+            'platform_admin',
+            auth.uid()::TEXT,
+            '{}'::JSONB
+        );
+        RETURN true;
+    END IF;
+
+    RETURN false;
 END;
 $$;
 
@@ -103,7 +260,12 @@ AS $$
     );
 $$;
 
-CREATE OR REPLACE FUNCTION public.is_admin_or_pin(p_admin_pin TEXT DEFAULT NULL)
+DROP FUNCTION IF EXISTS public.is_admin_or_pin(TEXT);
+DROP FUNCTION IF EXISTS public.is_admin_or_pin(TEXT, TEXT);
+CREATE OR REPLACE FUNCTION public.is_admin_or_pin(
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
+)
 RETURNS BOOLEAN
 LANGUAGE plpgsql
 STABLE
@@ -114,8 +276,13 @@ BEGIN
     IF public.is_admin() THEN
         RETURN true;
     END IF;
-    IF NULLIF(TRIM(COALESCE(p_admin_pin, '')), '') IS NOT NULL THEN
-        RETURN public.verify_admin_pin(p_admin_pin);
+    IF NULLIF(TRIM(COALESCE(p_session_token, '')), '') IS NOT NULL
+       AND public.verify_admin_session(p_session_token) THEN
+        RETURN true;
+    END IF;
+    IF auth.uid() IS NOT NULL
+       AND NULLIF(TRIM(COALESCE(p_admin_pin, '')), '') IS NOT NULL THEN
+        RETURN public.verify_admin_pin(p_admin_pin, auth.uid());
     END IF;
     RETURN false;
 END;
@@ -245,6 +412,20 @@ CREATE INDEX IF NOT EXISTS idx_agencies_verification ON public.agencies(verifica
 CREATE UNIQUE INDEX IF NOT EXISTS idx_agencies_phone_normalized
     ON public.agencies (REGEXP_REPLACE(phone, '[^0-9]', '', 'g'));
 
+CREATE TABLE IF NOT EXISTS public.agency_sessions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    agency_id UUID NOT NULL REFERENCES public.agencies(id) ON DELETE CASCADE,
+    token_hash TEXT UNIQUE NOT NULL,
+    auth_method TEXT NOT NULL DEFAULT 'pin' CHECK (auth_method IN ('pin', 'supabase_otp', 'registration')),
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_agency_sessions_active
+    ON public.agency_sessions(agency_id, token_hash, expires_at)
+    WHERE revoked_at IS NULL;
+
 -- ============================================================================
 -- 5. CENTRAL ECONOMIC CAR CATALOG (الكتالوج المركزي: 30-50 سيارة اقتصادية كحد أقصى)
 -- ============================================================================
@@ -343,6 +524,34 @@ CREATE TABLE IF NOT EXISTS public.agency_cars (
 ALTER TABLE public.agency_cars
     ADD COLUMN IF NOT EXISTS color TEXT;
 
+-- توسيع قيد حالة السيارة التشغيلية لتشمل: available, unavailable, rented, inspection, maintenance
+ALTER TABLE public.agency_cars DROP CONSTRAINT IF EXISTS agency_cars_status_check;
+ALTER TABLE public.agency_cars
+    ADD CONSTRAINT agency_cars_status_check
+    CHECK (status IN ('available', 'unavailable', 'rented', 'inspection', 'maintenance'));
+
+-- دالة وتفعيل قيد حراسة حالة السيارة التشغيلية لمنع التعديل المباشر من الواجهة
+CREATE OR REPLACE FUNCTION public.guard_agency_car_status_update()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+BEGIN
+    IF NEW.status IS DISTINCT FROM OLD.status
+       AND current_setting('karya.allow_internal_car_status', true) IS DISTINCT FROM 'on'
+       AND NOT public.is_admin()
+    THEN
+        RAISE EXCEPTION 'غير مسموح للواجهة بتعديل حالة السيارة التشغيلية (status) مباشرة. يرجى استخدام دوال الإدارة المعتمدة (RPCs).';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_guard_agency_car_status ON public.agency_cars;
+CREATE TRIGGER trg_guard_agency_car_status
+    BEFORE UPDATE ON public.agency_cars
+    FOR EACH ROW EXECUTE FUNCTION public.guard_agency_car_status_update();
+
 -- إزالة قيد 0 درهم الحصري وتطبيق سقف الضمانة المالية المعتمدة (0..3000 درهم)
 ALTER TABLE public.agency_cars DROP CONSTRAINT IF EXISTS agency_cars_deposit_zero_check;
 ALTER TABLE public.agency_cars DROP CONSTRAINT IF EXISTS agency_cars_deposit_range_check;
@@ -435,6 +644,7 @@ CREATE TABLE IF NOT EXISTS public.bookings (
     selected_bank_code TEXT,
     receipt_url TEXT,
     receipt_uploaded_at TIMESTAMPTZ,
+    idempotency_key UUID,
 
     status TEXT NOT NULL DEFAULT 'pending_payment'
         CHECK (status IN (
@@ -538,11 +748,28 @@ ALTER TABLE public.bookings
     ADD CONSTRAINT bookings_agency_id_fkey
     FOREIGN KEY (agency_id) REFERENCES public.agencies(id) ON DELETE SET NULL;
 
+-- إضافة عمود مفتاح الإديمبوتنسي ومنع التكرار في الحجوزات والدفع
+ALTER TABLE public.bookings
+    ADD COLUMN IF NOT EXISTS idempotency_key UUID;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_idempotency_key
+    ON public.bookings (idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+
 -- تحديث قيد الأيام الأدنى إلى 3 أيام وقيد الضمانة المالية في الجداول القائمة
 ALTER TABLE public.bookings DROP CONSTRAINT IF EXISTS bookings_days_check;
 ALTER TABLE public.bookings ADD CONSTRAINT bookings_days_check CHECK (days >= 3 AND days <= 90) NOT VALID;
 ALTER TABLE public.bookings DROP CONSTRAINT IF EXISTS bookings_deposit_range_check;
 ALTER TABLE public.bookings ADD CONSTRAINT bookings_deposit_range_check CHECK (deposit_amount >= 0 AND deposit_amount <= 3000) NOT VALID;
+
+-- قيد استبعاد التداخل الزمني لنفس السيارة للحالات النشطة (GIST Exclusion Constraint)
+ALTER TABLE public.bookings DROP CONSTRAINT IF EXISTS bookings_no_overlap_gist;
+ALTER TABLE public.bookings
+    ADD CONSTRAINT bookings_no_overlap_gist
+    EXCLUDE USING gist (
+        agency_car_id WITH =,
+        tstzrange(delivery_at, delivery_at + (days || ' days')::interval) WITH &&
+    ) WHERE (status IN ('payment_uploaded','payment_verified','confirmed','ready_for_pickup','car_delivered','rental_in_progress','returned'));
 
 CREATE INDEX IF NOT EXISTS idx_bookings_agency_status ON public.bookings(agency_id, status);
 CREATE INDEX IF NOT EXISTS idx_bookings_code ON public.bookings(booking_code);
@@ -570,8 +797,17 @@ CREATE TABLE IF NOT EXISTS public.payouts (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE public.payouts
+    ADD COLUMN IF NOT EXISTS idempotency_key UUID;
+
 CREATE INDEX IF NOT EXISTS idx_payouts_booking ON public.payouts(booking_id);
 CREATE INDEX IF NOT EXISTS idx_payouts_status ON public.payouts(status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payouts_idempotency_key
+    ON public.payouts (idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payouts_unique_customer_refund
+    ON public.payouts (booking_id)
+    WHERE transfer_type = 'customer_refund';
 
 -- ============================================================================
 -- 8B. AGENCY REVIEWS, BOOKING COMPLAINTS & AUDIT LOGS (الثقة، الشكاوى، والسجل)
@@ -620,6 +856,19 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON public.audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_rate_limit ON public.audit_logs(action, actor_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_filters ON public.audit_logs(actor_role, entity_type, action, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.error_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source TEXT NOT NULL,
+    message TEXT NOT NULL,
+    context JSONB NOT NULL DEFAULT '{}'::JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_error_events_created ON public.error_events(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_error_events_source ON public.error_events(source, created_at DESC);
 
 CREATE OR REPLACE FUNCTION public.log_audit_event(
     p_actor_role TEXT,
@@ -637,6 +886,40 @@ AS $$
 BEGIN
     INSERT INTO public.audit_logs (actor_role, actor_id, action, entity_type, entity_id, details)
     VALUES (p_actor_role, p_actor_id, p_action, p_entity_type, p_entity_id, COALESCE(p_details, '{}'::JSONB));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.log_error_event(
+    p_source TEXT,
+    p_message TEXT,
+    p_context JSONB DEFAULT '{}'::JSONB
+)
+RETURNS UUID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_id UUID;
+    v_clean_source TEXT := LEFT(TRIM(COALESCE(p_source, 'unknown')), 120);
+    v_clean_message TEXT := LEFT(TRIM(COALESCE(p_message, 'Unknown error')), 2000);
+    v_clean_context JSONB := COALESCE(p_context, '{}'::JSONB);
+BEGIN
+    IF LENGTH(v_clean_source) = 0 THEN
+        v_clean_source := 'unknown';
+    END IF;
+    IF LENGTH(v_clean_message) = 0 THEN
+        v_clean_message := 'Unknown error';
+    END IF;
+
+    -- حذف أي مفاتيح حساسة محتملة قبل التخزين
+    v_clean_context := v_clean_context - ARRAY['pin', 'p_pin', 'p_admin_pin', 'p_current_pin', 'p_new_pin', 'password', 'token', 'access_token', 'refresh_token', 'customer_cin', 'p_customer_cin', 'customer_rib', 'p_customer_rib', 'rib'];
+
+    INSERT INTO public.error_events (source, message, context)
+    VALUES (v_clean_source, v_clean_message, v_clean_context)
+    RETURNING id INTO v_id;
+
+    RETURN v_id;
 END;
 $$;
 
@@ -740,6 +1023,9 @@ ALTER TABLE public.payouts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.agency_reviews ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.booking_complaints ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.error_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.admin_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agency_sessions ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "cities_public_read" ON public.cities;
 CREATE POLICY "cities_public_read" ON public.cities
@@ -810,6 +1096,10 @@ CREATE POLICY "cars_public_read_available" ON public.agency_cars
             SELECT 1 FROM public.agencies a
             WHERE a.id = agency_cars.agency_id AND a.owner_id = auth.uid()
         )
+        OR EXISTS (
+            SELECT 1 FROM public.bookings b
+            WHERE b.agency_car_id = agency_cars.id AND b.customer_user_id = auth.uid()
+        )
         OR public.is_admin()
     );
 
@@ -859,6 +1149,19 @@ CREATE POLICY "complaints_admin_all" ON public.booking_complaints
 DROP POLICY IF EXISTS "audit_logs_admin_read" ON public.audit_logs;
 CREATE POLICY "audit_logs_admin_read" ON public.audit_logs
     FOR SELECT USING (public.is_admin());
+
+DROP POLICY IF EXISTS "error_events_admin_read" ON public.error_events;
+CREATE POLICY "error_events_admin_read" ON public.error_events
+    FOR SELECT USING (public.is_admin());
+
+DROP POLICY IF EXISTS "error_events_client_insert" ON public.error_events;
+CREATE POLICY "error_events_client_insert" ON public.error_events
+    FOR INSERT TO anon, authenticated
+    WITH CHECK (
+        LENGTH(TRIM(COALESCE(source, ''))) BETWEEN 1 AND 120
+        AND LENGTH(TRIM(COALESCE(message, ''))) BETWEEN 1 AND 2000
+        AND pg_column_size(COALESCE(context, '{}'::JSONB)) <= 8192
+    );
 
 DROP POLICY IF EXISTS "bookings_agency_read" ON public.bookings;
 CREATE POLICY "bookings_agency_read" ON public.bookings
@@ -952,19 +1255,121 @@ CREATE TRIGGER trg_guard_booking_update
     BEFORE UPDATE ON public.bookings
     FOR EACH ROW EXECUTE FUNCTION public.guard_booking_update();
 
+-- دوال تطبيع الهاتف والتحقق من إثبات الهوية عبر OTP (هاتف أو بريد)
+CREATE OR REPLACE FUNCTION public.normalize_moroccan_phone(p_phone TEXT)
+RETURNS TEXT
+LANGUAGE sql
+IMMUTABLE
+AS $$
+    SELECT CASE
+        WHEN d ~ '^00212[5-9][0-9]{8}$' THEN '0' || SUBSTRING(d FROM 6)
+        WHEN d ~ '^212[5-9][0-9]{8}$' THEN '0' || SUBSTRING(d FROM 4)
+        ELSE d
+    END
+    FROM (
+        SELECT REGEXP_REPLACE(COALESCE(p_phone, ''), '[^0-9]', '', 'g') AS d
+    ) s;
+$$;
+
+CREATE OR REPLACE FUNCTION public.has_verified_phone_claim(p_booking_phone TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+    v_uid UUID := auth.uid();
+    v_jwt_phone TEXT := NULLIF(TRIM(COALESCE(auth.jwt() ->> 'phone', '')), '');
+    v_norm_booking TEXT := public.normalize_moroccan_phone(p_booking_phone);
+    v_user RECORD;
+BEGIN
+    IF v_uid IS NULL OR LENGTH(v_norm_booking) < 8 THEN
+        RETURN false;
+    END IF;
+
+    SELECT phone, phone_confirmed_at
+    INTO v_user
+    FROM auth.users
+    WHERE id = v_uid;
+
+    IF FOUND AND v_user.phone_confirmed_at IS NOT NULL AND NULLIF(TRIM(COALESCE(v_user.phone, '')), '') IS NOT NULL THEN
+        IF public.normalize_moroccan_phone(v_user.phone) = v_norm_booking THEN
+            RETURN true;
+        END IF;
+    END IF;
+
+    IF v_jwt_phone IS NOT NULL AND public.normalize_moroccan_phone(v_jwt_phone) = v_norm_booking THEN
+        IF NOT FOUND OR v_user.phone_confirmed_at IS NOT NULL THEN
+            RETURN true;
+        END IF;
+    END IF;
+
+    RETURN false;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.has_verified_email_claim(p_booking_email TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+    v_uid UUID := auth.uid();
+    v_jwt_email TEXT := NULLIF(LOWER(TRIM(COALESCE(auth.jwt() ->> 'email', ''))), '');
+    v_clean_booking_email TEXT := NULLIF(LOWER(TRIM(COALESCE(p_booking_email, ''))), '');
+    v_user RECORD;
+BEGIN
+    IF v_uid IS NULL OR v_clean_booking_email IS NULL THEN
+        RETURN false;
+    END IF;
+
+    SELECT email, email_confirmed_at
+    INTO v_user
+    FROM auth.users
+    WHERE id = v_uid;
+
+    IF FOUND AND v_user.email_confirmed_at IS NOT NULL AND NULLIF(LOWER(TRIM(COALESCE(v_user.email, ''))), '') IS NOT NULL THEN
+        IF LOWER(TRIM(v_user.email)) = v_clean_booking_email THEN
+            RETURN true;
+        END IF;
+    END IF;
+
+    IF v_jwt_email IS NOT NULL AND v_jwt_email = v_clean_booking_email THEN
+        IF NOT FOUND OR v_user.email_confirmed_at IS NOT NULL THEN
+            RETURN true;
+        END IF;
+    END IF;
+
+    RETURN false;
+END;
+$$;
+
 DROP POLICY IF EXISTS "bookings_customer_read" ON public.bookings;
 CREATE POLICY "bookings_customer_read" ON public.bookings
     FOR SELECT TO authenticated
     USING (
         customer_user_id = auth.uid()
         OR (
-            NULLIF(auth.jwt() ->> 'phone', '') IS NOT NULL
-            AND customer_phone = (auth.jwt() ->> 'phone')
-        )
-        OR (
-            NULLIF(auth.jwt() ->> 'email', '') IS NOT NULL
-            AND NULLIF(TRIM(COALESCE(customer_email, '')), '') IS NOT NULL
-            AND LOWER(customer_email) = LOWER(auth.jwt() ->> 'email')
+            customer_user_id IS NULL
+            AND (
+                (
+                    NULLIF(auth.jwt() ->> 'phone', '') IS NOT NULL
+                    AND (
+                        customer_phone = (auth.jwt() ->> 'phone')
+                        OR public.normalize_moroccan_phone(customer_phone) = public.normalize_moroccan_phone(auth.jwt() ->> 'phone')
+                    )
+                    AND public.has_verified_phone_claim(customer_phone)
+                )
+                OR (
+                    NULLIF(auth.jwt() ->> 'email', '') IS NOT NULL
+                    AND NULLIF(TRIM(COALESCE(customer_email, '')), '') IS NOT NULL
+                    AND LOWER(customer_email) = LOWER(auth.jwt() ->> 'email')
+                    AND public.has_verified_email_claim(customer_email)
+                )
+            )
         )
     );
 
@@ -1176,18 +1581,15 @@ BEGIN
             v_min_years * 12;
     END IF;
 
-    -- تنظيف تلقائي للحجوزات منتهية الصلاحية التي لم يُرفع وصلها خلال ساعتين
-    UPDATE public.bookings
-    SET status = 'cancelled',
-        updated_at = NOW()
-    WHERE status = 'pending_payment'
-      AND expires_at IS NOT NULL
-      AND expires_at < NOW();
-
     -- منع إغراق النظام أو تعطيل أسطول الوكالات بحجوزات معلقة متعددة لنفس العميل
+    -- (تُبطل الحجوزات المنتهية الصلاحية عبر المهمة المجدولة المستقلة expire_pending_bookings،
+    -- مع استثناء المنتهية منها فوراً من عداد الحد الأقصى)
     SELECT COUNT(*) INTO v_pending_count
     FROM public.bookings b
-    WHERE b.status IN ('pending_payment', 'payment_uploaded')
+    WHERE (
+          b.status = 'payment_uploaded'
+          OR (b.status = 'pending_payment' AND (b.expires_at IS NULL OR b.expires_at > NOW()))
+      )
       AND (
           (LENGTH(v_norm_phone) >= 8 AND REGEXP_REPLACE(b.customer_phone, '[^0-9]', '', 'g') = v_norm_phone)
           OR (LENGTH(v_norm_cin) >= 4 AND UPPER(TRIM(b.customer_cin)) = v_norm_cin)
@@ -1220,14 +1622,17 @@ BEGIN
         RAISE EXCEPTION 'هذه الوكالة غير متاحة للحجز حالياً';
     END IF;
 
-    -- منع تضارب التواريخ لنفس السيارة (Double-Booking Prevention)
+    -- قفل سطر السيارة لمنع التزامن المزدوج (SELECT FOR UPDATE)
+    PERFORM 1 FROM public.agency_cars WHERE id = p_agency_car_id FOR UPDATE;
+
+    -- إعادة فحص التداخل الزمني داخل نفس المعاملة (بما في ذلك الحالات النشطة وreturned)
     v_end_at := p_delivery_at + (p_days * INTERVAL '1 day');
     IF EXISTS (
         SELECT 1
         FROM public.bookings b
         WHERE b.agency_car_id = v_car.id
           AND (
-              b.status IN ('payment_uploaded', 'payment_verified', 'confirmed', 'ready_for_pickup', 'car_delivered', 'rental_in_progress')
+              b.status IN ('payment_uploaded', 'payment_verified', 'confirmed', 'ready_for_pickup', 'car_delivered', 'rental_in_progress', 'returned')
               OR (b.status = 'pending_payment' AND (b.expires_at IS NULL OR b.expires_at > NOW()))
           )
           AND b.delivery_at < v_end_at
@@ -1300,7 +1705,10 @@ BEGIN
         TRIM(p_customer_name),
         v_norm_cin,
         TRIM(p_customer_phone),
-        p_customer_email,
+        COALESCE(
+            NULLIF(LOWER(TRIM(COALESCE(p_customer_email, ''))), ''),
+            NULLIF(LOWER(TRIM(COALESCE(auth.jwt() ->> 'email', ''))), '')
+        ),
         NULLIF(UPPER(TRIM(COALESCE(p_customer_license_number, ''))), ''),
         p_customer_license_issue_date,
         NULLIF(TRIM(COALESCE(p_pickup_location, '')), ''),
@@ -1325,11 +1733,16 @@ BEGIN
 
     PERFORM public.log_audit_event(
         'customer',
-        v_norm_phone,
+        COALESCE(auth.uid()::TEXT, v_norm_phone),
         'booking_created',
         'booking',
         v_booking_id::TEXT,
-        jsonb_build_object('booking_code', v_code, 'deposit_amount', v_deposit, 'daily_price', v_car.daily_price)
+        jsonb_build_object(
+            'booking_code', v_code,
+            'deposit_amount', v_deposit,
+            'daily_price', v_car.daily_price,
+            'is_guest', (auth.uid() IS NULL)
+        )
     );
 
     RETURN QUERY SELECT
@@ -1346,24 +1759,70 @@ BEGIN
 END;
 $$;
 
--- (ج) إرفاق وصل التحويل البنكي من طرف العميل واختيار البنك
+-- (ج) إرفاق وصل التحويل البنكي من طرف العميل واختيار البنك (مع دعم مفتاح الإديمبوتنسي والتدقيق الأمني)
+DROP FUNCTION IF EXISTS public.submit_payment_receipt(UUID, TEXT, UUID, TEXT);
+DROP FUNCTION IF EXISTS public.submit_payment_receipt(UUID, TEXT, UUID, TEXT, UUID);
 CREATE OR REPLACE FUNCTION public.submit_payment_receipt(
     p_booking_id UUID,
     p_booking_code TEXT,
     p_platform_bank_id UUID,
-    p_receipt_url TEXT
+    p_receipt_url TEXT,
+    p_idempotency_key UUID DEFAULT NULL
 )
-RETURNS BOOLEAN
+RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
     v_bank RECORD;
-    v_updated INTEGER;
+    v_existing RECORD;
+    v_updated_booking RECORD;
+    v_clean_receipt TEXT := NULLIF(TRIM(COALESCE(p_receipt_url, '')), '');
 BEGIN
-    IF NULLIF(TRIM(COALESCE(p_receipt_url, '')), '') IS NULL THEN
+    IF v_clean_receipt IS NULL THEN
         RAISE EXCEPTION 'يرجى إرفاق رابط أو صورة وصل التحويل البنكي.';
+    END IF;
+
+    IF p_idempotency_key IS NOT NULL THEN
+        SELECT id, booking_code, status, receipt_url, receipt_uploaded_at, idempotency_key
+        INTO v_existing
+        FROM public.bookings
+        WHERE idempotency_key = p_idempotency_key;
+
+        IF FOUND THEN
+            IF v_existing.id <> p_booking_id THEN
+                RAISE EXCEPTION 'مفتاح العملية (Idempotency Key) مستخدم مسبقاً لحجز آخر.';
+            END IF;
+
+            IF UPPER(TRIM(v_existing.booking_code)) <> UPPER(TRIM(COALESCE(p_booking_code, ''))) THEN
+                RAISE EXCEPTION 'بيانات الحجز غير متطابقة مع مفتاح العملية.';
+            END IF;
+
+            PERFORM public.log_audit_event(
+                'customer',
+                COALESCE(auth.uid()::TEXT, 'customer'),
+                'payment_receipt_idempotent_replay',
+                'booking',
+                v_existing.id::TEXT,
+                jsonb_build_object(
+                    'booking_code', v_existing.booking_code,
+                    'receipt_url', v_existing.receipt_url,
+                    'idempotency_key', p_idempotency_key
+                )
+            );
+
+            RETURN jsonb_build_object(
+                'confirmed', true,
+                'booking_id', v_existing.id,
+                'booking_code', v_existing.booking_code,
+                'status', v_existing.status,
+                'receipt_url', v_existing.receipt_url,
+                'receipt_uploaded_at', v_existing.receipt_uploaded_at,
+                'idempotency_key', v_existing.idempotency_key,
+                'idempotent_replay', true
+            );
+        END IF;
     END IF;
 
     SELECT * INTO v_bank
@@ -1378,24 +1837,49 @@ BEGIN
     SET
         platform_bank_id = v_bank.id,
         selected_bank_code = v_bank.code,
-        receipt_url = TRIM(p_receipt_url),
+        receipt_url = v_clean_receipt,
         receipt_uploaded_at = NOW(),
         expires_at = NULL,
+        idempotency_key = COALESCE(idempotency_key, p_idempotency_key),
         status = 'payment_uploaded'
     WHERE id = p_booking_id
       AND UPPER(TRIM(booking_code)) = UPPER(TRIM(p_booking_code))
-      AND status IN ('pending_payment', 'payment_uploaded');
+      AND status IN ('pending_payment', 'payment_uploaded')
+    RETURNING id, booking_code, status, receipt_url, receipt_uploaded_at, idempotency_key
+    INTO v_updated_booking;
 
-    GET DIAGNOSTICS v_updated = ROW_COUNT;
-    IF v_updated = 0 THEN
+    IF NOT FOUND THEN
         RAISE EXCEPTION 'الحجز غير موجود أو لا يمكن تعديل وصل الدفع في هذه المرحلة';
     END IF;
 
-    RETURN true;
+    PERFORM public.log_audit_event(
+        'customer',
+        COALESCE(auth.uid()::TEXT, 'customer'),
+        'payment_receipt_submitted',
+        'booking',
+        v_updated_booking.id::TEXT,
+        jsonb_build_object(
+            'booking_code', v_updated_booking.booking_code,
+            'bank_code', v_bank.code,
+            'receipt_url', v_updated_booking.receipt_url,
+            'idempotency_key', p_idempotency_key
+        )
+    );
+
+    RETURN jsonb_build_object(
+        'confirmed', true,
+        'booking_id', v_updated_booking.id,
+        'booking_code', v_updated_booking.booking_code,
+        'status', v_updated_booking.status,
+        'receipt_url', v_updated_booking.receipt_url,
+        'receipt_uploaded_at', v_updated_booking.receipt_uploaded_at,
+        'idempotency_key', v_updated_booking.idempotency_key,
+        'idempotent_replay', false
+    );
 END;
 $$;
 
--- (د) تسجيل وكالة جديدة برقم الهاتف + الرمز السري + الإقرار الإلزامي (بدون بريد أو RIB)
+-- (د) تسجيل وكالة جديدة برقم الهاتف + الرمز السري + الإقرار الإلزامي وإصدار جلسة مؤقتة
 DROP FUNCTION IF EXISTS public.register_agency_by_phone(TEXT, TEXT, TEXT, TEXT, DOUBLE PRECISION, DOUBLE PRECISION, BOOLEAN);
 CREATE OR REPLACE FUNCTION public.register_agency_by_phone(
     p_name TEXT,
@@ -1421,7 +1905,9 @@ RETURNS TABLE (
     is_trusted_badge BOOLEAN,
     restriction_level TEXT,
     warning_count INTEGER,
-    additional_terms TEXT
+    additional_terms TEXT,
+    session_token TEXT,
+    session_expires_at TIMESTAMPTZ
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -1431,6 +1917,10 @@ DECLARE
     v_norm_phone TEXT := REGEXP_REPLACE(COALESCE(p_phone, ''), '[^0-9]', '', 'g');
     v_clean_pin TEXT := TRIM(COALESCE(p_pin, ''));
     v_agency RECORD;
+    v_session_token TEXT;
+    v_token_hash TEXT;
+    v_expires_at TIMESTAMPTZ := NOW() + INTERVAL '4 hours';
+    v_session_id UUID;
 BEGIN
     IF NOT COALESCE(p_terms_accepted, false) THEN
         RAISE EXCEPTION 'يجب الموافقة على الإقرار الإلزامي وسياسة المنصة قبل التسجيل.';
@@ -1456,6 +1946,7 @@ BEGIN
     END IF;
 
     INSERT INTO public.agencies (
+        owner_id,
         name,
         phone,
         city,
@@ -1467,6 +1958,7 @@ BEGIN
         bank_rib,
         verification_status
     ) VALUES (
+        auth.uid(),
         TRIM(p_name),
         TRIM(p_phone),
         TRIM(p_city),
@@ -1479,6 +1971,27 @@ BEGIN
         'pending'
     )
     RETURNING * INTO v_agency;
+
+    v_session_token := encode(extensions.gen_random_bytes(32), 'hex');
+    v_token_hash := encode(extensions.digest(v_session_token, 'sha256'), 'hex');
+
+    INSERT INTO public.agency_sessions (agency_id, token_hash, auth_method, expires_at)
+    VALUES (v_agency.id, v_token_hash, 'registration', v_expires_at)
+    RETURNING id INTO v_session_id;
+
+    PERFORM public.log_audit_event(
+        'agency',
+        v_agency.id::TEXT,
+        'agency_registered',
+        'agency',
+        v_agency.id::TEXT,
+        jsonb_build_object(
+            'city', v_agency.city,
+            'verification_status', v_agency.verification_status,
+            'session_id', v_session_id,
+            'expires_at', v_expires_at
+        )
+    );
 
     RETURN QUERY SELECT
         v_agency.id,
@@ -1495,11 +2008,13 @@ BEGIN
         v_agency.is_trusted_badge,
         v_agency.restriction_level,
         v_agency.warning_count,
-        v_agency.additional_terms;
+        v_agency.additional_terms,
+        v_session_token,
+        v_expires_at;
 END;
 $$;
 
--- (هـ) دخول الوكالة برقم الهاتف والرمز السري
+-- (هـ) دخول الوكالة برقم الهاتف والرمز السري وإصدار جلسة مؤقتة قابلة للإلغاء (دون تخزين PIN في المتصفح)
 DROP FUNCTION IF EXISTS public.login_agency_by_phone(TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.login_agency_by_phone(
     p_phone TEXT,
@@ -1520,7 +2035,9 @@ RETURNS TABLE (
     is_trusted_badge BOOLEAN,
     restriction_level TEXT,
     warning_count INTEGER,
-    additional_terms TEXT
+    additional_terms TEXT,
+    session_token TEXT,
+    session_expires_at TIMESTAMPTZ
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -1530,6 +2047,10 @@ DECLARE
     v_norm_phone TEXT := REGEXP_REPLACE(COALESCE(p_phone, ''), '[^0-9]', '', 'g');
     v_clean_pin TEXT := TRIM(COALESCE(p_pin, ''));
     v_agency RECORD;
+    v_session_token TEXT;
+    v_token_hash TEXT;
+    v_expires_at TIMESTAMPTZ := NOW() + INTERVAL '4 hours';
+    v_session_id UUID;
 BEGIN
     SELECT * INTO v_agency
     FROM public.agencies a
@@ -1539,6 +2060,295 @@ BEGIN
 
     IF NOT FOUND THEN
         RAISE EXCEPTION 'رقم الهاتف أو الرمز السري غير صحيح.';
+    END IF;
+
+    v_session_token := encode(extensions.gen_random_bytes(32), 'hex');
+    v_token_hash := encode(extensions.digest(v_session_token, 'sha256'), 'hex');
+
+    INSERT INTO public.agency_sessions (agency_id, token_hash, auth_method, expires_at)
+    VALUES (v_agency.id, v_token_hash, 'pin', v_expires_at)
+    RETURNING id INTO v_session_id;
+
+    PERFORM public.log_audit_event(
+        'agency',
+        v_agency.id::TEXT,
+        'agency_login_succeeded',
+        'agency',
+        v_agency.id::TEXT,
+        jsonb_build_object(
+            'city', v_agency.city,
+            'verification_status', v_agency.verification_status,
+            'session_id', v_session_id,
+            'expires_at', v_expires_at
+        )
+    );
+
+    RETURN QUERY SELECT
+        v_agency.id,
+        v_agency.name,
+        v_agency.phone,
+        v_agency.city,
+        v_agency.latitude,
+        v_agency.longitude,
+        v_agency.verification_status,
+        v_agency.rating_avg,
+        v_agency.rating_count,
+        v_agency.terms_accepted_at,
+        v_agency.trust_score,
+        v_agency.is_trusted_badge,
+        v_agency.restriction_level,
+        v_agency.warning_count,
+        v_agency.additional_terms,
+        v_session_token,
+        v_expires_at;
+END;
+$$;
+
+-- (هـ-2) دخول الوكالة عبر Supabase Auth OTP أو Magic Link وربط owner_id تلقائياً عند التحقق من الهاتف
+DROP FUNCTION IF EXISTS public.login_agency_with_auth();
+CREATE OR REPLACE FUNCTION public.login_agency_with_auth()
+RETURNS TABLE (
+    id UUID,
+    name TEXT,
+    phone TEXT,
+    city TEXT,
+    latitude DOUBLE PRECISION,
+    longitude DOUBLE PRECISION,
+    verification_status TEXT,
+    rating_avg NUMERIC,
+    rating_count INTEGER,
+    terms_accepted_at TIMESTAMPTZ,
+    trust_score NUMERIC,
+    is_trusted_badge BOOLEAN,
+    restriction_level TEXT,
+    warning_count INTEGER,
+    additional_terms TEXT,
+    session_token TEXT,
+    session_expires_at TIMESTAMPTZ
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth, extensions
+AS $$
+DECLARE
+    v_uid UUID := auth.uid();
+    v_user RECORD;
+    v_norm_phone TEXT := '';
+    v_agency RECORD;
+    v_session_token TEXT;
+    v_token_hash TEXT;
+    v_expires_at TIMESTAMPTZ := NOW() + INTERVAL '4 hours';
+    v_session_id UUID;
+BEGIN
+    IF v_uid IS NULL THEN
+        RAISE EXCEPTION 'يجب تسجيل الدخول عبر رمز التحقق (OTP) أولاً.';
+    END IF;
+
+    SELECT * INTO v_agency
+    FROM public.agencies a
+    WHERE a.owner_id = v_uid
+    LIMIT 1;
+
+    IF NOT FOUND THEN
+        SELECT u.phone, u.phone_confirmed_at
+        INTO v_user
+        FROM auth.users u
+        WHERE u.id = v_uid;
+
+        IF FOUND AND v_user.phone_confirmed_at IS NOT NULL THEN
+            v_norm_phone := public.normalize_moroccan_phone(v_user.phone);
+        ELSE
+            v_norm_phone := public.normalize_moroccan_phone(auth.jwt() ->> 'phone');
+        END IF;
+
+        IF LENGTH(v_norm_phone) >= 8 THEN
+            SELECT * INTO v_agency
+            FROM public.agencies a
+            WHERE public.normalize_moroccan_phone(a.phone) = v_norm_phone
+              AND (a.owner_id IS NULL OR a.owner_id = v_uid)
+            LIMIT 1;
+
+            IF FOUND AND v_agency.owner_id IS NULL THEN
+                UPDATE public.agencies
+                SET owner_id = v_uid,
+                    updated_at = NOW()
+                WHERE public.agencies.id = v_agency.id
+                RETURNING * INTO v_agency;
+
+                PERFORM public.log_audit_event(
+                    'agency',
+                    v_agency.id::TEXT,
+                    'agency_auth_owner_linked',
+                    'agency',
+                    v_agency.id::TEXT,
+                    jsonb_build_object('owner_id', v_uid, 'via', 'otp')
+                );
+            END IF;
+        END IF;
+    END IF;
+
+    IF v_agency.id IS NULL THEN
+        RAISE EXCEPTION 'لا توجد وكالة مرتبطة بهذا الحساب أو رقم الهاتف.';
+    END IF;
+
+    v_session_token := encode(extensions.gen_random_bytes(32), 'hex');
+    v_token_hash := encode(extensions.digest(v_session_token, 'sha256'), 'hex');
+
+    INSERT INTO public.agency_sessions (agency_id, token_hash, auth_method, expires_at)
+    VALUES (v_agency.id, v_token_hash, 'supabase_otp', v_expires_at)
+    RETURNING id INTO v_session_id;
+
+    PERFORM public.log_audit_event(
+        'agency',
+        v_agency.id::TEXT,
+        'agency_auth_login_succeeded',
+        'agency',
+        v_agency.id::TEXT,
+        jsonb_build_object('owner_id', v_uid, 'session_id', v_session_id, 'expires_at', v_expires_at)
+    );
+
+    RETURN QUERY SELECT
+        v_agency.id,
+        v_agency.name,
+        v_agency.phone,
+        v_agency.city,
+        v_agency.latitude,
+        v_agency.longitude,
+        v_agency.verification_status,
+        v_agency.rating_avg,
+        v_agency.rating_count,
+        v_agency.terms_accepted_at,
+        v_agency.trust_score,
+        v_agency.is_trusted_badge,
+        v_agency.restriction_level,
+        v_agency.warning_count,
+        v_agency.additional_terms,
+        v_session_token,
+        v_expires_at;
+END;
+$$;
+
+-- دالة مساعدة للتحقق من جلسة الوكالة (عبر auth.uid() أو session_token مؤقت أو PIN)
+DROP FUNCTION IF EXISTS public.verify_agency_credentials(UUID, TEXT);
+DROP FUNCTION IF EXISTS public.verify_agency_credentials(UUID, TEXT, TEXT);
+CREATE OR REPLACE FUNCTION public.verify_agency_credentials(
+    p_agency_id UUID,
+    p_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
+)
+RETURNS public.agencies
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_agency public.agencies;
+    v_clean_pin TEXT := NULLIF(TRIM(COALESCE(p_pin, '')), '');
+    v_clean_token TEXT := NULLIF(TRIM(COALESCE(p_session_token, '')), '');
+    v_token_hash TEXT := CASE
+        WHEN NULLIF(TRIM(COALESCE(p_session_token, '')), '') IS NOT NULL
+            THEN encode(extensions.digest(TRIM(p_session_token), 'sha256'), 'hex')
+        ELSE NULL
+    END;
+BEGIN
+    SELECT * INTO v_agency
+    FROM public.agencies a
+    WHERE a.id = p_agency_id
+      AND (
+          a.owner_id = auth.uid()
+          OR (
+              v_token_hash IS NOT NULL
+              AND EXISTS (
+                  SELECT 1
+                  FROM public.agency_sessions s
+                  WHERE s.agency_id = a.id
+                    AND s.token_hash = v_token_hash
+                    AND s.revoked_at IS NULL
+                    AND s.expires_at > NOW()
+              )
+          )
+          OR (
+              v_clean_pin IS NOT NULL
+              AND a.pin_hash IS NOT NULL
+              AND a.pin_hash = crypt(v_clean_pin, a.pin_hash)
+          )
+      );
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'تعذر التحقق من صلاحية الوكالة أو انتهت الجلسة. يرجى إعادة تسجيل الدخول.';
+    END IF;
+
+    RETURN v_agency;
+END;
+$$;
+
+-- التحقق من صلاحية جلسة الوكالة واسترجاع بياناتها بدون إعادة إرسال PIN
+DROP FUNCTION IF EXISTS public.agency_verify_session(UUID, TEXT);
+CREATE OR REPLACE FUNCTION public.agency_verify_session(
+    p_agency_id UUID DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
+)
+RETURNS TABLE (
+    id UUID,
+    name TEXT,
+    phone TEXT,
+    city TEXT,
+    latitude DOUBLE PRECISION,
+    longitude DOUBLE PRECISION,
+    verification_status TEXT,
+    rating_avg NUMERIC,
+    rating_count INTEGER,
+    terms_accepted_at TIMESTAMPTZ,
+    trust_score NUMERIC,
+    is_trusted_badge BOOLEAN,
+    restriction_level TEXT,
+    warning_count INTEGER,
+    additional_terms TEXT,
+    session_expires_at TIMESTAMPTZ
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_clean_token TEXT := NULLIF(TRIM(COALESCE(p_session_token, '')), '');
+    v_token_hash TEXT := CASE
+        WHEN NULLIF(TRIM(COALESCE(p_session_token, '')), '') IS NOT NULL
+            THEN encode(extensions.digest(TRIM(p_session_token), 'sha256'), 'hex')
+        ELSE NULL
+    END;
+    v_agency RECORD;
+    v_expires_at TIMESTAMPTZ := NULL;
+BEGIN
+    IF v_token_hash IS NOT NULL THEN
+        SELECT a.*, s.expires_at AS active_expires_at
+        INTO v_agency
+        FROM public.agency_sessions s
+        JOIN public.agencies a ON a.id = s.agency_id
+        WHERE s.token_hash = v_token_hash
+          AND s.revoked_at IS NULL
+          AND s.expires_at > NOW()
+          AND (p_agency_id IS NULL OR a.id = p_agency_id)
+        LIMIT 1;
+
+        IF FOUND THEN
+            v_expires_at := v_agency.active_expires_at;
+        END IF;
+    END IF;
+
+    IF v_agency.id IS NULL AND auth.uid() IS NOT NULL THEN
+        SELECT a.* INTO v_agency
+        FROM public.agencies a
+        WHERE a.owner_id = auth.uid()
+          AND (p_agency_id IS NULL OR a.id = p_agency_id)
+        LIMIT 1;
+        IF FOUND THEN
+            v_expires_at := NOW() + INTERVAL '4 hours';
+        END IF;
+    END IF;
+
+    IF v_agency.id IS NULL THEN
+        RAISE EXCEPTION 'انتهت صلاحية جلسة الوكالة أو أنها غير صالحة.';
     END IF;
 
     RETURN QUERY SELECT
@@ -1556,43 +2366,124 @@ BEGIN
         v_agency.is_trusted_badge,
         v_agency.restriction_level,
         v_agency.warning_count,
-        v_agency.additional_terms;
+        v_agency.additional_terms,
+        v_expires_at;
 END;
 $$;
 
--- دالة مساعدة للتحقق من جلسة الوكالة (برقم الهاتف + PIN)
-CREATE OR REPLACE FUNCTION public.verify_agency_credentials(
-    p_agency_id UUID,
-    p_pin TEXT
+-- إلغاء جلسة الوكالة عند تسجيل الخروج
+DROP FUNCTION IF EXISTS public.agency_revoke_session(UUID, TEXT);
+CREATE OR REPLACE FUNCTION public.agency_revoke_session(
+    p_agency_id UUID DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
-RETURNS public.agencies
+RETURNS BOOLEAN
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, extensions
 AS $$
 DECLARE
-    v_agency public.agencies;
+    v_clean_token TEXT := NULLIF(TRIM(COALESCE(p_session_token, '')), '');
+    v_token_hash TEXT := CASE
+        WHEN NULLIF(TRIM(COALESCE(p_session_token, '')), '') IS NOT NULL
+            THEN encode(extensions.digest(TRIM(p_session_token), 'sha256'), 'hex')
+        ELSE NULL
+    END;
+    v_revoked RECORD;
 BEGIN
-    SELECT * INTO v_agency
-    FROM public.agencies a
-    WHERE a.id = p_agency_id
-      AND (
-          (a.pin_hash IS NOT NULL AND a.pin_hash = crypt(TRIM(COALESCE(p_pin, '')), a.pin_hash))
-          OR a.owner_id = auth.uid()
-      );
+    IF v_token_hash IS NOT NULL THEN
+        UPDATE public.agency_sessions
+        SET revoked_at = NOW()
+        WHERE token_hash = v_token_hash
+          AND revoked_at IS NULL
+          AND (p_agency_id IS NULL OR agency_id = p_agency_id)
+        RETURNING id, agency_id INTO v_revoked;
 
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'تعذر التحقق من صلاحية الوكالة. يرجى إعادة تسجيل الدخول.';
+        IF FOUND THEN
+            PERFORM public.log_audit_event(
+                'agency',
+                v_revoked.agency_id::TEXT,
+                'agency_session_revoked',
+                'agency_session',
+                v_revoked.id::TEXT,
+                '{}'::JSONB
+            );
+            RETURN true;
+        END IF;
     END IF;
 
-    RETURN v_agency;
+    IF auth.uid() IS NOT NULL THEN
+        UPDATE public.agency_sessions s
+        SET revoked_at = NOW()
+        FROM public.agencies a
+        WHERE s.agency_id = a.id
+          AND a.owner_id = auth.uid()
+          AND s.revoked_at IS NULL
+          AND (p_agency_id IS NULL OR a.id = p_agency_id);
+
+        IF FOUND THEN
+            PERFORM public.log_audit_event(
+                'agency',
+                COALESCE(p_agency_id::TEXT, auth.uid()::TEXT),
+                'agency_session_revoked',
+                'agency',
+                COALESCE(p_agency_id::TEXT, auth.uid()::TEXT),
+                jsonb_build_object('via', 'auth_uid')
+            );
+            RETURN true;
+        END IF;
+    END IF;
+
+    RETURN false;
+END;
+$$;
+
+-- ربط حساب Supabase Auth بملكية الوكالة
+DROP FUNCTION IF EXISTS public.agency_link_auth_owner(UUID, TEXT);
+CREATE OR REPLACE FUNCTION public.agency_link_auth_owner(
+    p_agency_id UUID,
+    p_session_token TEXT DEFAULT NULL
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_uid UUID := auth.uid();
+    v_agency public.agencies;
+BEGIN
+    IF v_uid IS NULL THEN
+        RAISE EXCEPTION 'يجب تسجيل الدخول بحساب Supabase Auth أولاً لربطه بالوكالة.';
+    END IF;
+
+    v_agency := public.verify_agency_credentials(p_agency_id, NULL, p_session_token);
+
+    UPDATE public.agencies
+    SET owner_id = v_uid,
+        updated_at = NOW()
+    WHERE id = v_agency.id;
+
+    PERFORM public.log_audit_event(
+        'agency',
+        v_agency.id::TEXT,
+        'agency_auth_owner_linked',
+        'agency',
+        v_agency.id::TEXT,
+        jsonb_build_object('owner_id', v_uid)
+    );
+
+    RETURN true;
 END;
 $$;
 
 -- (و) جلب أسطول الوكالة من السحابة
+DROP FUNCTION IF EXISTS public.agency_get_cars(UUID, TEXT);
+DROP FUNCTION IF EXISTS public.agency_get_cars(UUID, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_get_cars(
     p_agency_id UUID,
-    p_pin TEXT
+    p_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS SETOF public.agency_cars
 LANGUAGE plpgsql
@@ -1602,7 +2493,7 @@ AS $$
 DECLARE
     v_agency public.agencies;
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
     RETURN QUERY
     SELECT * FROM public.agency_cars
     WHERE agency_id = v_agency.id
@@ -1613,20 +2504,22 @@ $$;
 -- (ز) إضافة سيارة للوكالة انطلاقاً من الكتالوج المركزي مع اختيار الضمانة المالية المعتمدة
 DROP FUNCTION IF EXISTS public.agency_add_catalog_car(UUID, TEXT, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, INTEGER, INTEGER, TEXT);
 DROP FUNCTION IF EXISTS public.agency_add_catalog_car(UUID, TEXT, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, INTEGER, INTEGER, TEXT, NUMERIC);
+DROP FUNCTION IF EXISTS public.agency_add_catalog_car(UUID, TEXT, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, INTEGER, INTEGER, TEXT, NUMERIC, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_add_catalog_car(
     p_agency_id UUID,
-    p_pin TEXT,
-    p_catalog_id UUID,
-    p_brand TEXT,
-    p_model TEXT,
-    p_image_url TEXT,
-    p_fuel_type TEXT,
-    p_transmission TEXT,
-    p_daily_price NUMERIC,
+    p_pin TEXT DEFAULT NULL,
+    p_catalog_id UUID DEFAULT NULL,
+    p_brand TEXT DEFAULT NULL,
+    p_model TEXT DEFAULT NULL,
+    p_image_url TEXT DEFAULT NULL,
+    p_fuel_type TEXT DEFAULT 'diesel',
+    p_transmission TEXT DEFAULT 'manual',
+    p_daily_price NUMERIC DEFAULT NULL,
     p_model_year INTEGER DEFAULT 2025,
     p_seats INTEGER DEFAULT 5,
     p_color TEXT DEFAULT NULL,
-    p_deposit_amount NUMERIC DEFAULT 0
+    p_deposit_amount NUMERIC DEFAULT 0,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS public.agency_cars
 LANGUAGE plpgsql
@@ -1642,7 +2535,7 @@ DECLARE
     v_seats INTEGER;
     v_inserted public.agency_cars;
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
 
     IF v_agency.restriction_level = 'suspended' OR v_agency.verification_status = 'suspended' THEN
         RAISE EXCEPTION 'حساب الوكالة موقوف حالياً ولا يمكن إضافة سيارات جديدة.';
@@ -1721,13 +2614,15 @@ $$;
 -- (ح) تعديل السعر اليومي أو الضمانة المالية أو حالة التوفر لسيارة الوكالة
 DROP FUNCTION IF EXISTS public.agency_update_car(UUID, TEXT, UUID, NUMERIC, TEXT);
 DROP FUNCTION IF EXISTS public.agency_update_car(UUID, TEXT, UUID, NUMERIC, TEXT, NUMERIC);
+DROP FUNCTION IF EXISTS public.agency_update_car(UUID, TEXT, UUID, NUMERIC, TEXT, NUMERIC, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_update_car(
     p_agency_id UUID,
-    p_pin TEXT,
-    p_car_id UUID,
+    p_pin TEXT DEFAULT NULL,
+    p_car_id UUID DEFAULT NULL,
     p_daily_price NUMERIC DEFAULT NULL,
     p_status TEXT DEFAULT NULL,
-    p_deposit_amount NUMERIC DEFAULT NULL
+    p_deposit_amount NUMERIC DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS public.agency_cars
 LANGUAGE plpgsql
@@ -1738,7 +2633,7 @@ DECLARE
     v_agency public.agencies;
     v_updated public.agency_cars;
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
 
     IF p_daily_price IS NOT NULL AND p_daily_price <= 0 THEN
         RAISE EXCEPTION 'السعر اليومي يجب أن يكون أكبر من 0 درهم.';
@@ -1776,10 +2671,13 @@ END;
 $$;
 
 -- (ط) حذف سيارة من أسطول الوكالة
+DROP FUNCTION IF EXISTS public.agency_delete_car(UUID, TEXT, UUID);
+DROP FUNCTION IF EXISTS public.agency_delete_car(UUID, TEXT, UUID, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_delete_car(
     p_agency_id UUID,
-    p_pin TEXT,
-    p_car_id UUID
+    p_pin TEXT DEFAULT NULL,
+    p_car_id UUID DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -1790,7 +2688,7 @@ DECLARE
     v_agency public.agencies;
     v_deleted INTEGER;
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
 
     IF EXISTS (
         SELECT 1 FROM public.bookings
@@ -1804,6 +2702,9 @@ BEGIN
     WHERE id = p_car_id AND agency_id = v_agency.id;
 
     GET DIAGNOSTICS v_deleted = ROW_COUNT;
+    IF v_deleted > 0 THEN
+        PERFORM public.log_audit_event('agency', v_agency.id::TEXT, 'car_deleted', 'agency_car', p_car_id::TEXT, '{}'::JSONB);
+    END IF;
     RETURN v_deleted > 0;
 END;
 $$;
@@ -1811,15 +2712,17 @@ $$;
 -- (ي) تحديث بيانات الوكالة الأساسية والشروط الإضافية المتوافقة
 DROP FUNCTION IF EXISTS public.agency_update_profile(UUID, TEXT, TEXT, TEXT, TEXT, DOUBLE PRECISION, DOUBLE PRECISION);
 DROP FUNCTION IF EXISTS public.agency_update_profile(UUID, TEXT, TEXT, TEXT, TEXT, DOUBLE PRECISION, DOUBLE PRECISION, TEXT);
+DROP FUNCTION IF EXISTS public.agency_update_profile(UUID, TEXT, TEXT, TEXT, TEXT, DOUBLE PRECISION, DOUBLE PRECISION, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_update_profile(
     p_agency_id UUID,
-    p_pin TEXT,
-    p_name TEXT,
-    p_phone TEXT,
-    p_city TEXT,
+    p_pin TEXT DEFAULT NULL,
+    p_name TEXT DEFAULT NULL,
+    p_phone TEXT DEFAULT NULL,
+    p_city TEXT DEFAULT NULL,
     p_lat DOUBLE PRECISION DEFAULT NULL,
     p_lng DOUBLE PRECISION DEFAULT NULL,
-    p_additional_terms TEXT DEFAULT NULL
+    p_additional_terms TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS TABLE (
     id UUID,
@@ -1847,7 +2750,7 @@ DECLARE
     v_norm_phone TEXT := REGEXP_REPLACE(COALESCE(p_phone, ''), '[^0-9]', '', 'g');
     v_updated public.agencies;
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
 
     IF EXISTS (
         SELECT 1 FROM public.agencies a
@@ -1878,6 +2781,18 @@ BEGIN
         longitude = v_updated.longitude
     WHERE agency_id = v_updated.id;
 
+    PERFORM public.log_audit_event(
+        'agency',
+        v_agency.id::TEXT,
+        'agency_profile_updated',
+        'agency',
+        v_agency.id::TEXT,
+        jsonb_build_object(
+            'city', v_updated.city,
+            'has_additional_terms', (v_updated.additional_terms IS NOT NULL)
+        )
+    );
+
     RETURN QUERY SELECT
         v_updated.id,
         v_updated.name,
@@ -1897,11 +2812,14 @@ BEGIN
 END;
 $$;
 
--- (ي-2) تغيير الرمز السري (PIN) من داخل حساب الوكالة
+-- (ي-2) تغيير الرمز السري (PIN) وإلغاء الجلسات السابقة وإصدار جلسة جديدة
+DROP FUNCTION IF EXISTS public.agency_change_pin(UUID, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.agency_change_pin(UUID, TEXT, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_change_pin(
     p_agency_id UUID,
-    p_current_pin TEXT,
-    p_new_pin TEXT
+    p_current_pin TEXT DEFAULT NULL,
+    p_new_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -1912,7 +2830,7 @@ DECLARE
     v_agency public.agencies;
     v_clean_new TEXT := TRIM(COALESCE(p_new_pin, ''));
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_current_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_current_pin, p_session_token);
 
     IF LENGTH(v_clean_new) < 4 THEN
         RAISE EXCEPTION 'الرمز السري الجديد يجب أن يتكون من 4 أرقام أو رموز على الأقل.';
@@ -1926,14 +2844,31 @@ BEGIN
     SET pin_hash = extensions.crypt(v_clean_new, extensions.gen_salt('bf'))
     WHERE id = v_agency.id;
 
+    UPDATE public.agency_sessions
+    SET revoked_at = NOW()
+    WHERE agency_id = v_agency.id
+      AND revoked_at IS NULL;
+
+    PERFORM public.log_audit_event(
+        'agency',
+        v_agency.id::TEXT,
+        'agency_pin_changed',
+        'agency',
+        v_agency.id::TEXT,
+        jsonb_build_object('previous_sessions_revoked', true)
+    );
+
     RETURN true;
 END;
 $$;
 
 -- (ك) حذف الوكالة وأسطولها نهائياً من قاعدة البيانات السحابية
+DROP FUNCTION IF EXISTS public.agency_delete_account(UUID, TEXT);
+DROP FUNCTION IF EXISTS public.agency_delete_account(UUID, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_delete_account(
     p_agency_id UUID,
-    p_pin TEXT
+    p_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -1943,7 +2878,7 @@ AS $$
 DECLARE
     v_agency public.agencies;
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
 
     IF EXISTS (
         SELECT 1 FROM public.bookings
@@ -1954,15 +2889,27 @@ BEGIN
     END IF;
 
     DELETE FROM public.agencies WHERE id = v_agency.id;
+
+    PERFORM public.log_audit_event(
+        'agency',
+        v_agency.id::TEXT,
+        'agency_account_deleted',
+        'agency',
+        v_agency.id::TEXT,
+        jsonb_build_object('city', v_agency.city)
+    );
+
     RETURN true;
 END;
 $$;
 
 -- (ل) جلب حجوزات الوكالة (بوابة حماية الخصوصية: مكشوف فقط في الحالات المؤكدة/النشطة، ومقنّع قبل الدفع وبعد الإغلاق)
 DROP FUNCTION IF EXISTS public.agency_get_bookings(UUID, TEXT);
+DROP FUNCTION IF EXISTS public.agency_get_bookings(UUID, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_get_bookings(
     p_agency_id UUID,
-    p_pin TEXT
+    p_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS TABLE (
     id UUID,
@@ -2006,7 +2953,7 @@ AS $$
 DECLARE
     v_agency public.agencies;
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
 
     RETURN QUERY
     SELECT
@@ -2081,12 +3028,15 @@ END;
 $$;
 
 -- تأكيد التوفر المسبق أو الاعتذار من طرف الوكالة (بدون كشف بيانات العميل)
+DROP FUNCTION IF EXISTS public.agency_respond_precheck(UUID, TEXT, UUID, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.agency_respond_precheck(UUID, TEXT, UUID, TEXT, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_respond_precheck(
     p_agency_id UUID,
-    p_pin TEXT,
-    p_booking_id UUID,
-    p_ack_status TEXT,
-    p_note TEXT DEFAULT NULL
+    p_pin TEXT DEFAULT NULL,
+    p_booking_id UUID DEFAULT NULL,
+    p_ack_status TEXT DEFAULT NULL,
+    p_note TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -2097,7 +3047,7 @@ DECLARE
     v_agency public.agencies;
     v_booking RECORD;
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
 
     IF p_ack_status NOT IN ('available', 'unavailable') THEN
         RAISE EXCEPTION 'حالة الاستجابة غير صالحة.';
@@ -2141,16 +3091,28 @@ BEGIN
         PERFORM public.recalculate_agency_trust_score(v_agency.id);
     END IF;
 
+    PERFORM public.log_audit_event(
+        'agency',
+        v_agency.id::TEXT,
+        'agency_precheck_responded',
+        'booking',
+        p_booking_id::TEXT,
+        jsonb_build_object('ack_status', p_ack_status)
+    );
+
     RETURN true;
 END;
 $$;
 
 -- تأكيد الحجز من طرف الوكالة بعد التحقق من الدفع
+DROP FUNCTION IF EXISTS public.agency_confirm_booking(UUID, TEXT, UUID, TEXT);
+DROP FUNCTION IF EXISTS public.agency_confirm_booking(UUID, TEXT, UUID, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_confirm_booking(
     p_agency_id UUID,
-    p_pin TEXT,
-    p_booking_id UUID,
-    p_note TEXT DEFAULT NULL
+    p_pin TEXT DEFAULT NULL,
+    p_booking_id UUID DEFAULT NULL,
+    p_note TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -2161,7 +3123,7 @@ DECLARE
     v_agency public.agencies;
     v_booking RECORD;
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
 
     SELECT * INTO v_booking
     FROM public.bookings
@@ -2191,11 +3153,14 @@ END;
 $$;
 
 -- اعتذار/رفض الوكالة للحجز مع ذكر السبب
+DROP FUNCTION IF EXISTS public.agency_reject_booking(UUID, TEXT, UUID, TEXT);
+DROP FUNCTION IF EXISTS public.agency_reject_booking(UUID, TEXT, UUID, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_reject_booking(
     p_agency_id UUID,
-    p_pin TEXT,
-    p_booking_id UUID,
-    p_reason TEXT DEFAULT NULL
+    p_pin TEXT DEFAULT NULL,
+    p_booking_id UUID DEFAULT NULL,
+    p_reason TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -2206,7 +3171,7 @@ DECLARE
     v_agency public.agencies;
     v_booking RECORD;
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
 
     SELECT * INTO v_booking
     FROM public.bookings
@@ -2245,10 +3210,13 @@ END;
 $$;
 
 -- تجهيز السيارة للاستلام (Ready for Pickup)
+DROP FUNCTION IF EXISTS public.agency_mark_ready_for_pickup(UUID, TEXT, UUID);
+DROP FUNCTION IF EXISTS public.agency_mark_ready_for_pickup(UUID, TEXT, UUID, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_mark_ready_for_pickup(
     p_agency_id UUID,
-    p_pin TEXT,
-    p_booking_id UUID
+    p_pin TEXT DEFAULT NULL,
+    p_booking_id UUID DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -2259,7 +3227,7 @@ DECLARE
     v_agency public.agencies;
     v_booking RECORD;
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
 
     SELECT * INTO v_booking
     FROM public.bookings
@@ -2283,12 +3251,15 @@ END;
 $$;
 
 -- التبليغ عن مخالفة من العميل عند التسليم (رخصة أقل من المدة المعتمدة أو تغيب العميل)
+DROP FUNCTION IF EXISTS public.agency_report_customer_issue(UUID, TEXT, UUID, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.agency_report_customer_issue(UUID, TEXT, UUID, TEXT, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_report_customer_issue(
     p_agency_id UUID,
-    p_pin TEXT,
-    p_booking_id UUID,
-    p_issue_type TEXT,
-    p_note TEXT DEFAULT NULL
+    p_pin TEXT DEFAULT NULL,
+    p_booking_id UUID DEFAULT NULL,
+    p_issue_type TEXT DEFAULT NULL,
+    p_note TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -2299,7 +3270,7 @@ DECLARE
     v_agency public.agencies;
     v_booking RECORD;
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
 
     IF p_issue_type NOT IN ('invalid_license', 'customer_no_show') THEN
         RAISE EXCEPTION 'نوع التبليغ غير صالح.';
@@ -2320,6 +3291,15 @@ BEGIN
         updated_at = NOW()
     WHERE id = p_booking_id;
 
+    PERFORM public.log_audit_event(
+        'agency',
+        v_agency.id::TEXT,
+        'customer_issue_reported',
+        'booking',
+        p_booking_id::TEXT,
+        jsonb_build_object('issue_type', p_issue_type)
+    );
+
     RETURN true;
 END;
 $$;
@@ -2327,11 +3307,13 @@ $$;
 DROP FUNCTION IF EXISTS public.agency_confirm_car_delivery(UUID, TEXT, UUID, TEXT);
 DROP FUNCTION IF EXISTS public.agency_confirm_car_delivery(UUID, TEXT, UUID);
 DROP FUNCTION IF EXISTS public.agency_confirm_car_delivery(UUID, TEXT, UUID, JSONB);
+DROP FUNCTION IF EXISTS public.agency_confirm_car_delivery(UUID, TEXT, UUID, JSONB, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_confirm_car_delivery(
     p_agency_id UUID,
-    p_pin TEXT,
-    p_booking_id UUID,
-    p_checklist JSONB DEFAULT NULL
+    p_pin TEXT DEFAULT NULL,
+    p_booking_id UUID DEFAULT NULL,
+    p_checklist JSONB DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS UUID
 LANGUAGE plpgsql
@@ -2342,7 +3324,7 @@ DECLARE
     v_agency public.agencies;
     v_booking RECORD;
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
 
     SELECT * INTO v_booking
     FROM public.bookings
@@ -2360,16 +3342,25 @@ BEGIN
         updated_at = NOW()
     WHERE id = p_booking_id;
 
+    PERFORM set_config('karya.allow_internal_car_status', 'on', true);
+    UPDATE public.agency_cars
+    SET status = 'rented', updated_at = NOW()
+    WHERE id = v_booking.agency_car_id;
+    PERFORM set_config('karya.allow_internal_car_status', 'off', true);
+
     PERFORM public.log_audit_event('agency', v_agency.id::TEXT, 'car_delivered', 'booking', p_booking_id::TEXT, COALESCE(p_checklist, '{}'::JSONB));
     RETURN v_booking.id;
 END;
 $$;
 
--- بدء سريان الكراء الفعلي
+-- بدء سريان الكراء الفعلي وتحديث حالة السيارة إلى rented
+DROP FUNCTION IF EXISTS public.agency_mark_rental_in_progress(UUID, TEXT, UUID);
+DROP FUNCTION IF EXISTS public.agency_mark_rental_in_progress(UUID, TEXT, UUID, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_mark_rental_in_progress(
     p_agency_id UUID,
-    p_pin TEXT,
-    p_booking_id UUID
+    p_pin TEXT DEFAULT NULL,
+    p_booking_id UUID DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -2380,7 +3371,7 @@ DECLARE
     v_agency public.agencies;
     v_booking RECORD;
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
 
     SELECT * INTO v_booking
     FROM public.bookings
@@ -2396,17 +3387,138 @@ BEGIN
         updated_at = NOW()
     WHERE id = p_booking_id;
 
+    PERFORM set_config('karya.allow_internal_car_status', 'on', true);
+    UPDATE public.agency_cars
+    SET status = 'rented', updated_at = NOW()
+    WHERE id = v_booking.agency_car_id;
+    PERFORM set_config('karya.allow_internal_car_status', 'off', true);
+
+    PERFORM public.log_audit_event(
+        'agency',
+        v_agency.id::TEXT,
+        'rental_started',
+        'booking',
+        p_booking_id::TEXT,
+        jsonb_build_object('agency_car_id', v_booking.agency_car_id, 'vehicle_status', 'rented')
+    );
+
+    RETURN true;
+END;
+$$;
+
+-- إغلاق الكراء وتحديث حالة السيارة التشغيلية مع معالجة الأضرار والفحص والتعارضات (Requirements 3, 4, 5)
+DROP FUNCTION IF EXISTS public.agency_close_rental(UUID, TEXT, UUID, TEXT, JSONB, BOOLEAN);
+DROP FUNCTION IF EXISTS public.agency_close_rental(UUID, TEXT, UUID, TEXT, JSONB, BOOLEAN, TEXT);
+CREATE OR REPLACE FUNCTION public.agency_close_rental(
+    p_agency_id UUID,
+    p_pin TEXT DEFAULT NULL,
+    p_booking_id UUID DEFAULT NULL,
+    p_next_vehicle_status TEXT DEFAULT 'inspection',
+    p_return_checklist JSONB DEFAULT NULL,
+    p_damage_flag BOOLEAN DEFAULT false,
+    p_session_token TEXT DEFAULT NULL
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_agency public.agencies;
+    v_booking RECORD;
+    v_clean_status TEXT := LOWER(TRIM(COALESCE(p_next_vehicle_status, 'inspection')));
+    v_final_checklist JSONB;
+    v_conflicting_count INTEGER;
+BEGIN
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
+
+    SELECT * INTO v_booking
+    FROM public.bookings
+    WHERE id = p_booking_id AND agency_id = v_agency.id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'الحجز غير موجود.';
+    END IF;
+
+    IF v_booking.status NOT IN ('car_delivered', 'rental_in_progress', 'returned') THEN
+        RAISE EXCEPTION 'لا يمكن إغلاق الكراء في هذه المرحلة (يجب أن تكون السيارة مسلمة أو قيد الكراء).';
+    END IF;
+
+    IF v_clean_status NOT IN ('available', 'inspection', 'maintenance', 'unavailable') THEN
+        RAISE EXCEPTION 'حالة السيارة التشغيلية التالية غير صالحة. يجب أن تكون: available, inspection, maintenance, أو unavailable.';
+    END IF;
+
+    IF COALESCE(p_damage_flag, false) AND v_clean_status = 'available' THEN
+        RAISE EXCEPTION 'لا يمكن جعل السيارة متاحة للاستئجار (available) في حال وجود أضرار مسجلة (p_damage_flag = true).';
+    END IF;
+
+    v_final_checklist := COALESCE(p_return_checklist, '{}'::JSONB) || jsonb_build_object(
+        'damage_reported', COALESCE(p_damage_flag, false),
+        'closed_at', NOW()
+    );
+
+    IF v_clean_status = 'available' THEN
+        SELECT COUNT(*) INTO v_conflicting_count
+        FROM public.bookings b
+        WHERE b.agency_car_id = v_booking.agency_car_id
+          AND b.id <> v_booking.id
+          AND b.status IN ('payment_uploaded', 'payment_verified', 'confirmed', 'ready_for_pickup', 'car_delivered', 'rental_in_progress')
+          AND b.delivery_at > NOW();
+
+        IF v_conflicting_count > 0 THEN
+            RAISE EXCEPTION 'لا يمكن جعل السيارة متاحة (available) لوجود حجوزات مستقبلية نشطة متعارضة على نفس السيارة.';
+        END IF;
+    END IF;
+
+    UPDATE public.bookings
+    SET
+        status = 'completed',
+        returned_at = COALESCE(returned_at, NOW()),
+        completed_at = NOW(),
+        return_checklist = v_final_checklist,
+        updated_at = NOW()
+    WHERE id = p_booking_id;
+
+    UPDATE public.agencies
+    SET completed_bookings_count = COALESCE(completed_bookings_count, 0) + 1
+    WHERE id = v_agency.id;
+    PERFORM public.recalculate_agency_trust_score(v_agency.id);
+
+    PERFORM set_config('karya.allow_internal_car_status', 'on', true);
+    UPDATE public.agency_cars
+    SET status = v_clean_status,
+        updated_at = NOW()
+    WHERE id = v_booking.agency_car_id;
+    PERFORM set_config('karya.allow_internal_car_status', 'off', true);
+
+    PERFORM public.log_audit_event(
+        'agency',
+        v_agency.id::TEXT,
+        'rental_closed_and_car_status_updated',
+        'booking',
+        p_booking_id::TEXT,
+        jsonb_build_object(
+            'agency_car_id', v_booking.agency_car_id,
+            'next_vehicle_status', v_clean_status,
+            'damage_flag', COALESCE(p_damage_flag, false),
+            'return_checklist', v_final_checklist
+        )
+    );
+
     RETURN true;
 END;
 $$;
 
 -- تأكيد إرجاع السيارة وإغلاق الحجز
+DROP FUNCTION IF EXISTS public.agency_confirm_car_return(UUID, TEXT, UUID, JSONB, BOOLEAN);
+DROP FUNCTION IF EXISTS public.agency_confirm_car_return(UUID, TEXT, UUID, JSONB, BOOLEAN, TEXT);
 CREATE OR REPLACE FUNCTION public.agency_confirm_car_return(
     p_agency_id UUID,
-    p_pin TEXT,
-    p_booking_id UUID,
+    p_pin TEXT DEFAULT NULL,
+    p_booking_id UUID DEFAULT NULL,
     p_return_checklist JSONB DEFAULT NULL,
-    p_complete_immediately BOOLEAN DEFAULT true
+    p_complete_immediately BOOLEAN DEFAULT true,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -2418,7 +3530,7 @@ DECLARE
     v_booking RECORD;
     v_target_status TEXT;
 BEGIN
-    v_agency := public.verify_agency_credentials(p_agency_id, p_pin);
+    v_agency := public.verify_agency_credentials(p_agency_id, p_pin, p_session_token);
 
     SELECT * INTO v_booking
     FROM public.bookings
@@ -2451,8 +3563,13 @@ BEGIN
 END;
 $$;
 
--- (م) دوال الإدارة الموحدة (تعمل بـ PIN الإدارة أو حساب Supabase Admin)
-CREATE OR REPLACE FUNCTION public.admin_get_dashboard_data(p_admin_pin TEXT DEFAULT NULL)
+-- (م) دوال الإدارة الموحدة (تتحقق من جلسة المسؤول عبر Supabase Auth أو session_token مؤقت مرتبط بـ user_id)
+DROP FUNCTION IF EXISTS public.admin_get_dashboard_data(TEXT);
+DROP FUNCTION IF EXISTS public.admin_get_dashboard_data(TEXT, TEXT);
+CREATE OR REPLACE FUNCTION public.admin_get_dashboard_data(
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
+)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -2467,8 +3584,9 @@ DECLARE
     v_settings JSONB;
     v_complaints JSONB;
     v_audit_logs JSONB;
+    v_error_events JSONB;
 BEGIN
-    IF NOT public.is_admin_or_pin(p_admin_pin) THEN
+    IF NOT public.is_admin_or_pin(p_admin_pin, p_session_token) THEN
         RAISE EXCEPTION 'غير مصرح لك بالوصول لبيانات الإدارة.';
     END IF;
 
@@ -2555,6 +3673,11 @@ BEGIN
         SELECT * FROM public.audit_logs ORDER BY created_at DESC LIMIT 200
     ) al;
 
+    SELECT COALESCE(jsonb_agg(row_to_json(ee)), '[]'::JSONB) INTO v_error_events
+    FROM (
+        SELECT * FROM public.error_events ORDER BY created_at DESC LIMIT 100
+    ) ee;
+
     RETURN jsonb_build_object(
         'bookings', v_bookings,
         'payouts', v_payouts,
@@ -2563,15 +3686,19 @@ BEGIN
         'available_cars', v_available_cars,
         'platform_settings', v_settings,
         'complaints', v_complaints,
-        'audit_logs', v_audit_logs
+        'audit_logs', v_audit_logs,
+        'error_events', v_error_events
     );
 END;
 $$;
 
 DROP FUNCTION IF EXISTS public.admin_verify_payment(UUID);
+DROP FUNCTION IF EXISTS public.admin_verify_payment(UUID, TEXT);
+DROP FUNCTION IF EXISTS public.admin_verify_payment(UUID, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.admin_verify_payment(
     p_booking_id UUID,
-    p_admin_pin TEXT DEFAULT NULL
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -2579,7 +3706,7 @@ SECURITY DEFINER
 SET search_path = public, extensions
 AS $$
 BEGIN
-    IF NOT public.is_admin_or_pin(p_admin_pin) THEN
+    IF NOT public.is_admin_or_pin(p_admin_pin, p_session_token) THEN
         RAISE EXCEPTION 'غير مصرح لك بهذه العملية';
     END IF;
 
@@ -2593,16 +3720,19 @@ BEGIN
         RAISE EXCEPTION 'الحجز غير جاهز للتحقق من الدفع';
     END IF;
 
-    PERFORM public.log_audit_event('admin', 'admin', 'payment_verified', 'booking', p_booking_id::TEXT, '{}'::JSONB);
+    PERFORM public.log_audit_event('admin', COALESCE(auth.uid()::TEXT, 'admin'), 'payment_verified', 'booking', p_booking_id::TEXT, '{}'::JSONB);
     RETURN true;
 END;
 $$;
 
 DROP FUNCTION IF EXISTS public.admin_verify_agency(UUID, TEXT);
+DROP FUNCTION IF EXISTS public.admin_verify_agency(UUID, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.admin_verify_agency(UUID, TEXT, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.admin_verify_agency(
     p_agency_id UUID,
     p_status TEXT,
-    p_admin_pin TEXT DEFAULT NULL
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -2610,7 +3740,7 @@ SECURITY DEFINER
 SET search_path = public, extensions
 AS $$
 BEGIN
-    IF NOT public.is_admin_or_pin(p_admin_pin) THEN
+    IF NOT public.is_admin_or_pin(p_admin_pin, p_session_token) THEN
         RAISE EXCEPTION 'غير مصرح لك بهذه العملية';
     END IF;
 
@@ -2628,16 +3758,23 @@ BEGIN
         END
     WHERE id = p_agency_id;
 
+    IF NOT FOUND THEN
+        RETURN false;
+    END IF;
+
     PERFORM public.recalculate_agency_trust_score(p_agency_id);
-    PERFORM public.log_audit_event('admin', 'admin', 'agency_verification_changed', 'agency', p_agency_id::TEXT, jsonb_build_object('status', p_status));
-    RETURN FOUND;
+    PERFORM public.log_audit_event('admin', COALESCE(auth.uid()::TEXT, 'admin'), 'agency_verification_changed', 'agency', p_agency_id::TEXT, jsonb_build_object('status', p_status));
+    RETURN true;
 END;
 $$;
 
 -- تحديث إعدادات المنصة من لوحة الإدارة (الضمانات، السقف، الأقدمية، التنبيهات، الترتيب)
+DROP FUNCTION IF EXISTS public.admin_update_platform_settings(JSONB, TEXT);
+DROP FUNCTION IF EXISTS public.admin_update_platform_settings(JSONB, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.admin_update_platform_settings(
     p_settings JSONB,
-    p_admin_pin TEXT DEFAULT NULL
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -2647,7 +3784,7 @@ AS $$
 DECLARE
     v_updated public.platform_settings;
 BEGIN
-    IF NOT public.is_admin_or_pin(p_admin_pin) THEN
+    IF NOT public.is_admin_or_pin(p_admin_pin, p_session_token) THEN
         RAISE EXCEPTION 'غير مصرح لك بتعديل إعدادات المنصة.';
     END IF;
 
@@ -2678,12 +3815,14 @@ BEGIN
     WHERE id = 1
     RETURNING * INTO v_updated;
 
-    PERFORM public.log_audit_event('admin', 'admin', 'platform_settings_updated', 'platform_settings', '1', p_settings);
+    PERFORM public.log_audit_event('admin', COALESCE(auth.uid()::TEXT, 'admin'), 'platform_settings_updated', 'platform_settings', '1', p_settings);
     RETURN row_to_json(v_updated)::JSONB;
 END;
 $$;
 
 -- إدارة امتيازات ومستوى التزام الوكالة (شارة الثقة، أولوية الظهور، العمولة التفضيلية، القيود)
+DROP FUNCTION IF EXISTS public.admin_manage_agency_perks(UUID, BOOLEAN, INTEGER, NUMERIC, TEXT, BOOLEAN, TEXT);
+DROP FUNCTION IF EXISTS public.admin_manage_agency_perks(UUID, BOOLEAN, INTEGER, NUMERIC, TEXT, BOOLEAN, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.admin_manage_agency_perks(
     p_agency_id UUID,
     p_is_trusted_badge BOOLEAN DEFAULT NULL,
@@ -2691,7 +3830,8 @@ CREATE OR REPLACE FUNCTION public.admin_manage_agency_perks(
     p_commission_override NUMERIC DEFAULT NULL,
     p_restriction_level TEXT DEFAULT NULL,
     p_reset_warnings BOOLEAN DEFAULT false,
-    p_admin_pin TEXT DEFAULT NULL
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -2699,7 +3839,7 @@ SECURITY DEFINER
 SET search_path = public, extensions
 AS $$
 BEGIN
-    IF NOT public.is_admin_or_pin(p_admin_pin) THEN
+    IF NOT public.is_admin_or_pin(p_admin_pin, p_session_token) THEN
         RAISE EXCEPTION 'غير مصرح لك بهذه العملية.';
     END IF;
 
@@ -2733,7 +3873,7 @@ BEGIN
     PERFORM public.recalculate_agency_trust_score(p_agency_id);
     PERFORM public.log_audit_event(
         'admin',
-        'admin',
+        COALESCE(auth.uid()::TEXT, 'admin'),
         'agency_perks_updated',
         'agency',
         p_agency_id::TEXT,
@@ -2749,11 +3889,14 @@ END;
 $$;
 
 -- معالجة الشكاوى وتطبيق العقوبات المتدرجة (تحذير -> تقييد -> إيقاف)
+DROP FUNCTION IF EXISTS public.admin_handle_complaint(UUID, TEXT, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.admin_handle_complaint(UUID, TEXT, TEXT, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.admin_handle_complaint(
     p_complaint_id UUID,
     p_enforcement_action TEXT,
     p_admin_note TEXT DEFAULT NULL,
-    p_admin_pin TEXT DEFAULT NULL
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -2764,7 +3907,7 @@ DECLARE
     v_complaint RECORD;
     v_warnings INTEGER;
 BEGIN
-    IF NOT public.is_admin_or_pin(p_admin_pin) THEN
+    IF NOT public.is_admin_or_pin(p_admin_pin, p_session_token) THEN
         RAISE EXCEPTION 'غير مصرح لك بهذه العملية.';
     END IF;
 
@@ -2809,7 +3952,7 @@ BEGIN
 
     PERFORM public.log_audit_event(
         'admin',
-        'admin',
+        COALESCE(auth.uid()::TEXT, 'admin'),
         'complaint_handled',
         'booking_complaint',
         p_complaint_id::TEXT,
@@ -2820,10 +3963,13 @@ END;
 $$;
 
 -- آلية الإنقاذ وإعادة التوجيه: تحويل الحجز لوكالة أخرى موثقة في حال اعتذار أو تقاعس الوكالة الأولى
+DROP FUNCTION IF EXISTS public.admin_reassign_booking(UUID, UUID, TEXT);
+DROP FUNCTION IF EXISTS public.admin_reassign_booking(UUID, UUID, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.admin_reassign_booking(
     p_booking_id UUID,
     p_target_car_id UUID,
-    p_admin_pin TEXT DEFAULT NULL
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -2835,7 +3981,7 @@ DECLARE
     v_target_car RECORD;
     v_end_at TIMESTAMPTZ;
 BEGIN
-    IF NOT public.is_admin_or_pin(p_admin_pin) THEN
+    IF NOT public.is_admin_or_pin(p_admin_pin, p_session_token) THEN
         RAISE EXCEPTION 'غير مصرح لك بهذه العملية';
     END IF;
 
@@ -2878,7 +4024,6 @@ BEGIN
         RAISE EXCEPTION 'السيارة البديلة محجوزة في نفس التواريخ.';
     END IF;
 
-    -- تسجيل مخالفة على الوكالة السابقة إذا لم تُسجل مسبقاً بسبب عدم التوفر
     IF v_booking.agency_id IS NOT NULL AND v_booking.agency_ack_status <> 'unavailable' THEN
         UPDATE public.agencies
         SET
@@ -2908,14 +4053,17 @@ BEGIN
 
     PERFORM set_config('karya.allow_internal_booking_mutation', 'off', true);
 
-    PERFORM public.log_audit_event('admin', 'admin', 'booking_reassigned', 'booking', p_booking_id::TEXT, jsonb_build_object('target_car_id', p_target_car_id));
+    PERFORM public.log_audit_event('admin', COALESCE(auth.uid()::TEXT, 'admin'), 'booking_reassigned', 'booking', p_booking_id::TEXT, jsonb_build_object('target_car_id', p_target_car_id));
     RETURN true;
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_allow_refund(UUID, TEXT);
+DROP FUNCTION IF EXISTS public.admin_allow_refund(UUID, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.admin_allow_refund(
     p_booking_id UUID,
-    p_admin_pin TEXT DEFAULT NULL
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -2923,7 +4071,7 @@ SECURITY DEFINER
 SET search_path = public, extensions
 AS $$
 BEGIN
-    IF NOT public.is_admin_or_pin(p_admin_pin) THEN
+    IF NOT public.is_admin_or_pin(p_admin_pin, p_session_token) THEN
         RAISE EXCEPTION 'غير مصرح لك بهذه العملية';
     END IF;
 
@@ -2937,14 +4085,18 @@ BEGIN
         RAISE EXCEPTION 'الحجز غير موجود أو لا يقبل فتح الاسترجاع في هذه المرحلة.';
     END IF;
 
+    PERFORM public.log_audit_event('admin', COALESCE(auth.uid()::TEXT, 'admin'), 'admin_refund_allowed', 'booking', p_booking_id::TEXT, '{}'::JSONB);
     RETURN true;
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_reset_agency_pin(UUID, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.admin_reset_agency_pin(UUID, TEXT, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.admin_reset_agency_pin(
     p_agency_id UUID,
     p_new_pin TEXT,
-    p_admin_pin TEXT DEFAULT NULL
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -2954,7 +4106,7 @@ AS $$
 DECLARE
     v_clean_pin TEXT := TRIM(COALESCE(p_new_pin, ''));
 BEGIN
-    IF NOT public.is_admin_or_pin(p_admin_pin) THEN
+    IF NOT public.is_admin_or_pin(p_admin_pin, p_session_token) THEN
         RAISE EXCEPTION 'غير مصرح لك بهذه العملية';
     END IF;
 
@@ -2970,14 +4122,30 @@ BEGIN
         RAISE EXCEPTION 'الوكالة غير موجودة.';
     END IF;
 
+    UPDATE public.agency_sessions
+    SET revoked_at = NOW()
+    WHERE agency_id = p_agency_id
+      AND revoked_at IS NULL;
+
+    PERFORM public.log_audit_event(
+        'admin',
+        COALESCE(auth.uid()::TEXT, 'admin'),
+        'agency_pin_reset_by_admin',
+        'agency',
+        p_agency_id::TEXT,
+        jsonb_build_object('sessions_revoked', true)
+    );
     RETURN true;
 END;
 $$;
 
 DROP FUNCTION IF EXISTS public.admin_mark_payout_sent(UUID);
+DROP FUNCTION IF EXISTS public.admin_mark_payout_sent(UUID, TEXT);
+DROP FUNCTION IF EXISTS public.admin_mark_payout_sent(UUID, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.admin_mark_payout_sent(
     p_payout_id UUID,
-    p_admin_pin TEXT DEFAULT NULL
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -2987,7 +4155,7 @@ AS $$
 DECLARE
     v_payout RECORD;
 BEGIN
-    IF NOT public.is_admin_or_pin(p_admin_pin) THEN
+    IF NOT public.is_admin_or_pin(p_admin_pin, p_session_token) THEN
         RAISE EXCEPTION 'غير مصرح لك بهذه العملية';
     END IF;
 
@@ -3009,11 +4177,13 @@ BEGIN
           AND status = 'refund_requested';
     END IF;
 
-    PERFORM public.log_audit_event('admin', 'admin', 'payout_sent', 'payout', p_payout_id::TEXT, jsonb_build_object('booking_id', v_payout.booking_id));
+    PERFORM public.log_audit_event('admin', COALESCE(auth.uid()::TEXT, 'admin'), 'payout_sent', 'payout', p_payout_id::TEXT, jsonb_build_object('booking_id', v_payout.booking_id));
     RETURN true;
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_upsert_catalog_car(TEXT, TEXT, TEXT, INTEGER, TEXT, TEXT, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.admin_upsert_catalog_car(TEXT, TEXT, TEXT, INTEGER, TEXT, TEXT, TEXT, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.admin_upsert_catalog_car(
     p_brand TEXT,
     p_model TEXT,
@@ -3022,7 +4192,8 @@ CREATE OR REPLACE FUNCTION public.admin_upsert_catalog_car(
     p_default_fuel TEXT DEFAULT 'diesel',
     p_default_transmission TEXT DEFAULT 'manual',
     p_image_url TEXT DEFAULT NULL,
-    p_admin_pin TEXT DEFAULT NULL
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS public.car_catalog
 LANGUAGE plpgsql
@@ -3032,7 +4203,7 @@ AS $$
 DECLARE
     v_row public.car_catalog;
 BEGIN
-    IF NOT public.is_admin_or_pin(p_admin_pin) THEN
+    IF NOT public.is_admin_or_pin(p_admin_pin, p_session_token) THEN
         RAISE EXCEPTION 'غير مصرح لك بتعديل الكتالوج المركزي.';
     END IF;
 
@@ -3056,13 +4227,25 @@ BEGIN
         image_url = COALESCE(EXCLUDED.image_url, public.car_catalog.image_url)
     RETURNING * INTO v_row;
 
+    PERFORM public.log_audit_event(
+        'admin',
+        COALESCE(auth.uid()::TEXT, 'admin'),
+        'catalog_car_upserted',
+        'car_catalog',
+        v_row.id::TEXT,
+        jsonb_build_object('brand', v_row.brand, 'model', v_row.model, 'category', v_row.category)
+    );
+
     RETURN v_row;
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.admin_delete_catalog_car(UUID, TEXT);
+DROP FUNCTION IF EXISTS public.admin_delete_catalog_car(UUID, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.admin_delete_catalog_car(
     p_catalog_id UUID,
-    p_admin_pin TEXT DEFAULT NULL
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -3070,12 +4253,16 @@ SECURITY DEFINER
 SET search_path = public, extensions
 AS $$
 BEGIN
-    IF NOT public.is_admin_or_pin(p_admin_pin) THEN
+    IF NOT public.is_admin_or_pin(p_admin_pin, p_session_token) THEN
         RAISE EXCEPTION 'غير مصرح لك بحذف موديل من الكتالوج.';
     END IF;
 
     DELETE FROM public.car_catalog WHERE id = p_catalog_id;
-    RETURN FOUND;
+    IF FOUND THEN
+        PERFORM public.log_audit_event('admin', COALESCE(auth.uid()::TEXT, 'admin'), 'catalog_car_deleted', 'car_catalog', p_catalog_id::TEXT, '{}'::JSONB);
+        RETURN true;
+    END IF;
+    RETURN false;
 END;
 $$;
 
@@ -3089,6 +4276,7 @@ AS $$
 DECLARE
     v_booking RECORD;
     v_agency RECORD;
+    v_actor_role TEXT;
 BEGIN
     SELECT * INTO v_booking FROM public.bookings WHERE id = p_booking_id;
     IF NOT FOUND OR v_booking.status NOT IN ('payment_verified', 'confirmed', 'ready_for_pickup') THEN
@@ -3101,11 +4289,29 @@ BEGIN
         RAISE EXCEPTION 'غير مصرح لك بهذه العملية';
     END IF;
 
+    v_actor_role := CASE WHEN public.is_admin() THEN 'admin' ELSE 'agency' END;
+
     UPDATE public.bookings
     SET status = 'car_delivered',
         delivered_at = NOW(),
-        agency_confirmed_handover = true
+        agency_confirmed_handover = true,
+        updated_at = NOW()
     WHERE id = p_booking_id;
+
+    PERFORM set_config('karya.allow_internal_car_status', 'on', true);
+    UPDATE public.agency_cars
+    SET status = 'rented', updated_at = NOW()
+    WHERE id = v_booking.agency_car_id;
+    PERFORM set_config('karya.allow_internal_car_status', 'off', true);
+
+    PERFORM public.log_audit_event(
+        v_actor_role,
+        COALESCE(auth.uid()::TEXT, v_agency.id::TEXT, 'admin'),
+        'car_delivered',
+        'booking',
+        p_booking_id::TEXT,
+        jsonb_build_object('agency_car_id', v_booking.agency_car_id, 'via', 'confirm_car_delivery')
+    );
 
     RETURN v_booking.id;
 END;
@@ -3113,12 +4319,14 @@ $$;
 
 DROP FUNCTION IF EXISTS public.request_full_refund(UUID, TEXT, TEXT, TEXT);
 DROP FUNCTION IF EXISTS public.request_full_refund(UUID, TEXT, TEXT, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.request_full_refund(UUID, TEXT, TEXT, TEXT, TEXT, UUID);
 CREATE OR REPLACE FUNCTION public.request_full_refund(
     p_booking_id UUID,
     p_booking_code TEXT,
     p_customer_rib TEXT,
     p_reason TEXT,
-    p_customer_phone TEXT DEFAULT NULL
+    p_customer_phone TEXT DEFAULT NULL,
+    p_idempotency_key UUID DEFAULT NULL
 )
 RETURNS UUID
 LANGUAGE plpgsql
@@ -3127,6 +4335,7 @@ SET search_path = public
 AS $$
 DECLARE
     v_booking RECORD;
+    v_existing_payout RECORD;
     v_payout_id UUID;
     v_norm_input_phone TEXT := REGEXP_REPLACE(COALESCE(p_customer_phone, ''), '[^0-9]', '', 'g');
     v_norm_db_phone TEXT;
@@ -3134,7 +4343,8 @@ DECLARE
 BEGIN
     SELECT * INTO v_booking
     FROM public.bookings
-    WHERE id = p_booking_id AND UPPER(TRIM(booking_code)) = UPPER(TRIM(p_booking_code));
+    WHERE id = p_booking_id AND UPPER(TRIM(booking_code)) = UPPER(TRIM(p_booking_code))
+    FOR UPDATE;
 
     IF NOT FOUND THEN
         RAISE EXCEPTION 'بيانات الحجز غير صحيحة';
@@ -3143,6 +4353,54 @@ BEGIN
     v_norm_db_phone := REGEXP_REPLACE(COALESCE(v_booking.customer_phone, ''), '[^0-9]', '', 'g');
     IF LENGTH(v_norm_input_phone) >= 6 AND v_norm_input_phone <> v_norm_db_phone THEN
         RAISE EXCEPTION 'رقم الهاتف المدخل غير مطابق لرقم العميل المسجل في الحجز.';
+    END IF;
+
+    IF p_idempotency_key IS NOT NULL THEN
+        SELECT id, booking_id INTO v_existing_payout
+        FROM public.payouts
+        WHERE idempotency_key = p_idempotency_key
+        LIMIT 1;
+
+        IF FOUND THEN
+            IF v_existing_payout.booking_id <> v_booking.id THEN
+                RAISE EXCEPTION 'مفتاح طلب الاسترجاع مستعمل مسبقاً لحجز آخر.';
+            END IF;
+
+            PERFORM public.log_audit_event(
+                'customer',
+                COALESCE(auth.uid()::TEXT, v_norm_db_phone),
+                'refund_idempotent_replay',
+                'booking',
+                v_booking.id::TEXT,
+                jsonb_build_object(
+                    'booking_code', v_booking.booking_code,
+                    'payout_id', v_existing_payout.id,
+                    'idempotency_key', p_idempotency_key
+                )
+            );
+            RETURN v_existing_payout.id;
+        END IF;
+    END IF;
+
+    SELECT id INTO v_existing_payout
+    FROM public.payouts
+    WHERE booking_id = v_booking.id
+      AND transfer_type = 'customer_refund'
+    LIMIT 1;
+
+    IF FOUND THEN
+        PERFORM public.log_audit_event(
+            'customer',
+            COALESCE(auth.uid()::TEXT, v_norm_db_phone),
+            'refund_duplicate_prevented',
+            'booking',
+            v_booking.id::TEXT,
+            jsonb_build_object(
+                'booking_code', v_booking.booking_code,
+                'payout_id', v_existing_payout.id
+            )
+        );
+        RETURN v_existing_payout.id;
     END IF;
 
     IF v_booking.status NOT IN ('payment_uploaded', 'payment_verified', 'confirmed', 'rejected') THEN
@@ -3179,7 +4437,8 @@ BEGIN
         recipient_bank,
         recipient_rib,
         status,
-        notes
+        notes,
+        idempotency_key
     ) VALUES (
         v_booking.id,
         'customer_refund',
@@ -3189,9 +4448,24 @@ BEGIN
         COALESCE(v_booking.selected_bank_code, 'Customer Bank'),
         TRIM(p_customer_rib),
         'pending',
-        'استرجاع كامل مبلغ التسبيق (10%) للعميل لعدم تسليم السيارة: ' || COALESCE(p_reason, '')
+        'استرجاع كامل مبلغ التسبيق (10%) للعميل لعدم تسليم السيارة: ' || COALESCE(p_reason, ''),
+        p_idempotency_key
     )
     RETURNING id INTO v_payout_id;
+
+    PERFORM public.log_audit_event(
+        'customer',
+        COALESCE(auth.uid()::TEXT, v_norm_db_phone),
+        'refund_requested',
+        'booking',
+        v_booking.id::TEXT,
+        jsonb_build_object(
+            'booking_code', v_booking.booking_code,
+            'payout_id', v_payout_id,
+            'previous_status', v_booking.status,
+            'idempotency_key', p_idempotency_key
+        )
+    );
 
     RETURN v_payout_id;
 END;
@@ -3207,18 +4481,117 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+    v_cancelled public.bookings;
 BEGIN
     UPDATE public.bookings
     SET status = 'cancelled',
         updated_at = NOW()
     WHERE id = p_booking_id
       AND UPPER(TRIM(booking_code)) = UPPER(TRIM(p_booking_code))
-      AND status = 'pending_payment';
+      AND status = 'pending_payment'
+    RETURNING * INTO v_cancelled;
 
-    RETURN FOUND;
+    IF FOUND THEN
+        PERFORM public.log_audit_event(
+            'customer',
+            COALESCE(auth.uid()::TEXT, public.normalize_moroccan_phone(v_cancelled.customer_phone), v_cancelled.booking_code),
+            'pending_booking_cancelled',
+            'booking',
+            v_cancelled.id::TEXT,
+            jsonb_build_object('booking_code', v_cancelled.booking_code)
+        );
+        RETURN true;
+    END IF;
+
+    RETURN false;
 END;
 $$;
 
+-- ربط حجوزات الزائر السابقة بحساب العميل بعد التحقق من ملكية الهاتف أو البريد عبر OTP
+DROP FUNCTION IF EXISTS public.claim_customer_bookings();
+CREATE OR REPLACE FUNCTION public.claim_customer_bookings()
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+    v_uid UUID := auth.uid();
+    v_user RECORD;
+    v_norm_phone TEXT := '';
+    v_clean_email TEXT := NULL;
+    v_phone_verified BOOLEAN := false;
+    v_email_verified BOOLEAN := false;
+    v_claimed_count INTEGER := 0;
+BEGIN
+    IF v_uid IS NULL THEN
+        RAISE EXCEPTION 'يجب تسجيل الدخول والتحقق عبر رمز التحقق (OTP) أولاً.';
+    END IF;
+
+    SELECT phone, phone_confirmed_at, email, email_confirmed_at
+    INTO v_user
+    FROM auth.users
+    WHERE id = v_uid;
+
+    IF FOUND THEN
+        IF v_user.phone_confirmed_at IS NOT NULL AND NULLIF(TRIM(COALESCE(v_user.phone, '')), '') IS NOT NULL THEN
+            v_norm_phone := public.normalize_moroccan_phone(v_user.phone);
+            v_phone_verified := LENGTH(v_norm_phone) >= 8;
+        END IF;
+        IF v_user.email_confirmed_at IS NOT NULL AND NULLIF(TRIM(COALESCE(v_user.email, '')), '') IS NOT NULL THEN
+            v_clean_email := LOWER(TRIM(v_user.email));
+            v_email_verified := true;
+        END IF;
+    ELSE
+        -- دعم احتياطي في حال وجود claim موثق مباشرة في الـ JWT
+        v_norm_phone := public.normalize_moroccan_phone(auth.jwt() ->> 'phone');
+        v_phone_verified := LENGTH(v_norm_phone) >= 8;
+        v_clean_email := NULLIF(LOWER(TRIM(COALESCE(auth.jwt() ->> 'email', ''))), '');
+        v_email_verified := v_clean_email IS NOT NULL;
+    END IF;
+
+    IF NOT v_phone_verified AND NOT v_email_verified THEN
+        RAISE EXCEPTION 'يرجى إتمام التحقق من رقم الهاتف أو البريد الإلكتروني عبر OTP قبل ربط الحجوزات.';
+    END IF;
+
+    PERFORM set_config('karya.allow_internal_booking_mutation', 'on', true);
+
+    UPDATE public.bookings b
+    SET customer_user_id = v_uid,
+        updated_at = NOW()
+    WHERE b.customer_user_id IS NULL
+      AND (
+          (v_phone_verified AND public.normalize_moroccan_phone(b.customer_phone) = v_norm_phone)
+          OR (
+              v_email_verified
+              AND NULLIF(TRIM(COALESCE(b.customer_email, '')), '') IS NOT NULL
+              AND LOWER(TRIM(b.customer_email)) = v_clean_email
+          )
+      );
+
+    GET DIAGNOSTICS v_claimed_count = ROW_COUNT;
+
+    IF v_claimed_count > 0 THEN
+        PERFORM public.log_audit_event(
+            'customer',
+            v_uid::TEXT,
+            'customer_bookings_claimed',
+            'booking',
+            v_uid::TEXT,
+            jsonb_build_object(
+                'claimed_count', v_claimed_count,
+                'phone_verified', v_phone_verified,
+                'email_verified', v_email_verified
+            )
+        );
+    END IF;
+
+    RETURN v_claimed_count;
+END;
+$$;
+
+-- مسار استعادة الزائر برمز الحجز والهاتف مع حد أقصى (5 محاولات/ساعة لكل رقم) مسجل في audit_logs
 DROP FUNCTION IF EXISTS public.get_customer_booking_by_phone(TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.get_customer_booking_by_phone(
     p_booking_code TEXT,
@@ -3250,11 +4623,53 @@ RETURNS TABLE (
     return_checklist JSONB,
     has_review BOOLEAN
 )
-LANGUAGE sql
-STABLE
+LANGUAGE plpgsql
+VOLATILE
 SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+    v_norm_phone TEXT := public.normalize_moroccan_phone(p_customer_phone);
+    v_clean_code TEXT := UPPER(TRIM(COALESCE(p_booking_code, '')));
+    v_recent_attempts INTEGER := 0;
+    v_matched BOOLEAN := false;
+BEGIN
+    IF LENGTH(v_norm_phone) < 8 OR LENGTH(v_clean_code) < 4 THEN
+        RAISE EXCEPTION 'يرجى إدخال رمز الحجز ورقم الهاتف بشكل صحيح.';
+    END IF;
+
+    SELECT COUNT(*) INTO v_recent_attempts
+    FROM public.audit_logs al
+    WHERE al.actor_role = 'customer'
+      AND al.actor_id = v_norm_phone
+      AND al.action = 'guest_booking_lookup_attempt'
+      AND al.created_at >= NOW() - INTERVAL '1 hour';
+
+    IF v_recent_attempts >= 5 THEN
+        RAISE EXCEPTION 'تم تجاوز الحد الأقصى لمحاولات استرجاع الحجز كزائر (5 محاولات في الساعة لكل رقم). يرجى التحقق برمز OTP أو المحاولة لاحقاً.';
+    END IF;
+
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.bookings b
+        WHERE UPPER(TRIM(b.booking_code)) = v_clean_code
+          AND public.normalize_moroccan_phone(b.customer_phone) = v_norm_phone
+    ) INTO v_matched;
+
+    PERFORM public.log_audit_event(
+        'customer',
+        v_norm_phone,
+        'guest_booking_lookup_attempt',
+        'booking',
+        v_clean_code,
+        jsonb_build_object(
+            'booking_code', v_clean_code,
+            'matched', v_matched,
+            'attempts_in_window', v_recent_attempts + 1
+        )
+    );
+
+    RETURN QUERY
     SELECT
         b.id AS booking_id,
         b.booking_code,
@@ -3283,8 +4698,9 @@ AS $$
     FROM public.bookings b
     LEFT JOIN public.agency_cars c ON c.id = b.agency_car_id
     LEFT JOIN public.agencies a ON a.id = b.agency_id
-    WHERE UPPER(TRIM(b.booking_code)) = UPPER(TRIM(p_booking_code))
-      AND REGEXP_REPLACE(b.customer_phone, '[^0-9]', '', 'g') = REGEXP_REPLACE(p_customer_phone, '[^0-9]', '', 'g');
+    WHERE UPPER(TRIM(b.booking_code)) = v_clean_code
+      AND public.normalize_moroccan_phone(b.customer_phone) = v_norm_phone;
+END;
 $$;
 
 -- تقييم الوكالة من العميل: مسموح فقط بعد إرجاع السيارة أو إغلاق الحجز
@@ -3346,6 +4762,14 @@ BEGIN
     WHERE id = v_booking.agency_id;
 
     PERFORM public.recalculate_agency_trust_score(v_booking.agency_id);
+    PERFORM public.log_audit_event(
+        'customer',
+        COALESCE(auth.uid()::TEXT, v_norm_db_phone),
+        'booking_review_submitted',
+        'agency_review',
+        v_booking.id::TEXT,
+        jsonb_build_object('agency_id', v_booking.agency_id, 'rating', p_rating)
+    );
     RETURN true;
 END;
 $$;
@@ -3423,54 +4847,396 @@ BEGIN
 END;
 $$;
 
+-- ============================================================================
+-- 11B. RELIABILITY, AUDIT QUERYING, SCHEDULED EXPIRY & CONSISTENCY ALERTS
+-- ============================================================================
+DROP FUNCTION IF EXISTS public.admin_query_audit_logs(JSONB, INTEGER, INTEGER);
+DROP FUNCTION IF EXISTS public.admin_query_audit_logs(JSONB, INTEGER, INTEGER, TEXT);
+DROP FUNCTION IF EXISTS public.admin_query_audit_logs(JSONB, INTEGER, INTEGER, TEXT, TEXT);
+CREATE OR REPLACE FUNCTION public.admin_query_audit_logs(
+    p_filters JSONB DEFAULT '{}'::JSONB,
+    p_limit INTEGER DEFAULT 50,
+    p_offset INTEGER DEFAULT 0,
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
+)
+RETURNS TABLE (
+    id UUID,
+    actor_role TEXT,
+    actor_id TEXT,
+    action TEXT,
+    entity_type TEXT,
+    entity_id TEXT,
+    details JSONB,
+    created_at TIMESTAMPTZ
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_filters JSONB := COALESCE(p_filters, '{}'::JSONB);
+    v_actor_role TEXT := NULLIF(TRIM(COALESCE(v_filters ->> 'actor_role', '')), '');
+    v_action TEXT := NULLIF(TRIM(COALESCE(v_filters ->> 'action', '')), '');
+    v_entity_type TEXT := NULLIF(TRIM(COALESCE(v_filters ->> 'entity_type', '')), '');
+    v_date_from_raw TEXT := NULLIF(TRIM(COALESCE(v_filters ->> 'date_from', v_filters ->> 'from', '')), '');
+    v_date_to_raw TEXT := NULLIF(TRIM(COALESCE(v_filters ->> 'date_to', v_filters ->> 'to', '')), '');
+    v_date_from TIMESTAMPTZ := NULL;
+    v_date_to TIMESTAMPTZ := NULL;
+    v_limit INTEGER := LEAST(200, GREATEST(1, COALESCE(p_limit, 50)));
+    v_offset INTEGER := GREATEST(0, COALESCE(p_offset, 0));
+BEGIN
+    IF NOT public.is_admin_or_pin(p_admin_pin, p_session_token) THEN
+        RAISE EXCEPTION 'غير مصرح لك بالوصول لسجل التدقيق.';
+    END IF;
+
+    IF v_date_from_raw IS NOT NULL THEN
+        v_date_from := v_date_from_raw::TIMESTAMPTZ;
+    END IF;
+    IF v_date_to_raw IS NOT NULL THEN
+        IF v_date_to_raw ~ '^\d{4}-\d{2}-\d{2}$' THEN
+            v_date_to := (v_date_to_raw::DATE + INTERVAL '1 day' - INTERVAL '1 microsecond')::TIMESTAMPTZ;
+        ELSE
+            v_date_to := v_date_to_raw::TIMESTAMPTZ;
+        END IF;
+    END IF;
+
+    RETURN QUERY
+    SELECT
+        al.id,
+        al.actor_role,
+        al.actor_id,
+        al.action,
+        al.entity_type,
+        al.entity_id,
+        al.details,
+        al.created_at
+    FROM public.audit_logs al
+    WHERE (v_actor_role IS NULL OR al.actor_role = v_actor_role)
+      AND (v_action IS NULL OR al.action ILIKE '%' || v_action || '%')
+      AND (v_entity_type IS NULL OR al.entity_type = v_entity_type)
+      AND (v_date_from IS NULL OR al.created_at >= v_date_from)
+      AND (v_date_to IS NULL OR al.created_at <= v_date_to)
+    ORDER BY al.created_at DESC
+    LIMIT v_limit
+    OFFSET v_offset;
+END;
+$$;
+
+DROP FUNCTION IF EXISTS public.admin_query_error_events(TEXT, INTEGER, INTEGER, TEXT);
+DROP FUNCTION IF EXISTS public.admin_query_error_events(TEXT, INTEGER, INTEGER, TEXT, TEXT);
+CREATE OR REPLACE FUNCTION public.admin_query_error_events(
+    p_source TEXT DEFAULT NULL,
+    p_limit INTEGER DEFAULT 50,
+    p_offset INTEGER DEFAULT 0,
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
+)
+RETURNS TABLE (
+    id UUID,
+    source TEXT,
+    message TEXT,
+    context JSONB,
+    created_at TIMESTAMPTZ
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_source TEXT := NULLIF(TRIM(COALESCE(p_source, '')), '');
+    v_limit INTEGER := LEAST(200, GREATEST(1, COALESCE(p_limit, 50)));
+    v_offset INTEGER := GREATEST(0, COALESCE(p_offset, 0));
+BEGIN
+    IF NOT public.is_admin_or_pin(p_admin_pin, p_session_token) THEN
+        RAISE EXCEPTION 'غير مصرح لك بالوصول لسجل أخطاء الواجهة.';
+    END IF;
+
+    RETURN QUERY
+    SELECT ee.id, ee.source, ee.message, ee.context, ee.created_at
+    FROM public.error_events ee
+    WHERE (v_source IS NULL OR ee.source ILIKE '%' || v_source || '%')
+    ORDER BY ee.created_at DESC
+    LIMIT v_limit
+    OFFSET v_offset;
+END;
+$$;
+
+-- مهمة مجدولة مستقلة كل 5 دقائق: إبطال حجوزات pending_payment المنتهية دون المساس بحالة السيارة
+CREATE OR REPLACE FUNCTION public.expire_pending_bookings()
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_rec RECORD;
+    v_expired_count INTEGER := 0;
+BEGIN
+    FOR v_rec IN
+        UPDATE public.bookings b
+        SET status = 'cancelled',
+            updated_at = NOW()
+        WHERE b.status = 'pending_payment'
+          AND b.expires_at IS NOT NULL
+          AND b.expires_at < NOW()
+        RETURNING b.id, b.booking_code, b.agency_car_id, b.expires_at
+    LOOP
+        v_expired_count := v_expired_count + 1;
+        -- مهم: لا نلمس agency_cars.status نهائياً؛ الإبطال لا يعني إتاحة تلقائية
+        PERFORM public.log_audit_event(
+            'system',
+            'cron:expire_pending_bookings',
+            'pending_booking_expired',
+            'booking',
+            v_rec.id::TEXT,
+            jsonb_build_object(
+                'booking_code', v_rec.booking_code,
+                'agency_car_id', v_rec.agency_car_id,
+                'expires_at', v_rec.expires_at,
+                'car_status_untouched', true
+            )
+        );
+    END LOOP;
+
+    RETURN v_expired_count;
+END;
+$$;
+
+-- تنبيهات تناقض الحالة التشغيلية (قواعد حتمية 100% وتسجيل فقط في audit_logs بنوع actor_role='system')
+CREATE OR REPLACE FUNCTION public.detect_operational_inconsistencies()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_car_conflict RECORD;
+    v_rental_mismatch RECORD;
+    v_conflicts_logged INTEGER := 0;
+    v_mismatches_logged INTEGER := 0;
+BEGIN
+    -- (أ) سيارة حالتها available مع حجز نشط متعارض فعلياً
+    FOR v_car_conflict IN
+        SELECT
+            c.id AS car_id,
+            c.agency_id,
+            c.status AS car_status,
+            b.id AS booking_id,
+            b.booking_code,
+            b.status AS booking_status,
+            b.delivery_at,
+            b.days
+        FROM public.agency_cars c
+        JOIN public.bookings b ON b.agency_car_id = c.id
+        WHERE c.status = 'available'
+          AND (
+              b.status IN ('car_delivered', 'rental_in_progress', 'returned')
+              OR (
+                  b.status IN ('payment_uploaded', 'payment_verified', 'confirmed', 'ready_for_pickup')
+                  AND b.delivery_at <= NOW()
+                  AND (b.delivery_at + (b.days * INTERVAL '1 day')) > NOW()
+              )
+          )
+          AND NOT EXISTS (
+              SELECT 1
+              FROM public.audit_logs al
+              WHERE al.actor_role = 'system'
+                AND al.action = 'inconsistency_available_car_active_booking'
+                AND al.entity_id = c.id::TEXT
+                AND al.created_at > NOW() - INTERVAL '15 minutes'
+          )
+    LOOP
+        v_conflicts_logged := v_conflicts_logged + 1;
+        PERFORM public.log_audit_event(
+            'system',
+            'system:consistency_monitor',
+            'inconsistency_available_car_active_booking',
+            'agency_car',
+            v_car_conflict.car_id::TEXT,
+            jsonb_build_object(
+                'rule', 'available_car_with_active_conflicting_booking',
+                'car_status', v_car_conflict.car_status,
+                'booking_id', v_car_conflict.booking_id,
+                'booking_code', v_car_conflict.booking_code,
+                'booking_status', v_car_conflict.booking_status,
+                'delivery_at', v_car_conflict.delivery_at,
+                'days', v_car_conflict.days
+            )
+        );
+    END LOOP;
+
+    -- (ب) حجز في حالة rental_in_progress مع سيارة حالتها ليست rented
+    FOR v_rental_mismatch IN
+        SELECT
+            b.id AS booking_id,
+            b.booking_code,
+            b.status AS booking_status,
+            b.agency_car_id,
+            c.status AS car_status
+        FROM public.bookings b
+        JOIN public.agency_cars c ON c.id = b.agency_car_id
+        WHERE b.status = 'rental_in_progress'
+          AND c.status IS DISTINCT FROM 'rented'
+          AND NOT EXISTS (
+              SELECT 1
+              FROM public.audit_logs al
+              WHERE al.actor_role = 'system'
+                AND al.action = 'inconsistency_rental_in_progress_car_not_rented'
+                AND al.entity_id = b.id::TEXT
+                AND al.created_at > NOW() - INTERVAL '15 minutes'
+          )
+    LOOP
+        v_mismatches_logged := v_mismatches_logged + 1;
+        PERFORM public.log_audit_event(
+            'system',
+            'system:consistency_monitor',
+            'inconsistency_rental_in_progress_car_not_rented',
+            'booking',
+            v_rental_mismatch.booking_id::TEXT,
+            jsonb_build_object(
+                'rule', 'rental_in_progress_car_not_rented',
+                'booking_code', v_rental_mismatch.booking_code,
+                'booking_status', v_rental_mismatch.booking_status,
+                'agency_car_id', v_rental_mismatch.agency_car_id,
+                'car_status', v_rental_mismatch.car_status
+            )
+        );
+    END LOOP;
+
+    RETURN jsonb_build_object(
+        'detected_available_conflicts', v_conflicts_logged,
+        'detected_rental_status_mismatches', v_mismatches_logged,
+        'total_detected', v_conflicts_logged + v_mismatches_logged
+    );
+END;
+$$;
+
+DROP FUNCTION IF EXISTS public.admin_run_reliability_maintenance(TEXT);
+DROP FUNCTION IF EXISTS public.admin_run_reliability_maintenance(TEXT, TEXT);
+CREATE OR REPLACE FUNCTION public.admin_run_reliability_maintenance(
+    p_admin_pin TEXT DEFAULT NULL,
+    p_session_token TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_expired INTEGER;
+    v_inconsistencies JSONB;
+BEGIN
+    IF NOT public.is_admin_or_pin(p_admin_pin, p_session_token) THEN
+        RAISE EXCEPTION 'غير مصرح لك بتشغيل فحص الصيانة والموثوقية.';
+    END IF;
+
+    v_expired := public.expire_pending_bookings();
+    v_inconsistencies := public.detect_operational_inconsistencies();
+
+    RETURN jsonb_build_object(
+        'expired_bookings', v_expired,
+        'inconsistencies', v_inconsistencies,
+        'executed_at', NOW()
+    );
+END;
+$$;
+
+-- جدولة المهام الدورية كل 5 دقائق عبر pg_cron (مع حماية آمنة عند غياب الامتداد)
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pg_cron') THEN
+        CREATE EXTENSION IF NOT EXISTS pg_cron;
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'cron') THEN
+        PERFORM cron.unschedule(jobid)
+        FROM cron.job
+        WHERE jobname IN ('karya_expire_pending_bookings', 'karya_detect_operational_inconsistencies');
+
+        PERFORM cron.schedule(
+            'karya_expire_pending_bookings',
+            '*/5 * * * *',
+            'SELECT public.expire_pending_bookings();'
+        );
+
+        PERFORM cron.schedule(
+            'karya_detect_operational_inconsistencies',
+            '*/5 * * * *',
+            'SELECT public.detect_operational_inconsistencies();'
+        );
+    END IF;
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'pg_cron scheduling skipped: %', SQLERRM;
+END
+$$;
+
 -- منح صلاحيات الاستدعاء
 GRANT EXECUTE ON FUNCTION public.get_platform_settings() TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.log_error_event(TEXT, TEXT, JSONB) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_nearby_cars(TEXT, DOUBLE PRECISION, DOUBLE PRECISION, DOUBLE PRECISION, TIMESTAMPTZ, INTEGER) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.create_booking(UUID, TEXT, TEXT, TEXT, INTEGER, TIMESTAMPTZ, UUID, TEXT, TEXT, TEXT, DATE, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.cancel_pending_booking(UUID, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.submit_payment_receipt(UUID, TEXT, UUID, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.request_full_refund(UUID, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.submit_payment_receipt(UUID, TEXT, UUID, TEXT, UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.request_full_refund(UUID, TEXT, TEXT, TEXT, TEXT, UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_customer_bookings() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.get_customer_booking_by_phone(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.submit_booking_review(UUID, TEXT, TEXT, INTEGER, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.submit_booking_complaint(UUID, TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.verify_admin_pin(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.verify_admin_pin(TEXT, UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.create_admin_session(TEXT, UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.verify_admin_session(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.revoke_admin_session(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.register_agency_by_phone(TEXT, TEXT, TEXT, TEXT, DOUBLE PRECISION, DOUBLE PRECISION, BOOLEAN) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.login_agency_by_phone(TEXT, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_get_cars(UUID, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_add_catalog_car(UUID, TEXT, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, INTEGER, INTEGER, TEXT, NUMERIC) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_update_car(UUID, TEXT, UUID, NUMERIC, TEXT, NUMERIC) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_delete_car(UUID, TEXT, UUID) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_update_profile(UUID, TEXT, TEXT, TEXT, TEXT, DOUBLE PRECISION, DOUBLE PRECISION, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_change_pin(UUID, TEXT, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_delete_account(UUID, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_get_bookings(UUID, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_respond_precheck(UUID, TEXT, UUID, TEXT, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_confirm_booking(UUID, TEXT, UUID, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_reject_booking(UUID, TEXT, UUID, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_mark_ready_for_pickup(UUID, TEXT, UUID) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_report_customer_issue(UUID, TEXT, UUID, TEXT, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_confirm_car_delivery(UUID, TEXT, UUID, JSONB) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_mark_rental_in_progress(UUID, TEXT, UUID) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.agency_confirm_car_return(UUID, TEXT, UUID, JSONB, BOOLEAN) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_get_dashboard_data(TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_verify_payment(UUID, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_verify_agency(UUID, TEXT, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_update_platform_settings(JSONB, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_manage_agency_perks(UUID, BOOLEAN, INTEGER, NUMERIC, TEXT, BOOLEAN, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_handle_complaint(UUID, TEXT, TEXT, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_reassign_booking(UUID, UUID, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_allow_refund(UUID, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_reset_agency_pin(UUID, TEXT, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_mark_payout_sent(UUID, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_upsert_catalog_car(TEXT, TEXT, TEXT, INTEGER, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.admin_delete_catalog_car(UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.login_agency_with_auth() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_verify_session(UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_revoke_session(UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_link_auth_owner(UUID, TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_get_cars(UUID, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_add_catalog_car(UUID, TEXT, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, INTEGER, INTEGER, TEXT, NUMERIC, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_update_car(UUID, TEXT, UUID, NUMERIC, TEXT, NUMERIC, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_delete_car(UUID, TEXT, UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_update_profile(UUID, TEXT, TEXT, TEXT, TEXT, DOUBLE PRECISION, DOUBLE PRECISION, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_change_pin(UUID, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_delete_account(UUID, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_get_bookings(UUID, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_respond_precheck(UUID, TEXT, UUID, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_confirm_booking(UUID, TEXT, UUID, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_reject_booking(UUID, TEXT, UUID, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_mark_ready_for_pickup(UUID, TEXT, UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_report_customer_issue(UUID, TEXT, UUID, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_confirm_car_delivery(UUID, TEXT, UUID, JSONB, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_mark_rental_in_progress(UUID, TEXT, UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_confirm_car_return(UUID, TEXT, UUID, JSONB, BOOLEAN, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.agency_close_rental(UUID, TEXT, UUID, TEXT, JSONB, BOOLEAN, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_get_dashboard_data(TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_query_audit_logs(JSONB, INTEGER, INTEGER, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_query_error_events(TEXT, INTEGER, INTEGER, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_run_reliability_maintenance(TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_verify_payment(UUID, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_verify_agency(UUID, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_update_platform_settings(JSONB, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_manage_agency_perks(UUID, BOOLEAN, INTEGER, NUMERIC, TEXT, BOOLEAN, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_handle_complaint(UUID, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_reassign_booking(UUID, UUID, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_allow_refund(UUID, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_reset_agency_pin(UUID, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_mark_payout_sent(UUID, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_upsert_catalog_car(TEXT, TEXT, TEXT, INTEGER, TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_delete_catalog_car(UUID, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.confirm_car_delivery(UUID) TO authenticated;
+REVOKE ALL ON FUNCTION public.expire_pending_bookings() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.detect_operational_inconsistencies() FROM PUBLIC, anon, authenticated;
 
 -- حماية الأعمدة الحساسة وصلاحيات الجداول المباشرة عبر REST API
+REVOKE ALL ON public.admin_sessions FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.agency_sessions FROM PUBLIC, anon, authenticated;
 REVOKE SELECT (pin_hash, bank_name, bank_account_holder, bank_rib) ON public.agencies FROM anon, authenticated;
 REVOKE SELECT (phone, whatsapp_phone, commercial_register) ON public.agencies FROM anon;
 REVOKE SELECT (pin_hash) ON public.platform_admins FROM anon, authenticated;
 REVOKE INSERT, UPDATE, DELETE ON public.audit_logs FROM anon, authenticated;
+REVOKE UPDATE, DELETE ON public.error_events FROM anon, authenticated;
 REVOKE INSERT, UPDATE, DELETE ON public.booking_complaints FROM anon, authenticated;
 REVOKE INSERT, UPDATE, DELETE ON public.agency_reviews FROM anon, authenticated;
 REVOKE INSERT, UPDATE, DELETE ON public.bookings FROM anon;
@@ -3482,7 +5248,7 @@ REVOKE INSERT, UPDATE, DELETE ON public.payouts FROM anon;
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES
     ('car-photos', 'car-photos', true, 5242880, ARRAY['image/jpeg', 'image/png', 'image/webp']),
-    ('payment-receipts', 'payment-receipts', true, 5242880, ARRAY['image/jpeg', 'image/png', 'application/pdf'])
+    ('payment-receipts', 'payment-receipts', false, 5242880, ARRAY['image/jpeg', 'image/png', 'application/pdf'])
 ON CONFLICT (id) DO UPDATE SET public = EXCLUDED.public;
 
 DROP POLICY IF EXISTS "car_photos_public_read" ON storage.objects;
@@ -3506,28 +5272,62 @@ DROP POLICY IF EXISTS "receipts_anyone_upload" ON storage.objects;
 CREATE POLICY "receipts_anyone_upload"
 ON storage.objects FOR INSERT
 TO anon, authenticated
-WITH CHECK (bucket_id = 'payment-receipts');
+WITH CHECK (
+    bucket_id = 'payment-receipts'
+    AND name LIKE 'receipts/%'
+);
 
 DROP POLICY IF EXISTS "receipts_admin_read" ON storage.objects;
-CREATE POLICY "receipts_admin_read"
-ON storage.objects FOR SELECT
-TO anon, authenticated
-USING (bucket_id = 'payment-receipts');
 
--- Backfill legacy rows safely without mutating historical prices or deposits
-UPDATE public.bookings
-SET
-    deposit_amount = COALESCE(deposit_amount, 0),
-    min_license_years_required = COALESCE(min_license_years_required, 2),
-    deposit_policy_snapshot = COALESCE(
-        deposit_policy_snapshot,
-        jsonb_build_object(
-            'deposit_amount', COALESCE(deposit_amount, 0),
-            'min_license_years', COALESCE(min_license_years_required, 2),
-            'backfilled', true
+DROP POLICY IF EXISTS "receipts_customer_select" ON storage.objects;
+CREATE POLICY "receipts_customer_select"
+ON storage.objects FOR SELECT
+TO authenticated
+USING (
+    bucket_id = 'payment-receipts'
+    AND EXISTS (
+        SELECT 1
+        FROM public.bookings b
+        WHERE (
+            b.receipt_url = storage.objects.name
+            OR storage.objects.name LIKE 'receipts/' || b.booking_code || '\_%' ESCAPE '\'
+            OR storage.objects.name LIKE b.booking_code || '/%'
+        )
+        AND (
+            b.customer_user_id = auth.uid()
+            OR (
+                b.customer_user_id IS NULL
+                AND public.has_verified_phone_claim(b.customer_phone)
+            )
         )
     )
-WHERE deposit_policy_snapshot IS NULL
-   OR min_license_years_required IS NULL;
+);
+
+DROP POLICY IF EXISTS "receipts_agency_select" ON storage.objects;
+CREATE POLICY "receipts_agency_select"
+ON storage.objects FOR SELECT
+TO authenticated
+USING (
+    bucket_id = 'payment-receipts'
+    AND EXISTS (
+        SELECT 1
+        FROM public.bookings b
+        JOIN public.agencies a ON a.id = b.agency_id
+        WHERE (
+            b.receipt_url = storage.objects.name
+            OR storage.objects.name LIKE 'receipts/' || b.booking_code || '\_%' ESCAPE '\'
+            OR storage.objects.name LIKE b.booking_code || '/%'
+        )
+        AND a.owner_id = auth.uid()
+    )
+);
+
+DROP POLICY IF EXISTS "receipts_admin_all" ON storage.objects;
+CREATE POLICY "receipts_admin_all"
+ON storage.objects
+FOR ALL
+TO authenticated
+USING (bucket_id = 'payment-receipts' AND public.is_admin())
+WITH CHECK (bucket_id = 'payment-receipts' AND public.is_admin());
 
 COMMIT;

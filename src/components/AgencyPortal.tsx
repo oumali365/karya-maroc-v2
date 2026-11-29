@@ -49,9 +49,12 @@ import {
   getBookingStatusLabelAr,
   getCachedPlatformSettings,
   getDepositTierInfo,
+  reportRpcError,
   sanitizeAgencyBookingPii,
+  validateCarReturnStatus,
   validateDepositAmount,
 } from '../lib/bookingPolicy';
+import { useRealtimeTableSync } from '../lib/useRealtimeSync';
 import {
   STARTER_CARS,
   STARTER_CATALOG,
@@ -63,7 +66,9 @@ import { CarImage } from './CarImage';
 import type {
   AgencyBookingRecord,
   AgencyProfile,
+  CarAvailability,
   CarOffer,
+  CarReturnStatus,
   CatalogCar,
   FuelType,
   HandoverChecklistSnapshot,
@@ -75,44 +80,81 @@ interface AgencyPortalProps {
   onGoToCustomer: () => void;
 }
 
-interface StoredAgencySession {
+interface AgencySessionState {
   agencyId: string;
   phone: string;
-  pin: string;
+  sessionToken: string;
+  expiresAt: string | null;
+  authMode: 'pin' | 'supabase_otp';
 }
 
-const AGENCY_SESSION_KEY = 'karya_agency_phone_session_v1';
+const LEGACY_AGENCY_SESSION_KEY = 'karya_agency_phone_session_v1';
 
-function loadAgencySession(): StoredAgencySession | null {
+function purgeLegacyAgencyStorage(): void {
   try {
-    const raw = window.localStorage.getItem(AGENCY_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredAgencySession;
-    if (parsed?.agencyId && parsed?.pin) return parsed;
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function saveAgencySession(sess: StoredAgencySession | null) {
-  try {
-    if (!sess) {
-      window.localStorage.removeItem(AGENCY_SESSION_KEY);
-    } else {
-      window.localStorage.setItem(AGENCY_SESSION_KEY, JSON.stringify(sess));
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(LEGACY_AGENCY_SESSION_KEY);
+    }
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.removeItem(LEGACY_AGENCY_SESSION_KEY);
     }
   } catch {
     // Ignore storage errors
   }
 }
 
+function formatMoroccanE164(raw: string): string {
+  const digits = raw.replace(/[^0-9+]/g, '');
+  if (digits.startsWith('+')) return digits;
+  if (digits.startsWith('00')) return `+${digits.slice(2)}`;
+  if (digits.startsWith('212')) return `+${digits}`;
+  if (digits.startsWith('0')) return `+212${digits.slice(1)}`;
+  return `+212${digits}`;
+}
+
+function isAgencySessionExpiredMsg(msg: string | null | undefined): boolean {
+  if (!msg) return false;
+  return /انتهت الجلسة|تعذر التحقق من صلاحية الوكالة|انتهت صلاحية جلسة الوكالة/i.test(msg);
+}
+
+async function persistAgencySessionCookie(sess: AgencySessionState): Promise<void> {
+  try {
+    await fetch('/api/agency/session', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'karya-spa',
+      },
+      credentials: 'include',
+      body: JSON.stringify(sess),
+    });
+  } catch {
+    // Ignore backend cookie sync errors when offline
+  }
+}
+
+async function clearAgencySessionCookie(sess: AgencySessionState | null): Promise<void> {
+  try {
+    await fetch('/api/agency/logout', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'karya-spa',
+      },
+      credentials: 'include',
+      body: JSON.stringify(
+        sess ? { agencyId: sess.agencyId, sessionToken: sess.sessionToken } : {},
+      ),
+    });
+  } catch {
+    // Ignore network errors
+  }
+}
+
 export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) => {
-  const [sessionCreds, setSessionCreds] = useState<StoredAgencySession | null>(() =>
-    loadAgencySession(),
-  );
+  const [sessionCreds, setSessionCreds] = useState<AgencySessionState | null>(null);
   const [agency, setAgency] = useState<AgencyProfile | null>(null);
-  const [loading, setLoading] = useState<boolean>(() => Boolean(loadAgencySession()));
+  const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState(false);
   const [view, setView] = useState<'dashboard' | 'cars' | 'bookings' | 'profile'>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -180,11 +222,27 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
     setCatalog(STARTER_CATALOG);
   };
 
-  const fetchCars = async (creds: StoredAgencySession, agencyName: string) => {
+  const expireAndResetSession = async (currentCreds: AgencySessionState | null) => {
+    purgeLegacyAgencyStorage();
+    await clearAgencySessionCookie(currentCreds);
+    setSessionCreds(null);
+    setAgency(null);
+    setCars([]);
+    setBookings([]);
+    setView('dashboard');
+  };
+
+  const fetchCars = async (creds: AgencySessionState, agencyName: string) => {
     const { data, error } = await supabase.rpc('agency_get_cars', {
       p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
+      p_pin: null,
+      p_session_token: creds.sessionToken,
     });
+
+    if (error && isAgencySessionExpiredMsg(error.message)) {
+      await expireAndResetSession(creds);
+      return;
+    }
 
     if (!error && Array.isArray(data)) {
       const mapped: CarOffer[] = data.map((row: Record<string, any>) => {
@@ -210,7 +268,11 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
           daily_price: Number(row.daily_price),
           deposit_amount: Number(row.deposit_amount ?? 0),
           city: String(row.city),
-          status: row.status === 'unavailable' ? 'unavailable' : 'available',
+          status: (['available', 'unavailable', 'rented', 'inspection', 'maintenance'].includes(
+            String(row.status),
+          )
+            ? String(row.status)
+            : 'available') as CarAvailability,
           distance_km: null,
         };
       });
@@ -218,11 +280,17 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
     }
   };
 
-  const fetchBookings = async (creds: StoredAgencySession) => {
+  const fetchBookings = async (creds: AgencySessionState) => {
     const { data, error } = await supabase.rpc('agency_get_bookings', {
       p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
+      p_pin: null,
+      p_session_token: creds.sessionToken,
     });
+
+    if (error && isAgencySessionExpiredMsg(error.message)) {
+      await expireAndResetSession(creds);
+      return;
+    }
 
     if (!error && Array.isArray(data)) {
       const mapped: AgencyBookingRecord[] = data.map((row: Record<string, any>) => {
@@ -268,23 +336,21 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
     }
   };
 
-  const hydrateAgencyFromCreds = async (creds: StoredAgencySession) => {
+  const hydrateAgencyFromCreds = async (creds: AgencySessionState) => {
     setLoading(true);
     try {
-      const { data, error } = await supabase.rpc('login_agency_by_phone', {
-        p_phone: creds.phone,
-        p_pin: creds.pin,
+      const { data, error } = await supabase.rpc('agency_verify_session', {
+        p_agency_id: creds.agencyId,
+        p_session_token: creds.sessionToken,
       });
 
       if (error || !Array.isArray(data) || data.length === 0) {
-        saveAgencySession(null);
-        setSessionCreds(null);
-        setAgency(null);
-        setLoading(false);
+        await expireAndResetSession(creds);
         return;
       }
 
       const row = data[0] as AgencyProfile;
+      setSessionCreds(creds);
       setAgency(row);
       await Promise.all([
         loadCatalog(),
@@ -292,21 +358,23 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
         fetchBookings(creds),
       ]);
     } catch {
-      saveAgencySession(null);
-      setSessionCreds(null);
-      setAgency(null);
+      await expireAndResetSession(creds);
     } finally {
       setLoading(false);
     }
   };
 
-  const refreshAgencyData = async (creds: StoredAgencySession) => {
+  const refreshAgencyData = async (creds: AgencySessionState) => {
     setRefreshing(true);
     try {
-      const { data, error } = await supabase.rpc('login_agency_by_phone', {
-        p_phone: creds.phone,
-        p_pin: creds.pin,
+      const { data, error } = await supabase.rpc('agency_verify_session', {
+        p_agency_id: creds.agencyId,
+        p_session_token: creds.sessionToken,
       });
+      if (error && isAgencySessionExpiredMsg(error.message)) {
+        await expireAndResetSession(creds);
+        return;
+      }
       if (!error && Array.isArray(data) && data[0]) {
         const latest = data[0] as AgencyProfile;
         setAgency(latest);
@@ -326,12 +394,85 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
   };
 
   useEffect(() => {
+    purgeLegacyAgencyStorage();
     loadCatalog();
     loadMarketPool();
     fetchPlatformSettings().then((s) => setPlatformSettings(s));
-    if (sessionCreds) {
-      hydrateAgencyFromCreds(sessionCreds);
-    }
+
+    const restoreSession = async () => {
+      setLoading(true);
+      try {
+        // 1. Check server-signed HttpOnly agency session cookie
+        try {
+          const res = await fetch('/api/agency/session', {
+            method: 'GET',
+            credentials: 'include',
+          });
+          if (res.ok) {
+            const payload = (await res.json()) as {
+              authenticated?: boolean;
+              agencyId?: string;
+              phone?: string;
+              sessionToken?: string;
+              expiresAt?: string | null;
+              authMode?: 'pin' | 'supabase_otp';
+            };
+            if (payload.authenticated && payload.agencyId && payload.sessionToken) {
+              await hydrateAgencyFromCreds({
+                agencyId: payload.agencyId,
+                phone: payload.phone || '',
+                sessionToken: payload.sessionToken,
+                expiresAt: payload.expiresAt ?? null,
+                authMode: payload.authMode === 'supabase_otp' ? 'supabase_otp' : 'pin',
+              });
+              return;
+            }
+          }
+        } catch {
+          // Backend cookie endpoint unavailable; continue to Supabase Auth check
+        }
+
+        // 2. Check Supabase Auth OTP session linked to agency owner_id
+        try {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+          if (session?.user) {
+            const { data, error } = await supabase.rpc('login_agency_with_auth');
+            if (!error && Array.isArray(data) && data[0]) {
+              const row = data[0] as AgencyProfile & {
+                session_token?: string;
+                session_expires_at?: string | null;
+              };
+              if (row.session_token) {
+                const authCreds: AgencySessionState = {
+                  agencyId: row.id,
+                  phone: row.phone,
+                  sessionToken: row.session_token,
+                  expiresAt: row.session_expires_at ?? null,
+                  authMode: 'supabase_otp',
+                };
+                await persistAgencySessionCookie(authCreds);
+                setSessionCreds(authCreds);
+                setAgency(row);
+                await Promise.all([
+                  loadCatalog(),
+                  fetchCars(authCreds, row.name),
+                  fetchBookings(authCreds),
+                ]);
+                return;
+              }
+            }
+          }
+        } catch {
+          // Ignore Supabase Auth restore failure
+        }
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    void restoreSession();
   }, []);
 
   useEffect(() => {
@@ -340,8 +481,26 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
     }
   }, [view]);
 
-  const handleAuthSuccess = async (profile: AgencyProfile, creds: StoredAgencySession) => {
-    saveAgencySession(creds);
+  useRealtimeTableSync({
+    enabled: Boolean(sessionCreds?.agencyId && agency),
+    channelName: `agency-portal-${sessionCreds?.agencyId || 'anon'}`,
+    targets: sessionCreds?.agencyId
+      ? [
+          { table: 'bookings', filter: `agency_id=eq.${sessionCreds.agencyId}` },
+          { table: 'agency_cars', filter: `agency_id=eq.${sessionCreds.agencyId}` },
+          { table: 'agencies', filter: `id=eq.${sessionCreds.agencyId}` },
+        ]
+      : [],
+    onSync: () => {
+      if (sessionCreds) {
+        return refreshAgencyData(sessionCreds);
+      }
+    },
+  });
+
+  const handleAuthSuccess = async (profile: AgencyProfile, creds: AgencySessionState) => {
+    purgeLegacyAgencyStorage();
+    await persistAgencySessionCookie(creds);
     setSessionCreds(creds);
     setAgency(profile);
     setLoading(true);
@@ -353,13 +512,26 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
     setLoading(false);
   };
 
-  const handleLogout = () => {
-    saveAgencySession(null);
-    setSessionCreds(null);
-    setAgency(null);
-    setCars([]);
-    setBookings([]);
-    setView('dashboard');
+  const handleLogout = async () => {
+    const prevCreds = sessionCreds;
+    if (prevCreds?.sessionToken) {
+      try {
+        await supabase.rpc('agency_revoke_session', {
+          p_agency_id: prevCreds.agencyId,
+          p_session_token: prevCreds.sessionToken,
+        });
+      } catch {
+        // Ignore network errors
+      }
+    }
+    if (prevCreds?.authMode === 'supabase_otp') {
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        // Ignore signOut errors
+      }
+    }
+    await expireAndResetSession(prevCreds);
   };
 
   if (loading) {
@@ -789,16 +961,15 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
           <AgencyProfileSettings
             creds={sessionCreds}
             agency={agency}
-            onSaved={(updatedProfile, updatedPhone) => {
+            onSaved={async (updatedProfile, updatedPhone) => {
               const nextCreds = { ...sessionCreds, phone: updatedPhone };
-              saveAgencySession(nextCreds);
+              await persistAgencySessionCookie(nextCreds);
               setSessionCreds(nextCreds);
               setAgency(updatedProfile);
               fetchCars(nextCreds, updatedProfile.name);
             }}
-            onPinChanged={(nextPin) => {
-              const nextCreds = { ...sessionCreds, pin: nextPin };
-              saveAgencySession(nextCreds);
+            onSessionRefreshed={async (nextCreds) => {
+              await persistAgencySessionCookie(nextCreds);
               setSessionCreds(nextCreds);
             }}
             onDeleted={handleLogout}
@@ -840,20 +1011,23 @@ const AGENCY_FAQS = [
 ];
 
 const AgencyPhoneAuthView: React.FC<{
-  onAuthenticated: (profile: AgencyProfile, creds: StoredAgencySession) => void;
+  onAuthenticated: (profile: AgencyProfile, creds: AgencySessionState) => void;
   onGoToCustomer: () => void;
 }> = ({ onAuthenticated, onGoToCustomer }) => {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'otp' | 'register'>('login');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [city, setCity] = useState('Casablanca');
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [termsAccepted, setTermsAccepted] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [gpsNote, setGpsNote] = useState<string | null>(null);
   const [showForgotPin, setShowForgotPin] = useState(false);
 
@@ -875,9 +1049,77 @@ const AgencyPhoneAuthView: React.FC<{
     );
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleOtpAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setInfoMsg(null);
+    const cleanPhone = phone.trim();
+    if (!cleanPhone) {
+      setError('يرجى إدخال رقم الهاتف المسجل للوكالة.');
+      return;
+    }
+    const e164Phone = formatMoroccanE164(cleanPhone);
+
+    setLoading(true);
+    try {
+      if (!otpSent) {
+        const { error: otpErr } = await supabase.auth.signInWithOtp({ phone: e164Phone });
+        if (otpErr) {
+          throw new Error(otpErr.message || 'تعذر إرسال رمز التحقق SMS.');
+        }
+        setOtpSent(true);
+        setInfoMsg(`تم إرسال رمز التحقق (OTP) إلى ${e164Phone}. أدخل الرمز لإكمال الدخول.`);
+      } else {
+        const cleanOtp = otpCode.trim();
+        if (!cleanOtp) {
+          setError('يرجى إدخال رمز التحقق المرسل إلى هاتفك.');
+          return;
+        }
+        const { error: verifyErr } = await supabase.auth.verifyOtp({
+          phone: e164Phone,
+          token: cleanOtp,
+          type: 'sms',
+        });
+        if (verifyErr) {
+          throw new Error(verifyErr.message || 'رمز التحقق غير صحيح أو منتهي الصلاحية.');
+        }
+
+        const { data, error: rpcErr } = await supabase.rpc('login_agency_with_auth');
+        if (rpcErr || !Array.isArray(data) || data.length === 0) {
+          throw new Error(rpcErr?.message || 'لا توجد وكالة مرتبطة بهذا الرقم.');
+        }
+
+        const row = data[0] as AgencyProfile & {
+          session_token?: string;
+          session_expires_at?: string | null;
+        };
+        if (!row.session_token) {
+          throw new Error('تعذر إنشاء جلسة آمنة للوكالة.');
+        }
+        setOtpCode('');
+        onAuthenticated(row, {
+          agencyId: row.id,
+          phone: row.phone,
+          sessionToken: row.session_token,
+          expiresAt: row.session_expires_at ?? null,
+          authMode: 'supabase_otp',
+        });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر التحقق عبر رمز الهاتف.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mode === 'otp') {
+      await handleOtpAuth(e);
+      return;
+    }
+    setError(null);
+    setInfoMsg(null);
 
     const cleanPhone = phone.trim();
     const cleanPin = pin.trim();
@@ -917,11 +1159,20 @@ const AgencyPhoneAuthView: React.FC<{
           throw new Error('رقم الهاتف أو الرمز السري غير صحيح.');
         }
 
-        const profile = data[0] as AgencyProfile;
+        const profile = data[0] as AgencyProfile & {
+          session_token?: string;
+          session_expires_at?: string | null;
+        };
+        if (!profile.session_token) {
+          throw new Error('تعذر إصدار جلسة آمنة للوكالة.');
+        }
+        setPin('');
         onAuthenticated(profile, {
           agencyId: profile.id,
           phone: profile.phone,
-          pin: cleanPin,
+          sessionToken: profile.session_token,
+          expiresAt: profile.session_expires_at ?? null,
+          authMode: 'pin',
         });
       } else {
         const { data, error: rpcErr } = await supabase.rpc('register_agency_by_phone', {
@@ -941,11 +1192,20 @@ const AgencyPhoneAuthView: React.FC<{
           throw new Error('تعذر إتمام التسجيل، يرجى المحاولة مرة أخرى.');
         }
 
-        const profile = data[0] as AgencyProfile;
+        const profile = data[0] as AgencyProfile & {
+          session_token?: string;
+          session_expires_at?: string | null;
+        };
+        if (!profile.session_token) {
+          throw new Error('تعذر إصدار جلسة آمنة للوكالة.');
+        }
+        setPin('');
         onAuthenticated(profile, {
           agencyId: profile.id,
           phone: profile.phone,
-          pin: cleanPin,
+          sessionToken: profile.session_token,
+          expiresAt: profile.session_expires_at ?? null,
+          authMode: 'pin',
         });
       }
     } catch (err) {
@@ -960,22 +1220,29 @@ const AgencyPhoneAuthView: React.FC<{
       <div className="max-w-lg mx-auto bg-[var(--karya-surface)] p-6 sm:p-8 rounded-xl border border-[var(--karya-border)] shadow-xs space-y-6">
         <div className="text-center space-y-1">
           <h2 className="text-2xl font-extrabold text-[var(--karya-primary)]">
-            {mode === 'login' ? 'دخول وكالات كراء السيارات' : 'انضم إلى شبكة وكالات Karya'}
+            {mode === 'register'
+              ? 'انضم إلى شبكة وكالات Karya'
+              : mode === 'otp'
+                ? 'دخول الوكالة برمز التحقق (OTP)'
+                : 'دخول وكالات كراء السيارات'}
           </h2>
           <p className="text-xs sm:text-sm text-[var(--karya-text-muted)]">
-            {mode === 'login'
-              ? 'ادخل برقم الهاتف والرمز السري لإدارة أسطولك والأسعار'
-              : 'سجّل وكالتك في خطوة واحدة بدون بريد إلكتروني أو حساب بنكي'}
+            {mode === 'register'
+              ? 'سجّل وكالتك في خطوة واحدة بدون بريد إلكتروني أو حساب بنكي'
+              : mode === 'otp'
+                ? 'جلسة آمنة ومشفّرة مؤقتة عبر رمز SMS دون حفظ أي كلمة سر في المتصفح'
+                : 'ادخل برقم الهاتف والرمز السري لإصدار جلسة مؤقتة آمنة'}
           </p>
         </div>
 
         {/* Mode switcher */}
-        <div className="grid grid-cols-2 gap-1 p-1 bg-[var(--karya-bg)] border border-[var(--karya-border)] rounded-xl">
+        <div className="grid grid-cols-3 gap-1 p-1 bg-[var(--karya-bg)] border border-[var(--karya-border)] rounded-xl">
           <button
             type="button"
             onClick={() => {
               setMode('login');
               setError(null);
+              setInfoMsg(null);
             }}
             className={`min-h-[40px] py-2 text-xs font-bold rounded-lg transition-colors ${
               mode === 'login'
@@ -983,13 +1250,30 @@ const AgencyPhoneAuthView: React.FC<{
                 : 'text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)]'
             }`}
           >
-            تسجيل الدخول
+            الهاتف + PIN
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('otp');
+              setError(null);
+              setInfoMsg(null);
+              setShowForgotPin(false);
+            }}
+            className={`min-h-[40px] py-2 text-xs font-bold rounded-lg transition-colors ${
+              mode === 'otp'
+                ? 'bg-[var(--karya-surface)] text-[var(--karya-primary)] shadow-xs'
+                : 'text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)]'
+            }`}
+          >
+            دخول برمز OTP
           </button>
           <button
             type="button"
             onClick={() => {
               setMode('register');
               setError(null);
+              setInfoMsg(null);
               setShowForgotPin(false);
             }}
             className={`min-h-[40px] py-2 text-xs font-bold rounded-lg transition-colors ${
@@ -998,13 +1282,19 @@ const AgencyPhoneAuthView: React.FC<{
                 : 'text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)]'
             }`}
           >
-            تسجيل وكالة جديدة
+            وكالة جديدة
           </button>
         </div>
 
         {error && (
           <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs sm:text-sm text-red-700">
             {error}
+          </div>
+        )}
+
+        {infoMsg && (
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs sm:text-sm text-emerald-800">
+            {infoMsg}
           </div>
         )}
 
@@ -1042,6 +1332,23 @@ const AgencyPhoneAuthView: React.FC<{
               />
             </div>
           </div>
+
+          {mode === 'otp' && otpSent && (
+            <div>
+              <label className="block text-xs font-semibold text-[var(--karya-text)] mb-1.5">
+                رمز التحقق (SMS OTP)
+              </label>
+              <input
+                type="text"
+                required
+                dir="ltr"
+                placeholder="123456"
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value)}
+                className="w-full min-h-[44px] rounded-lg border border-[var(--karya-border)] px-3.5 py-2.5 text-sm font-mono tracking-widest text-[var(--karya-text)] focus:border-[var(--karya-action)] focus:outline-none"
+              />
+            </div>
+          )}
 
           {mode === 'register' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1081,54 +1388,56 @@ const AgencyPhoneAuthView: React.FC<{
             </div>
           )}
 
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="block text-xs font-semibold text-[var(--karya-text)]">
-                الرمز السري (PIN)
-              </label>
-              {mode === 'login' && (
+          {mode !== 'otp' && (
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-semibold text-[var(--karya-text)]">
+                  الرمز السري (PIN)
+                </label>
+                {mode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowForgotPin((v) => !v)}
+                    className="text-xs font-semibold text-[var(--karya-action)] hover:underline"
+                  >
+                    نسيت الرمز السري؟
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-[var(--karya-text-muted)] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type={showPin ? 'text' : 'password'}
+                  required
+                  minLength={4}
+                  dir="ltr"
+                  placeholder="••••"
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value)}
+                  className="w-full min-h-[44px] rounded-lg border border-[var(--karya-border)] pr-9 pl-10 py-2.5 text-sm font-mono text-[var(--karya-text)] focus:border-[var(--karya-action)] focus:outline-none"
+                />
                 <button
                   type="button"
-                  onClick={() => setShowForgotPin((v) => !v)}
-                  className="text-xs font-semibold text-[var(--karya-action)] hover:underline"
+                  onClick={() => setShowPin((v) => !v)}
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)] p-1"
+                  aria-label={showPin ? 'إخفاء الرمز السري' : 'إظهار الرمز السري'}
                 >
-                  نسيت الرمز السري؟
+                  {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
+              </div>
+              {mode === 'login' && showForgotPin && (
+                <div className="mt-2.5 rounded-xl border border-[var(--karya-border)] bg-[var(--karya-action-soft)] p-3 text-xs text-[var(--karya-text)] space-y-1 leading-relaxed">
+                  <div className="font-bold text-[var(--karya-primary)] flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-[var(--karya-action)]" />
+                    <span>استرجاع حساب الوكالة برقم الهاتف</span>
+                  </div>
+                  <p>
+                    يمكنك تسجيل الدخول مباشرة عبر «دخول برمز OTP» أو التواصل مع إدارة المنصة لتزويدك برمز سري مؤقت ثم تغييره من الإعدادات.
+                  </p>
+                </div>
               )}
             </div>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-[var(--karya-text-muted)] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type={showPin ? 'text' : 'password'}
-                required
-                minLength={4}
-                dir="ltr"
-                placeholder="••••"
-                value={pin}
-                onChange={(e) => setPin(e.target.value)}
-                className="w-full min-h-[44px] rounded-lg border border-[var(--karya-border)] pr-9 pl-10 py-2.5 text-sm font-mono text-[var(--karya-text)] focus:border-[var(--karya-action)] focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPin((v) => !v)}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)] p-1"
-                aria-label={showPin ? 'إخفاء الرمز السري' : 'إظهار الرمز السري'}
-              >
-                {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-            {mode === 'login' && showForgotPin && (
-              <div className="mt-2.5 rounded-xl border border-[var(--karya-border)] bg-[var(--karya-action-soft)] p-3 text-xs text-[var(--karya-text)] space-y-1 leading-relaxed">
-                <div className="font-bold text-[var(--karya-primary)] flex items-center gap-1.5">
-                  <KeyRound className="w-3.5 h-3.5 text-[var(--karya-action)]" />
-                  <span>استرجاع حساب الوكالة برقم الهاتف</span>
-                </div>
-                <p>
-                  بما أن التسجيل يعتمد على رقم الهاتف دون بريد إلكتروني، تواصل مع إدارة المنصة عبر الرقم المسجل لتزويدك برمز سري مؤقت بعد التحقق من هويتك، ثم قم بتغييره من قسم «الإعدادات» فور دخولك.
-                </p>
-              </div>
-            )}
-          </div>
+          )}
 
           {mode === 'register' && (
             <label className="flex items-start gap-3 rounded-xl border border-[var(--karya-border)] bg-[var(--karya-action-soft)] p-3.5 cursor-pointer select-none">
@@ -1163,7 +1472,15 @@ const AgencyPhoneAuthView: React.FC<{
             className="w-full min-h-[46px] rounded-xl bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-65 text-white py-3 font-bold text-sm transition-colors flex items-center justify-center gap-2"
           >
             {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-            <span>{mode === 'login' ? 'تسجيل الدخول' : 'تسجيل الوكالة والدخول مباشرة'}</span>
+            <span>
+              {mode === 'otp'
+                ? otpSent
+                  ? 'تأكيد الرمز والدخول'
+                  : 'إرسال رمز التحقق SMS'
+                : mode === 'login'
+                  ? 'تسجيل الدخول'
+                  : 'تسجيل الوكالة والدخول مباشرة'}
+            </span>
           </button>
         </form>
 
@@ -1193,7 +1510,7 @@ const AgencyPhoneAuthView: React.FC<{
    2. FLEET MANAGER (CATALOG-ONLY PICKER + INLINE PRICE EDIT + DELETE)
    ============================================================================ */
 const AgencyFleetManager: React.FC<{
-  creds: StoredAgencySession;
+  creds: AgencySessionState;
   agency: AgencyProfile;
   catalog: CatalogCar[];
   cars: CarOffer[];
@@ -1310,10 +1627,16 @@ const AgencyFleetManager: React.FC<{
 
   const filteredCars = useMemo(() => {
     return cars.filter((car) => {
-      const isBooked = activeBookingByCarId.has(car.id);
+      const isBooked = activeBookingByCarId.has(car.id) || car.status === 'rented';
       if (fleetFilter === 'booked') return isBooked;
       if (fleetFilter === 'available') return car.status === 'available' && !isBooked;
-      if (fleetFilter === 'unavailable') return car.status === 'unavailable';
+      if (fleetFilter === 'unavailable') {
+        return (
+          car.status === 'unavailable' ||
+          car.status === 'inspection' ||
+          car.status === 'maintenance'
+        );
+      }
       return true;
     });
   }, [cars, fleetFilter, activeBookingByCarId]);
@@ -1366,7 +1689,8 @@ const AgencyFleetManager: React.FC<{
 
       const basePayload = {
         p_agency_id: creds.agencyId,
-        p_pin: creds.pin,
+        p_pin: null,
+        p_session_token: creds.sessionToken,
         p_catalog_id: isUuid ? selectedModel.id : null,
         p_brand: selectedModel.brand,
         p_model: selectedModel.model,
@@ -1389,7 +1713,13 @@ const AgencyFleetManager: React.FC<{
         error = retry.error;
       }
 
-      if (error) throw new Error(error.message);
+      if (error) {
+        void reportRpcError('AgencyPortal.agency_add_catalog_car', error, {
+          agency_id: creds.agencyId,
+          catalog_id: selectedModel.id,
+        });
+        throw new Error(error.message);
+      }
 
       setShowAddModal(false);
       setAddStep('select');
@@ -1410,7 +1740,8 @@ const AgencyFleetManager: React.FC<{
     const nextStatus = car.status === 'available' ? 'unavailable' : 'available';
     const { error } = await supabase.rpc('agency_update_car', {
       p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
+      p_pin: null,
+      p_session_token: creds.sessionToken,
       p_car_id: car.id,
       p_daily_price: null,
       p_status: nextStatus,
@@ -1435,7 +1766,8 @@ const AgencyFleetManager: React.FC<{
     setActionError(null);
     let { error } = await supabase.rpc('agency_update_car', {
       p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
+      p_pin: null,
+      p_session_token: creds.sessionToken,
       p_car_id: carId,
       p_daily_price: priceDraft,
       p_status: null,
@@ -1444,7 +1776,8 @@ const AgencyFleetManager: React.FC<{
     if (error && /p_deposit_amount|function .* does not exist/i.test(error.message)) {
       const retry = await supabase.rpc('agency_update_car', {
         p_agency_id: creds.agencyId,
-        p_pin: creds.pin,
+        p_pin: null,
+        p_session_token: creds.sessionToken,
         p_car_id: carId,
         p_daily_price: priceDraft,
         p_status: null,
@@ -1465,10 +1798,15 @@ const AgencyFleetManager: React.FC<{
     setActionError(null);
     const { error } = await supabase.rpc('agency_delete_car', {
       p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
+      p_pin: null,
+      p_session_token: creds.sessionToken,
       p_car_id: carId,
     });
     if (error) {
+      void reportRpcError('AgencyPortal.agency_delete_car', error, {
+        agency_id: creds.agencyId,
+        car_id: carId,
+      });
       setActionError(error.message);
     } else {
       setConfirmDeleteId(null);
@@ -1492,11 +1830,18 @@ const AgencyFleetManager: React.FC<{
     );
   }, [selectedModel, dailyPrice, agency.city, marketPool, settings]);
 
-  const bookedCount = activeBookingByCarId.size;
+  const bookedCount = cars.filter(
+    (c) => activeBookingByCarId.has(c.id) || c.status === 'rented',
+  ).length;
   const freeAvailableCount = cars.filter(
     (c) => c.status === 'available' && !activeBookingByCarId.has(c.id),
   ).length;
-  const unavailableCount = cars.filter((c) => c.status === 'unavailable').length;
+  const unavailableCount = cars.filter(
+    (c) =>
+      c.status === 'unavailable' ||
+      c.status === 'inspection' ||
+      c.status === 'maintenance',
+  ).length;
 
   return (
     <div className="space-y-4">
@@ -1635,29 +1980,43 @@ const AgencyFleetManager: React.FC<{
                       </h3>
                       <span
                         className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-extrabold border shrink-0 ${
-                          activeBooking
+                          car.status === 'rented' || activeBooking
                             ? 'bg-amber-50 border-amber-200 text-amber-800'
                             : car.status === 'available'
                               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                              : 'bg-slate-100 border-slate-200 text-[var(--karya-text-muted)]'
+                              : car.status === 'inspection'
+                                ? 'bg-sky-50 border-sky-200 text-sky-800'
+                                : car.status === 'maintenance'
+                                  ? 'bg-red-50 border-red-200 text-red-700'
+                                  : 'bg-slate-100 border-slate-200 text-[var(--karya-text-muted)]'
                         }`}
                       >
                         <span
                           className={`w-1.5 h-1.5 rounded-full ${
-                            activeBooking
+                            car.status === 'rented' || activeBooking
                               ? 'bg-amber-500'
                               : car.status === 'available'
                                 ? 'bg-emerald-600'
-                                : 'bg-slate-400'
+                                : car.status === 'inspection'
+                                  ? 'bg-sky-600'
+                                  : car.status === 'maintenance'
+                                    ? 'bg-red-500'
+                                    : 'bg-slate-400'
                           }`}
                           aria-hidden="true"
                         />
                         <span>
-                          {activeBooking
-                            ? 'محجوزة حالياً'
-                            : car.status === 'available'
-                              ? 'متاحة الآن'
-                              : 'غير متاحة'}
+                          {car.status === 'rented'
+                            ? 'مؤجّرة حالياً'
+                            : activeBooking
+                              ? 'محجوزة حالياً'
+                              : car.status === 'available'
+                                ? 'متاحة الآن'
+                                : car.status === 'inspection'
+                                  ? 'قيد الفحص'
+                                  : car.status === 'maintenance'
+                                    ? 'في الصيانة'
+                                    : 'غير متاحة'}
                         </span>
                       </span>
                     </div>
@@ -1801,15 +2160,20 @@ const AgencyFleetManager: React.FC<{
                   <div className="space-y-2 pt-2 border-t border-[var(--karya-border)]">
                     <button
                       type="button"
-                      disabled={isBusy}
+                      disabled={isBusy || car.status === 'rented'}
                       onClick={() => toggleStatus(car)}
-                      className={`w-full min-h-[40px] rounded-lg py-2 px-3 text-xs font-bold flex items-center justify-center gap-1.5 border transition-colors ${
+                      className={`w-full min-h-[40px] rounded-lg py-2 px-3 text-xs font-bold flex items-center justify-center gap-1.5 border transition-colors disabled:opacity-60 ${
                         car.status === 'available'
                           ? 'bg-[var(--karya-surface-muted)] border-[var(--karya-border)] text-[var(--karya-text)] hover:bg-[var(--karya-bg)]'
                           : 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
                       }`}
                     >
-                      {car.status === 'available' ? (
+                      {car.status === 'rented' ? (
+                        <>
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>مؤجّرة — تتغير عبر إغلاق الكراء</span>
+                        </>
+                      ) : car.status === 'available' ? (
                         <>
                           <EyeOff className="w-3.5 h-3.5" />
                           <span>إيقاف إتاحة السيارة</span>
@@ -2369,7 +2733,7 @@ const AgencyFleetManager: React.FC<{
    3. BOOKINGS MANAGER (CLOUD SYNCED BY PHONE + PIN)
    ============================================================================ */
 const AgencyBookingsManager: React.FC<{
-  creds: StoredAgencySession;
+  creds: AgencySessionState;
   bookings: AgencyBookingRecord[];
   settings: PlatformSettings;
   onRefresh: () => void;
@@ -2386,6 +2750,9 @@ const AgencyBookingsManager: React.FC<{
   const [odometerKm, setOdometerKm] = useState('');
   const [fuelLevel, setFuelLevel] = useState<'1/4' | '1/2' | '3/4' | '4/4'>('4/4');
   const [checklistNotes, setChecklistNotes] = useState('');
+  const [nextVehicleStatus, setNextVehicleStatus] = useState<CarReturnStatus>('inspection');
+  const [damageFlag, setDamageFlag] = useState(false);
+  const [handoverModalErr, setHandoverModalErr] = useState<string | null>(null);
 
   const minLicenseLabel =
     settings.min_license_years === 2
@@ -2450,13 +2817,19 @@ const AgencyBookingsManager: React.FC<{
     setActionErr(null);
     const { error } = await supabase.rpc('agency_respond_precheck', {
       p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
+      p_pin: null,
+      p_session_token: creds.sessionToken,
       p_booking_id: bookingId,
       p_ack_status: ackStatus,
       p_note: ackStatus === 'unavailable' ? 'الوكالة أبلغت عن عدم توفر السيارة' : null,
     });
     setBusyId(null);
     if (error) {
+      void reportRpcError('AgencyPortal.agency_respond_precheck', error, {
+        agency_id: creds.agencyId,
+        booking_id: bookingId,
+        ack_status: ackStatus,
+      });
       setActionErr(error.message);
       return;
     }
@@ -2472,12 +2845,17 @@ const AgencyBookingsManager: React.FC<{
     setActionErr(null);
     const { error } = await supabase.rpc(rpcName, {
       p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
+      p_pin: null,
+      p_session_token: creds.sessionToken,
       p_booking_id: bookingId,
       ...(extraParams || {}),
     });
     setBusyId(null);
     if (error) {
+      void reportRpcError(`AgencyPortal.${rpcName}`, error, {
+        agency_id: creds.agencyId,
+        booking_id: bookingId,
+      });
       setActionErr(error.message);
       return false;
     }
@@ -2492,6 +2870,9 @@ const AgencyBookingsManager: React.FC<{
       (existing?.fuelLevel as '1/4' | '1/2' | '3/4' | '4/4' | undefined) || '4/4',
     );
     setChecklistNotes(existing?.notes || '');
+    setNextVehicleStatus('inspection');
+    setDamageFlag(false);
+    setHandoverModalErr(null);
     setHandoverModal({ booking, mode });
   };
 
@@ -2509,38 +2890,65 @@ const AgencyBookingsManager: React.FC<{
     };
 
     const { booking, mode } = handoverModal;
+    setHandoverModalErr(null);
+
+    if (mode === 'return') {
+      const returnValidation = validateCarReturnStatus(nextVehicleStatus, damageFlag, false);
+      if (!returnValidation.valid) {
+        setHandoverModalErr(returnValidation.error || 'حالة السيارة غير صالحة مع خيار الأضرار.');
+        return;
+      }
+    }
+
     setBusyId(booking.id);
     setActionErr(null);
 
     if (mode === 'deliver') {
       let { error } = await supabase.rpc('agency_confirm_car_delivery', {
         p_agency_id: creds.agencyId,
-        p_pin: creds.pin,
+        p_pin: null,
+        p_session_token: creds.sessionToken,
         p_booking_id: booking.id,
         p_checklist: checklist,
       });
       if (error && /p_checklist|function .* does not exist/i.test(error.message)) {
         const retry = await supabase.rpc('agency_confirm_car_delivery', {
           p_agency_id: creds.agencyId,
-          p_pin: creds.pin,
+          p_pin: null,
+          p_session_token: creds.sessionToken,
           p_booking_id: booking.id,
         });
         error = retry.error;
       }
       setBusyId(null);
       if (error) {
+        void reportRpcError('AgencyPortal.agency_confirm_car_delivery', error, {
+          agency_id: creds.agencyId,
+          booking_id: booking.id,
+        });
+        setHandoverModalErr(error.message);
         setActionErr(error.message);
         return;
       }
     } else {
-      const { error } = await supabase.rpc('agency_confirm_car_return', {
+      const { error } = await supabase.rpc('agency_close_rental', {
         p_agency_id: creds.agencyId,
-        p_pin: creds.pin,
+        p_pin: null,
+        p_session_token: creds.sessionToken,
         p_booking_id: booking.id,
-        p_checklist: checklist,
+        p_next_vehicle_status: nextVehicleStatus,
+        p_return_checklist: checklist,
+        p_damage_flag: damageFlag,
       });
       setBusyId(null);
       if (error) {
+        void reportRpcError('AgencyPortal.agency_close_rental', error, {
+          agency_id: creds.agencyId,
+          booking_id: booking.id,
+          next_vehicle_status: nextVehicleStatus,
+          damage_flag: damageFlag,
+        });
+        setHandoverModalErr(error.message);
         setActionErr(error.message);
         return;
       }
@@ -2562,13 +2970,19 @@ const AgencyBookingsManager: React.FC<{
         : 'تغيب العميل عن موعد استلام السيارة';
     const { error } = await supabase.rpc('agency_report_customer_issue', {
       p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
+      p_pin: null,
+      p_session_token: creds.sessionToken,
       p_booking_id: bookingId,
       p_issue_type: issueType,
       p_note: note,
     });
     setBusyId(null);
     if (error) {
+      void reportRpcError('AgencyPortal.agency_report_customer_issue', error, {
+        agency_id: creds.agencyId,
+        booking_id: bookingId,
+        issue_type: issueType,
+      });
       setActionErr(error.message);
       return;
     }
@@ -3075,6 +3489,74 @@ const AgencyBookingsManager: React.FC<{
                   className="w-full rounded-lg border border-[var(--karya-border)] px-3 py-2 text-xs text-[var(--karya-text)] focus:border-[var(--karya-action)] focus:outline-none"
                 />
               </div>
+
+              {handoverModal.mode === 'return' && (
+                <div className="space-y-3 rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={damageFlag}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setDamageFlag(checked);
+                        setHandoverModalErr(null);
+                        if (checked && nextVehicleStatus === 'available') {
+                          setNextVehicleStatus('maintenance');
+                        }
+                      }}
+                      className="mt-0.5 h-4 w-4 rounded border-[var(--karya-border)] text-red-600 focus:ring-red-500"
+                    />
+                    <span className="text-xs font-bold text-[var(--karya-primary)]">
+                      تسجيل وجود أضرار أو ملاحظات تقنية بالسيارة (damage_flag)
+                      <span className="block text-[11px] font-normal text-[var(--karya-text-muted)] mt-0.5">
+                        يمنع جعل السيارة متاحة (available) مباشرة عند تفعيل هذا الخيار.
+                      </span>
+                    </span>
+                  </label>
+
+                  <div>
+                    <span className="block text-xs font-bold text-[var(--karya-primary)] mb-1.5">
+                      حالة السيارة بعد الإغلاق (إلزامي)
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          { value: 'inspection', label: 'قيد الفحص (inspection)' },
+                          { value: 'available', label: 'متاحة للحجز (available)' },
+                          { value: 'maintenance', label: 'صيانة (maintenance)' },
+                          { value: 'unavailable', label: 'غير متاحة (unavailable)' },
+                        ] as const
+                      ).map((opt) => {
+                        const disabledOpt = damageFlag && opt.value === 'available';
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            disabled={disabledOpt}
+                            onClick={() => {
+                              setNextVehicleStatus(opt.value);
+                              setHandoverModalErr(null);
+                            }}
+                            className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-xs font-bold text-right transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+                              nextVehicleStatus === opt.value
+                                ? 'border-[var(--karya-action)] bg-[var(--karya-action-soft)] text-[var(--karya-primary)]'
+                                : 'border-[var(--karya-border)] bg-white text-[var(--karya-text-muted)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {handoverModalErr && (
+                <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs font-bold text-red-700">
+                  {handoverModalErr}
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--karya-border)]">
@@ -3111,12 +3593,12 @@ const AgencyBookingsManager: React.FC<{
    4. AGENCY PROFILE SETTINGS + DELETE AGENCY ACCOUNT (NO BANK FIELDS)
    ============================================================================ */
 const AgencyProfileSettings: React.FC<{
-  creds: StoredAgencySession;
+  creds: AgencySessionState;
   agency: AgencyProfile;
-  onSaved: (updated: AgencyProfile, updatedPhone: string) => void;
-  onPinChanged: (nextPin: string) => void;
+  onSaved: (updated: AgencyProfile, updatedPhone: string) => Promise<void> | void;
+  onSessionRefreshed: (nextCreds: AgencySessionState) => Promise<void> | void;
   onDeleted: () => void;
-}> = ({ creds, agency, onSaved, onPinChanged, onDeleted }) => {
+}> = ({ creds, agency, onSaved, onSessionRefreshed, onDeleted }) => {
   const [name, setName] = useState(agency.name);
   const [phone, setPhone] = useState(agency.phone);
   const [city, setCity] = useState(agency.city);
@@ -3136,6 +3618,12 @@ const AgencyProfileSettings: React.FC<{
   const [changingPin, setChangingPin] = useState(false);
   const [pinSavedMsg, setPinSavedMsg] = useState<string | null>(null);
   const [pinErrMsg, setPinErrMsg] = useState<string | null>(null);
+
+  const [otpLinkSent, setOtpLinkSent] = useState(false);
+  const [otpLinkCode, setOtpLinkCode] = useState('');
+  const [linkingOtp, setLinkingOtp] = useState(false);
+  const [linkMsg, setLinkMsg] = useState<string | null>(null);
+  const [linkErr, setLinkErr] = useState<string | null>(null);
 
   const [showDeleteBox, setShowDeleteBox] = useState(false);
   const [deletePin, setDeletePin] = useState('');
@@ -3170,7 +3658,8 @@ const AgencyProfileSettings: React.FC<{
     try {
       const basePayload = {
         p_agency_id: creds.agencyId,
-        p_pin: creds.pin,
+        p_pin: null,
+        p_session_token: creds.sessionToken,
         p_name: name.trim(),
         p_phone: phone.trim(),
         p_city: city,
@@ -3188,17 +3677,64 @@ const AgencyProfileSettings: React.FC<{
         error = retry.error;
       }
 
-      if (error) throw new Error(error.message);
+      if (error) {
+        void reportRpcError('AgencyPortal.agency_update_profile', error, {
+          agency_id: creds.agencyId,
+          city,
+        });
+        throw new Error(error.message);
+      }
 
       if (Array.isArray(data) && data[0]) {
         const updated = data[0] as AgencyProfile;
         setSavedMsg('تم تحديث بيانات الوكالة ومزامنتها مع السحابة بنجاح.');
-        onSaved(updated, updated.phone);
+        await onSaved(updated, updated.phone);
       }
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : 'تعذر حفظ التغييرات.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleLinkOtpOwner = async () => {
+    setLinkErr(null);
+    setLinkMsg(null);
+    const e164Phone = formatMoroccanE164(agency.phone);
+    setLinkingOtp(true);
+    try {
+      if (!otpLinkSent) {
+        const { error } = await supabase.auth.signInWithOtp({ phone: e164Phone });
+        if (error) throw new Error(error.message || 'تعذر إرسال رمز OTP.');
+        setOtpLinkSent(true);
+        setLinkMsg(`تم إرسال رمز التأكيد إلى ${e164Phone}. أدخله لإكمال ربط الحساب.`);
+      } else {
+        const cleanCode = otpLinkCode.trim();
+        if (!cleanCode) {
+          setLinkErr('يرجى إدخال رمز التحقق.');
+          return;
+        }
+        const { error: verifyErr } = await supabase.auth.verifyOtp({
+          phone: e164Phone,
+          token: cleanCode,
+          type: 'sms',
+        });
+        if (verifyErr) throw new Error(verifyErr.message || 'رمز التحقق غير صحيح.');
+
+        const { error: linkRpcErr } = await supabase.rpc('agency_link_auth_owner', {
+          p_agency_id: creds.agencyId,
+          p_session_token: creds.sessionToken,
+        });
+        if (linkRpcErr) throw new Error(linkRpcErr.message);
+
+        setOtpLinkCode('');
+        setOtpLinkSent(false);
+        setLinkMsg('تم ربط الوكالة بحساب التحقق (OTP) بنجاح. يمكنك الآن الدخول عبر OTP مستقبلاً.');
+      }
+    } catch (err) {
+      setLinkErr(err instanceof Error ? err.message : 'تعذر ربط الحساب.');
+    } finally {
+      setLinkingOtp(false);
     }
   };
 
@@ -3216,10 +3752,17 @@ const AgencyProfileSettings: React.FC<{
       const { error } = await supabase.rpc('agency_delete_account', {
         p_agency_id: creds.agencyId,
         p_pin: deletePin.trim(),
+        p_session_token: creds.sessionToken,
       });
 
-      if (error) throw new Error(error.message);
+      if (error) {
+        void reportRpcError('AgencyPortal.agency_delete_account', error, {
+          agency_id: creds.agencyId,
+        });
+        throw new Error(error.message);
+      }
 
+      setDeletePin('');
       onDeleted();
     } catch (err) {
       setDeleteErr(err instanceof Error ? err.message : 'تعذر حذف الوكالة.');
@@ -3256,15 +3799,39 @@ const AgencyProfileSettings: React.FC<{
         p_agency_id: creds.agencyId,
         p_current_pin: cleanCurrent,
         p_new_pin: cleanNew,
+        p_session_token: creds.sessionToken,
       });
 
-      if (error) throw new Error(error.message);
+      if (error) {
+        void reportRpcError('AgencyPortal.agency_change_pin', error, {
+          agency_id: creds.agencyId,
+        });
+        throw new Error(error.message);
+      }
 
-      onPinChanged(cleanNew);
+      // agency_change_pin revokes old sessions; immediately obtain a new session_token in memory
+      const { data: loginData } = await supabase.rpc('login_agency_by_phone', {
+        p_phone: agency.phone,
+        p_pin: cleanNew,
+      });
+      if (Array.isArray(loginData) && loginData[0]?.session_token) {
+        const nextRow = loginData[0] as AgencyProfile & {
+          session_token: string;
+          session_expires_at?: string | null;
+        };
+        await onSessionRefreshed({
+          agencyId: creds.agencyId,
+          phone: nextRow.phone || creds.phone,
+          sessionToken: nextRow.session_token,
+          expiresAt: nextRow.session_expires_at ?? null,
+          authMode: creds.authMode,
+        });
+      }
+
       setCurrentPin('');
       setNewPin('');
       setConfirmNewPin('');
-      setPinSavedMsg('تم تغيير الرمز السري وتحديث الجلسة بنجاح.');
+      setPinSavedMsg('تم تغيير الرمز السري وإصدار جلسة جديدة آمنة بنجاح.');
     } catch (err) {
       setPinErrMsg(err instanceof Error ? err.message : 'تعذر تغيير الرمز السري.');
     } finally {
@@ -3450,6 +4017,53 @@ const AgencyProfileSettings: React.FC<{
           <span>تحديث الرمز السري</span>
         </button>
       </form>
+
+      {/* Link Agency to Supabase Auth OTP */}
+      <div className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs p-6 space-y-3">
+        <div className="flex items-start gap-2.5">
+          <ShieldCheck className="w-5 h-5 text-[var(--karya-action)] shrink-0 mt-0.5" />
+          <div>
+            <h3 className="font-bold text-[var(--karya-primary)] text-base">
+              ربط الدخول السريع برمز الهاتف (OTP)
+            </h3>
+            <p className="text-xs text-[var(--karya-text-muted)] mt-0.5 leading-relaxed">
+              اربط ملكية وكالتك برقم هاتفك عبر رمز التحقق لتسجيل الدخول مستقبلاً بجلسة موثوقة دون الاعتماد على الرمز السري فقط.
+            </p>
+          </div>
+        </div>
+
+        {otpLinkSent && (
+          <input
+            type="text"
+            dir="ltr"
+            placeholder="أدخل رمز التحقق (OTP)"
+            value={otpLinkCode}
+            onChange={(e) => setOtpLinkCode(e.target.value)}
+            className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] px-3.5 py-2 text-sm font-mono focus:border-[var(--karya-action)] focus:outline-none"
+          />
+        )}
+
+        {linkErr && (
+          <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2 text-xs text-red-700">
+            {linkErr}
+          </div>
+        )}
+        {linkMsg && (
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs text-emerald-800">
+            {linkMsg}
+          </div>
+        )}
+
+        <button
+          type="button"
+          disabled={linkingOtp}
+          onClick={handleLinkOtpOwner}
+          className="min-h-[42px] rounded-xl border border-[var(--karya-action)] bg-[var(--karya-action-soft)] hover:bg-[var(--karya-action)]/15 disabled:opacity-60 text-[var(--karya-primary)] px-4 py-2 text-xs font-extrabold inline-flex items-center gap-2 transition-colors"
+        >
+          {linkingOtp && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+          <span>{otpLinkSent ? 'تأكيد رمز OTP وربط الحساب' : 'إرسال رمز التحقق للربط'}</span>
+        </button>
+      </div>
 
       {/* Danger Zone: Delete Agency */}
       <div className="bg-[var(--karya-surface)] rounded-xl border border-red-200/90 p-6 space-y-3">

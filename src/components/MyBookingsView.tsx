@@ -20,6 +20,10 @@ import {
   Gauge,
   Star,
   AlertTriangle,
+  KeyRound,
+  LogOut,
+  Mail,
+  RefreshCw,
 } from 'lucide-react';
 import { supabase, formatDH, getCityLabelAr } from '../lib/supabase';
 import {
@@ -28,7 +32,12 @@ import {
   getBookingStatusLabelAr,
   getCachedPlatformSettings,
   getDepositTierInfo,
+  mapServerBookingRowToCreatedBooking,
+  mergeCustomerBookingsByPriority,
+  normalizeMoroccanPhoneToE164,
+  reportRpcError,
 } from '../lib/bookingPolicy';
+import { useRealtimeTableSync } from '../lib/useRealtimeSync';
 import { CarImage } from './CarImage';
 import type {
   BookingStatus,
@@ -280,11 +289,28 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
 }) => {
   const [accountBookings, setAccountBookings] = useState<CreatedBooking[]>([]);
   const [lookupBookings, setLookupBookings] = useState<CreatedBooking[]>([]);
+  const [authUser, setAuthUser] = useState<{
+    id: string;
+    phone?: string | null;
+    email?: string | null;
+  } | null>(null);
+  const [serverSyncing, setServerSyncing] = useState(false);
+
+  // Supabase Auth OTP Identity Recovery (Phone SMS or Email)
+  const [otpChannel, setOtpChannel] = useState<'phone' | 'email'>('phone');
+  const [otpIdentifier, setOtpIdentifier] = useState('');
+  const [otpNormalizedTarget, setOtpNormalizedTarget] = useState<string | null>(null);
+  const [otpStep, setOtpStep] = useState<'input' | 'verify'>('input');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [otpFeedback, setOtpFeedback] = useState<string | null>(null);
 
   const [trackCode, setTrackCode] = useState('');
   const [trackPhone, setTrackPhone] = useState('');
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
+  const refreshedGuestCodesRef = React.useRef<Set<string>>(new Set());
 
   const [refundTarget, setRefundTarget] = useState<CreatedBooking | null>(null);
   const [refundPhone, setRefundPhone] = useState('');
@@ -293,6 +319,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   const [refundSubmitting, setRefundSubmitting] = useState(false);
   const [refundFeedback, setRefundFeedback] = useState<string | null>(null);
   const [refundError, setRefundError] = useState<string | null>(null);
+  const refundIdempotencyKeyRef = React.useRef<{ bookingId: string; key: string } | null>(null);
 
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(() =>
     getCachedPlatformSettings(),
@@ -326,68 +353,80 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   const [complaintError, setComplaintError] = useState<string | null>(null);
   const [complaintFeedback, setComplaintFeedback] = useState<string | null>(null);
 
+  const loadAuthenticatedCustomerBookings = React.useCallback(
+    async (attemptClaim = false): Promise<CreatedBooking[]> => {
+      setServerSyncing(true);
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+
+        if (!session?.user) {
+          setAuthUser(null);
+          setAccountBookings([]);
+          return [];
+        }
+
+        setAuthUser({
+          id: session.user.id,
+          phone: session.user.phone,
+          email: session.user.email,
+        });
+
+        if (attemptClaim) {
+          try {
+            await supabase.rpc('claim_customer_bookings');
+          } catch {
+            // Keep loading even if claim RPC returns zero or unavailable
+          }
+        }
+
+        const { data, error } = await supabase
+          .from('bookings')
+          .select('*, agencies(name), agency_cars(brand, model, primary_image_url, city), agency_reviews(id)')
+          .order('created_at', { ascending: false });
+
+        if (!error && Array.isArray(data)) {
+          const mapped = data.map((row: Record<string, any>) =>
+            mapServerBookingRowToCreatedBooking(row),
+          );
+          setAccountBookings(mapped);
+          return mapped;
+        }
+        return [];
+      } catch {
+        return [];
+      } finally {
+        setServerSyncing(false);
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     let active = true;
     fetchPlatformSettings().then((s) => {
       if (active) setPlatformSettings(s);
     });
 
-    const loadAuthenticatedCustomerBookings = async () => {
-      try {
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-        if (!session?.user) return;
+    const syncAll = async () => {
+      // 1) Primary source: authenticated server session -> bookings table
+      const serverList = await loadAuthenticatedCustomerBookings(false);
+      const serverCodes = new Set(serverList.map((b) => b.booking_code));
 
-        const { data, error } = await supabase
-          .from('bookings')
-          .select('*, agencies(name), agency_cars(brand, model, primary_image_url, city)')
-          .order('created_at', { ascending: false });
-
-        if (!error && Array.isArray(data) && active) {
-          setAccountBookings(
-            data.map((row: Record<string, any>) => ({
-              booking_id: String(row.id),
-              booking_code: String(row.booking_code),
-              car_label: `${row.agency_cars?.brand || ''} ${row.agency_cars?.model || ''}`.trim(),
-              car_image: String(row.agency_cars?.primary_image_url || ''),
-              agency_id: row.agency_id ? String(row.agency_id) : undefined,
-              agency_car_id: row.agency_car_id ? String(row.agency_car_id) : undefined,
-              agency_name: String(row.agencies?.name || ''),
-              city: String(row.agency_cars?.city || ''),
-              pickup_location: row.pickup_location ?? undefined,
-              days: Number(row.days),
-              daily_price: Number(row.daily_price),
-              deposit_amount: Number(row.deposit_amount ?? 0),
-              min_license_years_required: row.min_license_years_required
-                ? Number(row.min_license_years_required)
-                : 2,
-              rental_terms_snapshot: row.rental_terms_snapshot ?? null,
-              total_amount: Number(row.total_amount),
-              commission_amount: Number(row.commission_amount),
-              agency_payout_amount: Number(row.agency_payout_amount),
-              delivery_at: String(row.delivery_at),
-              status: row.status,
-              agency_ack_status: row.agency_ack_status ?? 'pending',
-              dispute_flag: row.dispute_flag ?? null,
-              refund_allowed_by_admin: Boolean(row.refund_allowed_by_admin),
-              delivery_checklist: row.delivery_checklist ?? null,
-              return_checklist: row.return_checklist ?? null,
-              is_demo: false,
-            })),
-          );
-        }
-      } catch {
-        // Ignore if not signed in
-      }
-    };
-
-    const refreshRecentDeviceBookings = async () => {
-      const toRefresh = recentBookings.filter((b) => !b.is_demo && b.customer_phone);
+      // 2) Secondary source: guest recovery via get_customer_booking_by_phone (only for unlinked in-memory bookings not already loaded from server)
+      const toRefresh = recentBookings.filter(
+        (b) =>
+          !b.is_demo &&
+          Boolean(b.customer_phone) &&
+          !serverCodes.has(b.booking_code) &&
+          !refreshedGuestCodesRef.current.has(b.booking_code),
+      );
       if (toRefresh.length === 0) return;
 
       const refreshed: CreatedBooking[] = [];
       for (const item of toRefresh) {
+        refreshedGuestCodesRef.current.add(item.booking_code);
         try {
           const { data, error } = await supabase.rpc('get_customer_booking_by_phone', {
             p_booking_code: item.booking_code,
@@ -428,12 +467,209 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
       }
     };
 
-    loadAuthenticatedCustomerBookings();
-    refreshRecentDeviceBookings();
+    syncAll();
+
+    const { data: listener } = supabase.auth.onAuthStateChange((event) => {
+      if (!active) return;
+      if (event === 'SIGNED_IN') {
+        loadAuthenticatedCustomerBookings(true);
+      } else if (event === 'SIGNED_OUT') {
+        setAuthUser(null);
+        setAccountBookings([]);
+      } else {
+        loadAuthenticatedCustomerBookings(false);
+      }
+    });
+
     return () => {
       active = false;
+      listener.subscription.unsubscribe();
     };
-  }, [recentBookings]);
+  }, [recentBookings, loadAuthenticatedCustomerBookings]);
+
+  const refreshAllCustomerBookings = React.useCallback(async () => {
+    const serverList = await loadAuthenticatedCustomerBookings(false);
+    const serverCodes = new Set(serverList.map((b) => b.booking_code));
+    const guestsToRefresh = [...lookupBookings, ...recentBookings].filter(
+      (b, idx, arr) =>
+        !b.is_demo &&
+        Boolean(b.customer_phone) &&
+        !serverCodes.has(b.booking_code) &&
+        arr.findIndex((x) => x.booking_code === b.booking_code) === idx,
+    );
+    if (guestsToRefresh.length === 0) return;
+
+    const refreshed: CreatedBooking[] = [];
+    for (const item of guestsToRefresh) {
+      try {
+        const { data, error } = await supabase.rpc('get_customer_booking_by_phone', {
+          p_booking_code: item.booking_code,
+          p_customer_phone: item.customer_phone,
+        });
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const r = data[0];
+          refreshed.push({
+            ...item,
+            booking_id: String(r.booking_id),
+            car_image: item.car_image || String(r.car_image || ''),
+            agency_id: r.agency_id ? String(r.agency_id) : item.agency_id,
+            deposit_amount: Number(r.deposit_amount ?? item.deposit_amount ?? 0),
+            min_license_years_required: Number(
+              r.min_license_years_required ?? item.min_license_years_required ?? 2,
+            ),
+            rental_terms_snapshot: r.rental_terms_snapshot ?? item.rental_terms_snapshot ?? null,
+            has_review: Boolean(r.has_review ?? item.has_review),
+            status: r.status,
+            agency_ack_status: r.agency_ack_status ?? 'pending',
+            dispute_flag: r.dispute_flag ?? null,
+            refund_allowed_by_admin: Boolean(r.refund_allowed_by_admin),
+          });
+        }
+      } catch {
+        // Ignore single refresh failure
+      }
+    }
+
+    if (refreshed.length > 0) {
+      setLookupBookings((prev) => {
+        const nextMap = new Map(prev.map((x) => [x.booking_code, x]));
+        for (const r of refreshed) {
+          nextMap.set(r.booking_code, r);
+        }
+        return Array.from(nextMap.values());
+      });
+    }
+  }, [loadAuthenticatedCustomerBookings, lookupBookings, recentBookings]);
+
+  useRealtimeTableSync({
+    enabled: Boolean(authUser?.id || lookupBookings.length > 0 || recentBookings.some((b) => !b.is_demo)),
+    channelName: `customer-bookings-${authUser?.id || 'guest'}`,
+    targets: authUser?.id
+      ? [{ table: 'bookings', filter: `customer_user_id=eq.${authUser.id}` }]
+      : [],
+    onSync: refreshAllCustomerBookings,
+  });
+
+  const handleSendOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOtpError(null);
+    setOtpFeedback(null);
+
+    let target: string | null = null;
+    if (otpChannel === 'phone') {
+      target = normalizeMoroccanPhoneToE164(otpIdentifier);
+      if (!target) {
+        setOtpError('يرجى إدخال رقم هاتف مغربي صحيح (مثال: 0661223344 أو +212661223344).');
+        return;
+      }
+    } else {
+      const cleanEmail = otpIdentifier.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        setOtpError('يرجى إدخال بريد إلكتروني صحيح.');
+        return;
+      }
+      target = cleanEmail;
+    }
+
+    setOtpBusy(true);
+    try {
+      const { error } =
+        otpChannel === 'phone'
+          ? await supabase.auth.signInWithOtp({ phone: target })
+          : await supabase.auth.signInWithOtp({ email: target });
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      setOtpNormalizedTarget(target);
+      setOtpStep('verify');
+      setOtpCode('');
+      setOtpFeedback(
+        otpChannel === 'phone'
+          ? `تم إرسال رمز التحقق عبر رسالة SMS إلى ${target}.`
+          : `تم إرسال رمز التحقق إلى البريد ${target}.`,
+      );
+    } catch (err) {
+      setOtpError(
+        err instanceof Error
+          ? err.message
+          : 'تعذر إرسال رمز التحقق حالياً، يرجى التأكد من البيانات والمحاولة مرة أخرى.',
+      );
+    } finally {
+      setOtpBusy(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOtpError(null);
+    setOtpFeedback(null);
+
+    if (!otpNormalizedTarget || otpCode.trim().length < 4) {
+      setOtpError('يرجى إدخال رمز التحقق المرسل إليك.');
+      return;
+    }
+
+    setOtpBusy(true);
+    try {
+      const { data, error } =
+        otpChannel === 'phone'
+          ? await supabase.auth.verifyOtp({
+              phone: otpNormalizedTarget,
+              token: otpCode.trim(),
+              type: 'sms',
+            })
+          : await supabase.auth.verifyOtp({
+              email: otpNormalizedTarget,
+              token: otpCode.trim(),
+              type: 'email',
+            });
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      if (!data.session?.user) {
+        throw new Error('لم يتم تفعيل جلسة التحقق، يرجى المحاولة مرة أخرى.');
+      }
+
+      const { data: claimedCount, error: claimErr } = await supabase.rpc('claim_customer_bookings');
+      if (claimErr) {
+        void reportRpcError('MyBookingsView.claim_customer_bookings', claimErr, {
+          channel: otpChannel,
+        });
+        throw new Error(claimErr.message);
+      }
+
+      await loadAuthenticatedCustomerBookings(false);
+      setOtpStep('input');
+      setOtpCode('');
+      setOtpIdentifier('');
+      setOtpNormalizedTarget(null);
+      setOtpFeedback(
+        typeof claimedCount === 'number' && claimedCount > 0
+          ? `تم تأكيد هويتك واستعادة/ربط ${claimedCount} حجز(ات) بحسابك بنجاح.`
+          : 'تم تأكيد هويتك وتحديث قائمة حجوزاتك من الخادم.',
+      );
+    } catch (err) {
+      setOtpError(
+        err instanceof Error
+          ? err.message
+          : 'رمز التحقق غير صحيح أو منتهي الصلاحية.',
+      );
+    } finally {
+      setOtpBusy(false);
+    }
+  };
+
+  const handleSignOutCustomer = async () => {
+    setOtpError(null);
+    setOtpFeedback(null);
+    await supabase.auth.signOut();
+    setAuthUser(null);
+    setAccountBookings([]);
+  };
 
   const handleLookupByPhone = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -451,7 +687,15 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         p_customer_phone: trackPhone.trim(),
       });
 
-      if (!error && Array.isArray(data) && data.length > 0) {
+      if (error) {
+        void reportRpcError('MyBookingsView.get_customer_booking_by_phone', error, {
+          booking_code: trackCode.trim().toUpperCase(),
+        });
+        setLookupError(error.message || 'تعذر البحث عن الحجز حالياً.');
+        return;
+      }
+
+      if (Array.isArray(data) && data.length > 0) {
         const r = data[0];
         const found: CreatedBooking = {
           booking_id: String(r.booking_id),
@@ -492,11 +736,15 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
     }
   };
 
-  const mergedMap = new Map<string, CreatedBooking>();
-  for (const b of recentBookings) mergedMap.set(b.booking_code, b);
-  for (const b of accountBookings) mergedMap.set(b.booking_code, b);
-  for (const b of lookupBookings) mergedMap.set(b.booking_code, b);
-  const displayedBookings = Array.from(mergedMap.values());
+  // Priority order:
+  // 1) Authenticated server bookings (auth session -> bookings)
+  // 2) Secondary guest lookup (get_customer_booking_by_phone)
+  // 3) localStorage display cache only
+  const displayedBookings = mergeCustomerBookingsByPriority({
+    serverBookings: accountBookings,
+    lookupBookings,
+    cachedBookings: recentBookings,
+  });
 
   const openRefundForBooking = (booking: CreatedBooking) => {
     setRefundTarget(booking);
@@ -607,14 +855,39 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
       }
 
       if (!refundTarget.is_demo) {
+        if (
+          !refundIdempotencyKeyRef.current ||
+          refundIdempotencyKeyRef.current.bookingId !== refundTarget.booking_id
+        ) {
+          const generatedKey =
+            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+              ? crypto.randomUUID()
+              : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+                  const r = (Math.random() * 16) | 0;
+                  const v = c === 'x' ? r : (r & 0x3) | 0x8;
+                  return v.toString(16);
+                });
+          refundIdempotencyKeyRef.current = {
+            bookingId: refundTarget.booking_id,
+            key: generatedKey,
+          };
+        }
+
         const { error } = await supabase.rpc('request_full_refund', {
           p_booking_id: refundTarget.booking_id,
           p_booking_code: refundTarget.booking_code,
           p_customer_rib: accountValidation.value,
           p_reason: refundReason,
           p_customer_phone: refundPhone.trim() || trackPhone.trim() || null,
+          p_idempotency_key: refundIdempotencyKeyRef.current.key,
         });
-        if (error) throw new Error(error.message);
+        if (error) {
+          void reportRpcError('MyBookingsView.request_full_refund', error, {
+            booking_id: refundTarget.booking_id,
+            booking_code: refundTarget.booking_code,
+          });
+          throw new Error(error.message);
+        }
       }
 
       onUpdateBookingStatus(activeCode, 'refund_requested');
@@ -632,6 +905,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
       setRefundFeedback(
         'تم تسجيل طلب الاسترجاع بنجاح. سيتم مراجعة طلبك وإرجاع المبلغ كاملاً وفق إجراءات الاسترجاع المعتمدة، إلى رقم هاتفك أو حسابك البنكي.',
       );
+      refundIdempotencyKeyRef.current = null;
       setRefundRib('');
       setRefundPhone('');
       setRefundTarget(null);
@@ -671,7 +945,13 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           p_rating: reviewRating,
           p_comment: reviewComment.trim() || null,
         });
-        if (error) throw new Error(error.message);
+        if (error) {
+          void reportRpcError('MyBookingsView.submit_booking_review', error, {
+            booking_id: reviewTarget.booking_id,
+            booking_code: reviewTarget.booking_code,
+          });
+          throw new Error(error.message);
+        }
       }
 
       const code = reviewTarget.booking_code;
@@ -715,11 +995,18 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         const { error } = await supabase.rpc('submit_booking_complaint', {
           p_booking_id: complaintTarget.booking_id,
           p_booking_code: complaintTarget.booking_code,
-          p_reporter_phone: complaintPhone.trim() || complaintTarget.customer_phone || '',
+          p_customer_phone: complaintPhone.trim() || complaintTarget.customer_phone || '',
           p_complaint_type: complaintType,
           p_description: complaintDescription.trim(),
         });
-        if (error) throw new Error(error.message);
+        if (error) {
+          void reportRpcError('MyBookingsView.submit_booking_complaint', error, {
+            booking_id: complaintTarget.booking_id,
+            booking_code: complaintTarget.booking_code,
+            complaint_type: complaintType,
+          });
+          throw new Error(error.message);
+        }
       }
 
       setComplaintFeedback(
@@ -752,12 +1039,177 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         </button>
       </div>
 
-      {/* Track Booking Search Card */}
+      {/* Primary Multi-Device Customer Identity Card (Supabase Auth OTP) */}
+      <div className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] p-4 sm:p-5 space-y-3">
+        {authUser ? (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+                <span>هوية عميل موثقة (OTP) — الحجوزات متزامنة من الخادم</span>
+              </div>
+              <div className="text-xs text-[var(--karya-text-muted)]">
+                الحساب المرتبط:{' '}
+                <strong className="font-mono text-[var(--karya-primary)]" dir="ltr">
+                  {authUser.phone || authUser.email || authUser.id}
+                </strong>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={serverSyncing}
+                onClick={() => loadAuthenticatedCustomerBookings(true)}
+                className="min-h-[40px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-bg)] hover:bg-slate-200/60 text-[var(--karya-primary)] px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${serverSyncing ? 'animate-spin' : ''}`} />
+                <span>تحديث من الخادم</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSignOutCustomer}
+                className="min-h-[40px] rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>تسجيل الخروج</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="text-xs sm:text-sm font-extrabold text-[var(--karya-primary)] flex items-center gap-1.5">
+                  <KeyRound className="w-4 h-4 text-[var(--karya-action)]" />
+                  <span>استعادة حجوزاتك من أي جهاز عبر رمز التحقق (OTP)</span>
+                </div>
+                <p className="text-[11px] text-[var(--karya-text-muted)]">
+                  تحقق برقم هاتفك (SMS) أو بريدك الإلكتروني لاسترجاع جميع حجوزاتك تلقائياً حتى عند مسح التخزين المحلي أو تغيير الجهاز.
+                </p>
+              </div>
+
+              <div className="inline-flex rounded-lg border border-[var(--karya-border)] bg-[var(--karya-bg)] p-0.5 self-start">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOtpChannel('phone');
+                    setOtpStep('input');
+                    setOtpError(null);
+                    setOtpFeedback(null);
+                    setOtpIdentifier('');
+                  }}
+                  className={`px-3 py-1.5 rounded-md text-xs font-bold inline-flex items-center gap-1 transition-colors ${
+                    otpChannel === 'phone'
+                      ? 'bg-[var(--karya-primary)] text-white'
+                      : 'text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)]'
+                  }`}
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>الهاتف (SMS)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOtpChannel('email');
+                    setOtpStep('input');
+                    setOtpError(null);
+                    setOtpFeedback(null);
+                    setOtpIdentifier('');
+                  }}
+                  className={`px-3 py-1.5 rounded-md text-xs font-bold inline-flex items-center gap-1 transition-colors ${
+                    otpChannel === 'email'
+                      ? 'bg-[var(--karya-primary)] text-white'
+                      : 'text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)]'
+                  }`}
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>البريد الإلكتروني</span>
+                </button>
+              </div>
+            </div>
+
+            {otpStep === 'input' ? (
+              <form onSubmit={handleSendOtp} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2 relative">
+                  {otpChannel === 'phone' ? (
+                    <Phone className="w-4 h-4 text-[var(--karya-text-muted)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  ) : (
+                    <Mail className="w-4 h-4 text-[var(--karya-text-muted)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  )}
+                  <input
+                    type={otpChannel === 'phone' ? 'tel' : 'email'}
+                    dir="ltr"
+                    required
+                    placeholder={otpChannel === 'phone' ? '06XXXXXXXX' : 'name@example.com'}
+                    value={otpIdentifier}
+                    onChange={(e) => setOtpIdentifier(e.target.value)}
+                    className="w-full min-h-[46px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-bg)] pr-9 pl-3.5 py-2 text-sm font-mono focus:bg-white focus:border-[var(--karya-action)] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={otpBusy}
+                  className="min-h-[46px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-65 text-white px-5 py-2 text-xs sm:text-sm font-extrabold transition-colors flex items-center justify-center gap-2"
+                >
+                  {otpBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
+                  <span>إرسال رمز التحقق</span>
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleVerifyOtp} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className="sm:col-span-2 relative">
+                  <Hash className="w-4 h-4 text-[var(--karya-text-muted)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    required
+                    placeholder="أدخل رمز التحقق (6 أرقام)"
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/[^0-9A-Za-z]/g, ''))}
+                    className="w-full min-h-[46px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-bg)] pr-9 pl-3.5 py-2 text-sm font-mono focus:bg-white focus:border-[var(--karya-action)] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={otpBusy}
+                  className="min-h-[46px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-65 text-white px-4 py-2 text-xs sm:text-sm font-extrabold transition-colors flex items-center justify-center gap-2"
+                >
+                  {otpBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                  <span>تأكيد واسترجاع</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={otpBusy}
+                  onClick={() => {
+                    setOtpStep('input');
+                    setOtpCode('');
+                    setOtpError(null);
+                  }}
+                  className="min-h-[46px] rounded-lg border border-[var(--karya-border)] bg-white hover:bg-[var(--karya-bg)] text-[var(--karya-primary)] px-4 py-2 text-xs font-bold transition-colors"
+                >
+                  تغيير الرقم/البريد
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+
+        {otpError && <div className="text-xs font-semibold text-red-600">{otpError}</div>}
+        {otpFeedback && <div className="text-xs font-semibold text-emerald-700">{otpFeedback}</div>}
+      </div>
+
+      {/* Secondary Guest Recovery Search Card */}
       <form
         onSubmit={handleLookupByPhone}
         className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] p-4 sm:p-5 space-y-3"
       >
-        <div className="text-xs font-extrabold text-[var(--karya-primary)]">تتبع حجز برمز الطلب</div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-extrabold text-[var(--karya-primary)]">
+            تتبع حجز كزائر برمز الطلب والهاتف (حد أقصى 5 محاولات/ساعة)
+          </div>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="relative">
             <Hash className="w-4 h-4 text-[var(--karya-text-muted)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />

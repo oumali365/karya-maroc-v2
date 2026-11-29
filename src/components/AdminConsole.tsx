@@ -27,17 +27,23 @@ import {
 } from 'lucide-react';
 import { supabase, formatDH, getCityLabelAr } from '../lib/supabase';
 import {
-  getAdminSessionPin,
+  getAdminSessionToken,
   logoutAdminAccess,
   verifyAdminAccess,
 } from '../lib/adminAuth';
 import {
   DEFAULT_PLATFORM_SETTINGS,
+  buildAuditLogFilterPayload,
+  fetchSignedReceiptUrl,
+  filterAuditLogsClientSide,
   getBookingStatusLabelAr,
   getDepositTierInfo,
+  isSignedReceiptUrl,
   mergePlatformSettings,
+  reportRpcError,
   setCachedPlatformSettings,
 } from '../lib/bookingPolicy';
+import { useRealtimeTableSync } from '../lib/useRealtimeSync';
 import { compressImageFile, formatFileSize } from '../lib/imageCompression';
 import {
   KNOWN_ECONOMIC_BRANDS,
@@ -46,13 +52,16 @@ import {
   mapCatalogRow,
 } from '../data/starterData';
 import type {
+  ActorRole,
   AdminReassignCarOption,
   AgencyBookingRecord,
   AgencyProfile,
   AuditLogEntry,
+  AuditLogQueryFilters,
   BookingComplaint,
   CatalogCar,
   EnforcementAction,
+  ErrorEventRecord,
   FuelType,
   PayoutRecord,
   PlatformSettings,
@@ -84,6 +93,21 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
   const [settingsFeedback, setSettingsFeedback] = useState<string | null>(null);
   const [complaints, setComplaints] = useState<BookingComplaint[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [allAuditLogsCache, setAllAuditLogsCache] = useState<AuditLogEntry[]>([]);
+  const [errorEvents, setErrorEvents] = useState<ErrorEventRecord[]>([]);
+  const [auditSubTab, setAuditSubTab] = useState<'audit' | 'errors'>('audit');
+  const [auditFilters, setAuditFilters] = useState<AuditLogQueryFilters>({
+    actor_role: '',
+    action: '',
+    entity_type: '',
+    date_from: '',
+    date_to: '',
+  });
+  const [auditOffset, setAuditOffset] = useState(0);
+  const [auditHasMore, setAuditHasMore] = useState(false);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [maintenanceBusy, setMaintenanceBusy] = useState(false);
+  const [maintenanceFeedback, setMaintenanceFeedback] = useState<string | null>(null);
   const [complaintNotes, setComplaintNotes] = useState<Record<string, string>>({});
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
 
@@ -135,11 +159,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       }
 
       setAuthorized(true);
-      const adminPin = getAdminSessionPin();
+      const adminSessionToken = getAdminSessionToken();
 
-      // Primary: Unified SECURITY DEFINER RPC (works for both Admin PIN & Supabase Auth)
+      // Primary: Unified SECURITY DEFINER RPC (works for both Admin Session Token & Supabase Auth)
       const { data: dashData, error: dashErr } = await supabase.rpc('admin_get_dashboard_data', {
-        p_admin_pin: adminPin,
+        p_admin_pin: null,
+        p_session_token: adminSessionToken,
       });
 
       if (!dashErr && dashData && typeof dashData === 'object') {
@@ -161,7 +186,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
         setSettingsDraft(mergedSettings);
         setCachedPlatformSettings(mergedSettings);
         setComplaints(((payload.complaints as BookingComplaint[]) || []) as BookingComplaint[]);
-        setAuditLogs(((payload.audit_logs as AuditLogEntry[]) || []) as AuditLogEntry[]);
+        const initialLogs = ((payload.audit_logs as AuditLogEntry[]) || []) as AuditLogEntry[];
+        setAllAuditLogsCache(initialLogs);
+        setAuditLogs(initialLogs);
+        setAuditHasMore(initialLogs.length >= 200);
+        setErrorEvents(((payload.error_events as ErrorEventRecord[]) || []) as ErrorEventRecord[]);
         setLastRefreshedAt(new Date());
         setLoading(false);
         setRefreshing(false);
@@ -169,7 +198,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       }
 
       // Fallback direct table queries if admin logged in via Supabase Auth or schema RPC isn't updated yet
-      const [bRes, pRes, aRes, cRes, sRes, compRes, auditRes] = await Promise.all([
+      const [bRes, pRes, aRes, cRes, sRes, compRes, auditRes, errRes] = await Promise.all([
         supabase
           .from('bookings')
           .select('*, agencies(name), agency_cars(brand, model)')
@@ -185,6 +214,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
         supabase.from('platform_settings').select('*').limit(1),
         supabase.from('booking_complaints').select('*').order('created_at', { ascending: false }),
         supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100),
+        supabase.from('error_events').select('*').order('created_at', { ascending: false }).limit(100),
       ]);
 
       if (bRes.error && mode === 'supabase') throw new Error(bRes.error.message);
@@ -216,10 +246,16 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
         setComplaints(compRes.data as BookingComplaint[]);
       }
       if (!auditRes.error && Array.isArray(auditRes.data)) {
-        setAuditLogs(auditRes.data as AuditLogEntry[]);
+        const fallbackLogs = auditRes.data as AuditLogEntry[];
+        setAllAuditLogsCache(fallbackLogs);
+        setAuditLogs(fallbackLogs);
+      }
+      if (!errRes.error && Array.isArray(errRes.data)) {
+        setErrorEvents(errRes.data as ErrorEventRecord[]);
       }
       setLastRefreshedAt(new Date());
     } catch (err) {
+      void reportRpcError('AdminConsole.loadAdminData', err);
       setErrorMsg(err instanceof Error ? err.message : 'تعذر تحميل بيانات الإدارة من قاعدة البيانات.');
     } finally {
       setLoading(false);
@@ -231,13 +267,101 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
     loadAdminData();
   }, []);
 
+  useRealtimeTableSync({
+    enabled: authorized,
+    channelName: 'admin-console-live',
+    targets: [
+      { table: 'bookings' },
+      { table: 'agency_cars' },
+      { table: 'agencies' },
+      { table: 'payouts' },
+    ],
+    onSync: () => loadAdminData(true),
+  });
+
+  const queryAuditLogs = async (
+    nextFilters: AuditLogQueryFilters = auditFilters,
+    nextOffset: number = 0,
+  ) => {
+    setAuditLoading(true);
+    setErrorMsg(null);
+    const limit = 50;
+    const adminSessionToken = getAdminSessionToken();
+    try {
+      const { data, error } = await supabase.rpc('admin_query_audit_logs', {
+        p_filters: buildAuditLogFilterPayload(nextFilters),
+        p_limit: limit,
+        p_offset: nextOffset,
+        p_admin_pin: null,
+        p_session_token: adminSessionToken,
+      });
+
+      if (error) {
+        void reportRpcError('AdminConsole.admin_query_audit_logs', error, {
+          filters: buildAuditLogFilterPayload(nextFilters),
+          offset: nextOffset,
+        });
+        const filtered = filterAuditLogsClientSide(allAuditLogsCache, nextFilters);
+        setAuditLogs(filtered.slice(nextOffset, nextOffset + limit));
+        setAuditOffset(nextOffset);
+        setAuditHasMore(filtered.length > nextOffset + limit);
+        return;
+      }
+
+      const rows = (Array.isArray(data) ? data : []) as AuditLogEntry[];
+      setAuditLogs(rows);
+      setAuditOffset(nextOffset);
+      setAuditHasMore(rows.length === limit);
+    } finally {
+      setAuditLoading(false);
+    }
+  };
+
+  const handleRunReliabilityMaintenance = async () => {
+    setMaintenanceBusy(true);
+    setMaintenanceFeedback(null);
+    setErrorMsg(null);
+    const adminSessionToken = getAdminSessionToken();
+    try {
+      const { data, error } = await supabase.rpc('admin_run_reliability_maintenance', {
+        p_admin_pin: null,
+        p_session_token: adminSessionToken,
+      });
+      if (error) {
+        void reportRpcError('AdminConsole.admin_run_reliability_maintenance', error);
+        throw new Error(error.message);
+      }
+      const res = (data || {}) as {
+        expired_bookings?: number;
+        inconsistencies?: {
+          detected_available_conflicts?: number;
+          detected_rental_status_mismatches?: number;
+          total_detected?: number;
+        };
+      };
+      const expired = Number(res.expired_bookings ?? 0);
+      const totalInc = Number(res.inconsistencies?.total_detected ?? 0);
+      setMaintenanceFeedback(
+        `تم فحص الصيانة والموثوقية: إبطال ${expired} حجز(ات) منتهية الصلاحية، ورصد ${totalInc} حالة تناقض تشغيلية.`,
+      );
+      await loadAdminData(true);
+      await queryAuditLogs(auditFilters, 0);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر تشغيل فحص الموثوقية.');
+    } finally {
+      setMaintenanceBusy(false);
+    }
+  };
+
   const handleVerifyPayment = async (bookingId: string) => {
-    const adminPin = getAdminSessionPin();
+    const adminSessionToken = getAdminSessionToken();
     const { error } = await supabase.rpc('admin_verify_payment', {
       p_booking_id: bookingId,
-      p_admin_pin: adminPin,
+      p_admin_pin: null,
+      p_session_token: adminSessionToken,
     });
     if (error) {
+      void reportRpcError('AdminConsole.admin_verify_payment', error, { booking_id: bookingId });
       setErrorMsg(error.message);
       return;
     }
@@ -246,12 +370,14 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
 
   const handleAllowRefund = async (bookingId: string) => {
     setErrorMsg(null);
-    const adminPin = getAdminSessionPin();
+    const adminSessionToken = getAdminSessionToken();
     const { error } = await supabase.rpc('admin_allow_refund', {
       p_booking_id: bookingId,
-      p_admin_pin: adminPin,
+      p_admin_pin: null,
+      p_session_token: adminSessionToken,
     });
     if (error) {
+      void reportRpcError('AdminConsole.admin_allow_refund', error, { booking_id: bookingId });
       setErrorMsg(error.message);
       return;
     }
@@ -260,10 +386,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
   };
 
   const handleMarkPayoutSent = async (payoutId: string) => {
-    const adminPin = getAdminSessionPin();
+    const adminSessionToken = getAdminSessionToken();
     const { error } = await supabase.rpc('admin_mark_payout_sent', {
       p_payout_id: payoutId,
-      p_admin_pin: adminPin,
+      p_admin_pin: null,
+      p_session_token: adminSessionToken,
     });
     if (error) {
       await supabase
@@ -275,11 +402,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
   };
 
   const handleVerifyAgency = async (agencyId: string, status: 'verified' | 'suspended') => {
-    const adminPin = getAdminSessionPin();
+    const adminSessionToken = getAdminSessionToken();
     const { error } = await supabase.rpc('admin_verify_agency', {
       p_agency_id: agencyId,
       p_status: status,
-      p_admin_pin: adminPin,
+      p_admin_pin: null,
+      p_session_token: adminSessionToken,
     });
     if (error) {
       await supabase.from('agencies').update({ verification_status: status }).eq('id', agencyId);
@@ -300,13 +428,17 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
 
     setResettingPin(true);
     try {
-      const adminPin = getAdminSessionPin();
+      const adminSessionToken = getAdminSessionToken();
       const { error } = await supabase.rpc('admin_reset_agency_pin', {
         p_agency_id: ag.id,
         p_new_pin: cleanPin,
-        p_admin_pin: adminPin,
+        p_admin_pin: null,
+        p_session_token: adminSessionToken,
       });
-      if (error) throw new Error(error.message);
+      if (error) {
+        void reportRpcError('AdminConsole.admin_reset_agency_pin', error, { agency_id: ag.id });
+        throw new Error(error.message);
+      }
 
       setResetFeedback(
         `تم تعيين رمز سري مؤقت للوكالة "${ag.name}" (${ag.phone}): ${cleanPin} — يرجى إبلاغ صاحب الوكالة لتغييره بعد الدخول.`,
@@ -328,13 +460,20 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
     setErrorMsg(null);
     setReassignFeedback(null);
     try {
-      const adminPin = getAdminSessionPin();
+      const adminSessionToken = getAdminSessionToken();
       const { error } = await supabase.rpc('admin_reassign_booking', {
         p_booking_id: bookingId,
         p_target_car_id: reassignTargetCarId,
-        p_admin_pin: adminPin,
+        p_admin_pin: null,
+        p_session_token: adminSessionToken,
       });
-      if (error) throw new Error(error.message);
+      if (error) {
+        void reportRpcError('AdminConsole.admin_reassign_booking', error, {
+          booking_id: bookingId,
+          target_car_id: reassignTargetCarId,
+        });
+        throw new Error(error.message);
+      }
 
       setReassignFeedback('تم تحويل الطلب إلى الوكالة البديلة بنجاح. يمكنك الآن إشعار الوكالة الجديدة عبر واتساب.');
       setReassignBookingId(null);
@@ -359,10 +498,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
   ) => {
     setBusyActionId(agencyId);
     setErrorMsg(null);
-    const adminPin = getAdminSessionPin();
+    const adminSessionToken = getAdminSessionToken();
     const { error } = await supabase.rpc('admin_manage_agency_perks', {
       p_agency_id: agencyId,
-      p_admin_pin: adminPin,
+      p_admin_pin: null,
+      p_session_token: adminSessionToken,
       p_is_trusted_badge: patch.is_trusted_badge ?? null,
       p_boost_priority: patch.boost_priority ?? null,
       p_commission_override:
@@ -372,6 +512,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
     });
     setBusyActionId(null);
     if (error) {
+      void reportRpcError('AdminConsole.admin_manage_agency_perks', error, { agency_id: agencyId });
       setErrorMsg(error.message);
       return;
     }
@@ -384,7 +525,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
   ) => {
     setBusyActionId(complaintId);
     setErrorMsg(null);
-    const adminPin = getAdminSessionPin();
+    const adminSessionToken = getAdminSessionToken();
     const resolutionNote =
       complaintNotes[complaintId]?.trim() ||
       (action === 'dismissed'
@@ -398,10 +539,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       p_complaint_id: complaintId,
       p_enforcement_action: action,
       p_admin_note: resolutionNote,
-      p_admin_pin: adminPin,
+      p_admin_pin: null,
+      p_session_token: adminSessionToken,
     });
     setBusyActionId(null);
     if (error) {
+      void reportRpcError('AdminConsole.admin_handle_complaint', error, {
+        complaint_id: complaintId,
+        action,
+      });
       setErrorMsg(error.message);
       return;
     }
@@ -416,12 +562,16 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
 
     try {
       const normalized = mergePlatformSettings(settingsDraft);
-      const adminPin = getAdminSessionPin();
+      const adminSessionToken = getAdminSessionToken();
       const { error } = await supabase.rpc('admin_update_platform_settings', {
-        p_admin_pin: adminPin,
+        p_admin_pin: null,
+        p_session_token: adminSessionToken,
         p_settings: normalized,
       });
-      if (error) throw new Error(error.message);
+      if (error) {
+        void reportRpcError('AdminConsole.admin_update_platform_settings', error);
+        throw new Error(error.message);
+      }
       setPlatformSettings(normalized);
       setSettingsDraft(normalized);
       setCachedPlatformSettings(normalized);
@@ -493,15 +643,18 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
     setTimeout(() => setCopiedId(null), 1800);
   };
 
-  const openReceiptPreview = (b: AgencyBookingRecord) => {
+  const openReceiptPreview = async (b: AgencyBookingRecord) => {
     const receiptPath = b.receipt_url;
     if (!receiptPath || receiptPath.startsWith('local://')) return;
-    const isPdf = receiptPath.toLowerCase().endsWith('.pdf');
-    let resolvedUrl = receiptPath;
-    if (!/^https?:\/\//i.test(receiptPath)) {
-      const { data } = supabase.storage.from('payment-receipts').getPublicUrl(receiptPath);
-      resolvedUrl = data.publicUrl;
+    setErrorMsg(null);
+    const { signedUrl, error } = await fetchSignedReceiptUrl(receiptPath, 300);
+    if (error || !signedUrl || !isSignedReceiptUrl(signedUrl)) {
+      setErrorMsg(
+        error || 'تعذر فتح وصل التحويل: يتطلب الوصول رابطاً مؤقتاً موقّعاً وصلاحية نشطة.',
+      );
+      return;
     }
+    const isPdf = receiptPath.toLowerCase().split('?')[0].endsWith('.pdf');
     setReceiptPreview({
       bookingId: b.id,
       bookingCode: b.booking_code,
@@ -509,7 +662,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       bankCode: b.selected_bank_code,
       commissionAmount: Number(b.commission_amount || 0),
       status: b.status,
-      url: resolvedUrl,
+      url: signedUrl,
       isPdf,
     });
   };
@@ -1940,38 +2093,284 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       )}
 
       {tab === 'audit' && (
-        <div className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs overflow-hidden">
-          {auditLogs.length === 0 ? (
-            <div className="p-10 text-center text-sm text-[var(--karya-text-muted)]">
-              لا توجد عمليات مسجلة في سجل التدقيق بعد.
+        <div className="space-y-4">
+          {/* Sub-tabs + Maintenance action */}
+          <div className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAuditSubTab('audit')}
+                className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-extrabold transition-colors ${
+                  auditSubTab === 'audit'
+                    ? 'bg-[var(--karya-primary)] text-white'
+                    : 'bg-[var(--karya-bg)] text-[var(--karya-primary)] border border-[var(--karya-border)]'
+                }`}
+              >
+                سجل التدقيق ({auditLogs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuditSubTab('errors')}
+                className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-extrabold transition-colors ${
+                  auditSubTab === 'errors'
+                    ? 'bg-[var(--karya-primary)] text-white'
+                    : 'bg-[var(--karya-bg)] text-[var(--karya-primary)] border border-[var(--karya-border)]'
+                }`}
+              >
+                أخطاء الواجهة ({errorEvents.length})
+              </button>
+            </div>
+
+            <button
+              type="button"
+              disabled={maintenanceBusy}
+              onClick={handleRunReliabilityMaintenance}
+              className="min-h-[38px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-60 text-white px-3.5 py-1.5 text-xs font-extrabold inline-flex items-center gap-1.5"
+            >
+              {maintenanceBusy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              <span>تشغيل فحص الصيانة والتناقض الآن</span>
+            </button>
+          </div>
+
+          {maintenanceFeedback && (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800 font-bold">
+              {maintenanceFeedback}
+            </div>
+          )}
+
+          {auditSubTab === 'audit' ? (
+            <div className="space-y-3">
+              {/* Filter Bar */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void queryAuditLogs(auditFilters, 0);
+                }}
+                className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs p-3.5 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end"
+              >
+                <div>
+                  <label className="block text-[11px] font-bold text-[var(--karya-text-muted)] mb-1">
+                    الدور (actor_role)
+                  </label>
+                  <select
+                    value={auditFilters.actor_role || ''}
+                    onChange={(e) =>
+                      setAuditFilters((prev) => ({
+                        ...prev,
+                        actor_role: (e.target.value as ActorRole | '') || '',
+                      }))
+                    }
+                    className="w-full min-h-[38px] rounded-lg border border-[var(--karya-border)] bg-white px-2.5 text-xs"
+                  >
+                    <option value="">الكل</option>
+                    <option value="customer">customer</option>
+                    <option value="agency">agency</option>
+                    <option value="admin">admin</option>
+                    <option value="system">system</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[var(--karya-text-muted)] mb-1">
+                    الكيان (entity_type)
+                  </label>
+                  <select
+                    value={auditFilters.entity_type || ''}
+                    onChange={(e) =>
+                      setAuditFilters((prev) => ({ ...prev, entity_type: e.target.value }))
+                    }
+                    className="w-full min-h-[38px] rounded-lg border border-[var(--karya-border)] bg-white px-2.5 text-xs"
+                  >
+                    <option value="">الكل</option>
+                    <option value="booking">booking</option>
+                    <option value="agency">agency</option>
+                    <option value="agency_car">agency_car</option>
+                    <option value="payout">payout</option>
+                    <option value="booking_complaint">booking_complaint</option>
+                    <option value="agency_review">agency_review</option>
+                    <option value="car_catalog">car_catalog</option>
+                    <option value="platform_settings">platform_settings</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[var(--karya-text-muted)] mb-1">
+                    العملية (action)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="مثال: expired أو login"
+                    value={auditFilters.action || ''}
+                    onChange={(e) =>
+                      setAuditFilters((prev) => ({ ...prev, action: e.target.value }))
+                    }
+                    className="w-full min-h-[38px] rounded-lg border border-[var(--karya-border)] px-2.5 text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[var(--karya-text-muted)] mb-1">
+                    من تاريخ
+                  </label>
+                  <input
+                    type="date"
+                    value={auditFilters.date_from || ''}
+                    onChange={(e) =>
+                      setAuditFilters((prev) => ({ ...prev, date_from: e.target.value }))
+                    }
+                    className="w-full min-h-[38px] rounded-lg border border-[var(--karya-border)] px-2.5 text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[var(--karya-text-muted)] mb-1">
+                    إلى تاريخ
+                  </label>
+                  <input
+                    type="date"
+                    value={auditFilters.date_to || ''}
+                    onChange={(e) =>
+                      setAuditFilters((prev) => ({ ...prev, date_to: e.target.value }))
+                    }
+                    className="w-full min-h-[38px] rounded-lg border border-[var(--karya-border)] px-2.5 text-xs"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={auditLoading}
+                    className="flex-1 min-h-[38px] rounded-lg bg-[var(--karya-primary)] text-white px-3 text-xs font-extrabold inline-flex items-center justify-center gap-1"
+                  >
+                    {auditLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Search className="w-3.5 h-3.5" />
+                    )}
+                    <span>تصفية</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const reset: AuditLogQueryFilters = {
+                        actor_role: '',
+                        action: '',
+                        entity_type: '',
+                        date_from: '',
+                        date_to: '',
+                      };
+                      setAuditFilters(reset);
+                      void queryAuditLogs(reset, 0);
+                    }}
+                    className="min-h-[38px] rounded-lg border border-[var(--karya-border)] px-2.5 text-xs font-bold text-[var(--karya-text-muted)]"
+                  >
+                    إعادة
+                  </button>
+                </div>
+              </form>
+
+              <div className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs overflow-hidden">
+                {auditLogs.length === 0 ? (
+                  <div className="p-10 text-center text-sm text-[var(--karya-text-muted)]">
+                    لا توجد عمليات مطابقة لمعايير البحث في سجل التدقيق.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--karya-border)]">
+                    {auditLogs.map((log) => (
+                      <div
+                        key={log.id}
+                        className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold text-[var(--karya-primary)]">
+                              {log.action}
+                            </span>
+                            <span className="rounded bg-[var(--karya-bg)] border border-[var(--karya-border)] px-2 py-0.5 text-[11px] font-bold text-[var(--karya-text-muted)]">
+                              {log.actor_role} · {log.entity_type}
+                            </span>
+                            {log.actor_id && (
+                              <span className="text-[11px] font-mono text-[var(--karya-text-muted)]">
+                                #{log.actor_id}
+                              </span>
+                            )}
+                          </div>
+                          {log.details && Object.keys(log.details).length > 0 && (
+                            <div className="text-[11px] text-[var(--karya-text-muted)] font-mono truncate max-w-2xl">
+                              {JSON.stringify(log.details)}
+                            </div>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[var(--karya-text-muted)] font-mono-tabular shrink-0">
+                          {new Date(log.created_at).toLocaleString('ar-MA')}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {(auditOffset > 0 || auditHasMore) && (
+                <div className="flex items-center justify-between text-xs">
+                  <button
+                    type="button"
+                    disabled={auditOffset === 0 || auditLoading}
+                    onClick={() => void queryAuditLogs(auditFilters, Math.max(0, auditOffset - 50))}
+                    className="min-h-[36px] rounded-lg border border-[var(--karya-border)] bg-white px-3 font-bold disabled:opacity-50"
+                  >
+                    السابق
+                  </button>
+                  <span className="font-mono-tabular text-[var(--karya-text-muted)]">
+                    عرض {auditOffset + 1} - {auditOffset + auditLogs.length}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!auditHasMore || auditLoading}
+                    onClick={() => void queryAuditLogs(auditFilters, auditOffset + 50)}
+                    className="min-h-[36px] rounded-lg border border-[var(--karya-border)] bg-white px-3 font-bold disabled:opacity-50"
+                  >
+                    التالي
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
-            <div className="divide-y divide-[var(--karya-border)]">
-              {auditLogs.map((log) => (
-                <div
-                  key={log.id}
-                  className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                >
-                  <div className="space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono font-bold text-[var(--karya-primary)]">
-                        {log.action}
-                      </span>
-                      <span className="rounded bg-[var(--karya-bg)] border border-[var(--karya-border)] px-2 py-0.5 text-[11px] font-bold text-[var(--karya-text-muted)]">
-                        {log.actor_role} · {log.entity_type}
-                      </span>
-                    </div>
-                    {log.details && (
-                      <div className="text-[11px] text-[var(--karya-text-muted)] font-mono truncate max-w-2xl">
-                        {JSON.stringify(log.details)}
-                      </div>
-                    )}
-                  </div>
-                  <div className="text-[11px] text-[var(--karya-text-muted)] font-mono-tabular shrink-0">
-                    {new Date(log.created_at).toLocaleString('ar-MA')}
-                  </div>
+            <div className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs overflow-hidden">
+              {errorEvents.length === 0 ? (
+                <div className="p-10 text-center text-sm text-[var(--karya-text-muted)]">
+                  لا توجد أخطاء RPC مسجلة من الواجهة.
                 </div>
-              ))}
+              ) : (
+                <div className="divide-y divide-[var(--karya-border)]">
+                  {errorEvents.map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-bold text-rose-700">{ev.source}</span>
+                          <span className="text-[var(--karya-primary)] font-bold">
+                            {ev.message}
+                          </span>
+                        </div>
+                        {ev.context && Object.keys(ev.context).length > 0 && (
+                          <div className="text-[11px] text-[var(--karya-text-muted)] font-mono truncate max-w-2xl">
+                            {JSON.stringify(ev.context)}
+                          </div>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-[var(--karya-text-muted)] font-mono-tabular shrink-0">
+                        {new Date(ev.created_at).toLocaleString('ar-MA')}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -2014,31 +2413,39 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
               </button>
             </div>
             <div className="p-4 bg-[var(--karya-bg)] flex flex-col items-center justify-center gap-3 max-h-[68vh] overflow-auto">
-              {receiptPreview.isPdf ? (
-                <a
-                  href={receiptPreview.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="rounded-xl bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] text-white px-5 py-2.5 text-sm font-bold inline-flex items-center gap-2"
-                >
-                  <FileText className="w-4 h-4" />
-                  <span>فتح ملف الوصل (PDF)</span>
-                </a>
+              {isSignedReceiptUrl(receiptPreview.url) ? (
+                <>
+                  {receiptPreview.isPdf ? (
+                    <a
+                      href={receiptPreview.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-xl bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] text-white px-5 py-2.5 text-sm font-bold inline-flex items-center gap-2"
+                    >
+                      <FileText className="w-4 h-4" />
+                      <span>فتح ملف الوصل (PDF)</span>
+                    </a>
+                  ) : (
+                    <img
+                      src={receiptPreview.url}
+                      alt={`وصل التحويل ${receiptPreview.bookingCode}`}
+                      className="max-h-[58vh] w-auto rounded-xl object-contain border border-[var(--karya-border)] bg-[var(--karya-surface)]"
+                    />
+                  )}
+                  <a
+                    href={receiptPreview.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs font-semibold text-[var(--karya-action)] hover:underline"
+                  >
+                    فتح في نافذة مستقلة
+                  </a>
+                </>
               ) : (
-                <img
-                  src={receiptPreview.url}
-                  alt={`وصل التحويل ${receiptPreview.bookingCode}`}
-                  className="max-h-[58vh] w-auto rounded-xl object-contain border border-[var(--karya-border)] bg-[var(--karya-surface)]"
-                />
+                <div className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
+                  رابط الوصل غير موقّع ولا يمكن عرضه.
+                </div>
               )}
-              <a
-                href={receiptPreview.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-xs font-semibold text-[var(--karya-action)] hover:underline"
-              >
-                فتح في نافذة مستقلة
-              </a>
             </div>
 
             <div className="px-5 py-3.5 border-t border-[var(--karya-border)] bg-[var(--karya-surface)] flex items-center justify-between gap-3">
@@ -2188,10 +2595,17 @@ const AdminCatalogManager: React.FC<{
         p_default_fuel: defaultFuel,
         p_default_transmission: defaultTransmission,
         p_image_url: finalUrl || null,
-        p_admin_pin: getAdminSessionPin(),
+        p_admin_pin: null,
+        p_session_token: getAdminSessionToken(),
       });
 
-      if (error) throw new Error(error.message);
+      if (error) {
+        void reportRpcError('AdminConsole.admin_upsert_catalog_car', error, {
+          brand: brand.trim(),
+          model: model.trim(),
+        });
+        throw new Error(error.message);
+      }
 
       setModel('');
       setImageFile(null);
@@ -2212,9 +2626,13 @@ const AdminCatalogManager: React.FC<{
     setFeedback(null);
     const { error } = await supabase.rpc('admin_delete_catalog_car', {
       p_catalog_id: item.id,
-      p_admin_pin: getAdminSessionPin(),
+      p_admin_pin: null,
+      p_session_token: getAdminSessionToken(),
     });
     if (error) {
+      void reportRpcError('AdminConsole.admin_delete_catalog_car', error, {
+        catalog_id: item.id,
+      });
       setErrorMsg(error.message);
       return;
     }

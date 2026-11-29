@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import { verifyAdminAccess } from './lib/adminAuth';
+import { sanitizeBookingsForStorage } from './lib/bookingPolicy';
 import { CustomerPortal } from './components/CustomerPortal';
 import { MyBookingsView } from './components/MyBookingsView';
 import { AgencyPortal } from './components/AgencyPortal';
@@ -34,7 +35,7 @@ function loadStoredBookings(): CreatedBooking[] {
     const raw = window.localStorage.getItem(BOOKINGS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as CreatedBooking[]) : [];
+    return Array.isArray(parsed) ? sanitizeBookingsForStorage(parsed as CreatedBooking[]) : [];
   } catch {
     return [];
   }
@@ -42,7 +43,10 @@ function loadStoredBookings(): CreatedBooking[] {
 
 function saveStoredBookings(bookings: CreatedBooking[]) {
   try {
-    window.localStorage.setItem(BOOKINGS_STORAGE_KEY, JSON.stringify(bookings.slice(0, 30)));
+    window.localStorage.setItem(
+      BOOKINGS_STORAGE_KEY,
+      JSON.stringify(sanitizeBookingsForStorage(bookings)),
+    );
   } catch {
     // Ignore storage quota errors
   }
