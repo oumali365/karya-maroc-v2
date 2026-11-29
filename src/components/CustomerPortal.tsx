@@ -29,7 +29,6 @@ import {
   getCachedPlatformSettings,
   type PriceBenchmarkResult,
 } from '../lib/bookingPolicy';
-import { useRealtimeTableSync } from '../lib/useRealtimeSync';
 import { BookingModal } from './BookingModal';
 import { CarOfferCard } from './CarOfferCard';
 import { CitySelector } from './CitySelector';
@@ -129,11 +128,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     cityToLoad: string,
     pickupDateStr: string = searchPickupDate,
     daysCount: number = searchDays,
-    silent = false,
   ) => {
-    if (!silent) {
-      setLoadingCars(true);
-    }
+    setLoadingCars(true);
     try {
       const pickupIso = pickupDateStr
         ? new Date(`${pickupDateStr}T10:00:00`).toISOString()
@@ -299,13 +295,6 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   useEffect(() => {
     loadCars(selectedCity, searchPickupDate, searchDays);
   }, [selectedCity, searchPickupDate, searchDays]);
-
-  useRealtimeTableSync({
-    enabled: true,
-    channelName: `customer-portal-${selectedCity}`,
-    targets: [{ table: 'agency_cars' }, { table: 'agencies' }],
-    onSync: () => loadCars(selectedCity, searchPickupDate, searchDays, true),
-  });
 
   const handleDiscoverClick = (e: React.FormEvent) => {
     e.preventDefault();
