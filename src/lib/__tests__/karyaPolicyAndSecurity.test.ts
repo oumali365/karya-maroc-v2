@@ -496,5 +496,13 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     );
     expect(myBookings).toContain('p_customer_phone:');
     expect(myBookings).not.toContain('p_reporter_phone');
+
+    const m0007 = fs.readFileSync(
+      path.join(rootDir, 'supabase/migrations/0007_financial_hardening.sql'),
+      'utf8',
+    );
+    expect(m0007).toContain('settle_booking_internal');
+    expect(m0007).toContain('admin_resolve_dispute');
   });
 });
+

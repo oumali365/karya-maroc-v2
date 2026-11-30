@@ -12,7 +12,8 @@
 4. `supabase/migrations/0004_public_and_customer_rpcs.sql`
 5. `supabase/migrations/0005_agency_session_and_admin_rpcs.sql`
 6. `supabase/migrations/0006_realtime_and_cron_jobs.sql`
-7. `supabase/seed.sql`
+7. `supabase/migrations/0007_financial_hardening.sql`
+8. `supabase/seed.sql`
 
 > جميع ملفات الترحيل محاطة بكتلة معاملة (`BEGIN; ... COMMIT;`) ومكتوبة بصيغة آمنة لإعادة التطبيق (`IF NOT EXISTS` / `CREATE OR REPLACE`).
 
