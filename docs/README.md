@@ -16,6 +16,7 @@
 | [`FINANCIAL_HARDENING_PROPOSAL.md`](./FINANCIAL_HARDENING_PROPOSAL.md) | خطة التحصين المالي والمحاسبي المكيّفة مع بنية Karya (رقم الحساب المرن، منع تكرار المرجع، التسوية وحسم النزاعات). |
 | [`DEPLOYMENT_AND_OPERATIONS.md`](./DEPLOYMENT_AND_OPERATIONS.md) | دليل الإعداد على Supabase الجديد، النشر على Vercel / Node 22، المهام الدورية، وبوابة القبول قبل الإطلاق. |
 | [`AGENCY_OUTREACH_PLAN.md`](./AGENCY_OUTREACH_PLAN.md) | خطة استقطاب الوكالات الشريكة وقوالب التواصل المتوافقة مع سياسة المنصة. |
+| [`prototypes/m3allem-frontend`](../prototypes/m3allem-frontend/README.md) | أرشفة وتوثيق النموذج التجريبي التفاعلي للواجهة الأمامية لمنصة «معلّم» (M3allem) للخدمات المنزلية بالمغرب. |
 
 ---
 
