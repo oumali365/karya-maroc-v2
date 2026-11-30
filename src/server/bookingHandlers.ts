@@ -82,7 +82,7 @@ export async function handleReceiptUploadUrl(req: ApiRequest, res: ApiResponse) 
     return res.status(404).json({ error: 'الحجز غير موجود أو الرمز غير مطابق.', correlationId });
   }
 
-  if (!['pending_payment', 'payment_uploaded'].includes(booking.status)) {
+  if (!['pending_payment', 'payment_uploaded', 'rejected'].includes(booking.status)) {
     return res.status(409).json({
       error: 'لا يمكن رفع وصل دفع لهذا الحجز في مرحلته الحالية.',
       correlationId,

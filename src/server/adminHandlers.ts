@@ -53,9 +53,10 @@ async function resolveAdminContext(req: ApiRequest): Promise<AdminAuthContext> {
         const { data: adminRow } = await supabase
           .from('platform_admins')
           .select('user_id, email')
+          .eq('user_id', userId)
           .ilike('email', email)
           .maybeSingle();
-        if (adminRow) {
+        if (adminRow && adminRow.user_id === userId) {
           return { authenticated: true, mode: 'supabase', email };
         }
       }
@@ -261,6 +262,28 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
         return res.json({ ok: true, data, correlationId });
       }
 
+      case 'reject_payment': {
+        const { data, error } = await supabase.rpc('admin_reject_payment', {
+          p_booking_id: p.bookingId,
+          p_reason: p.reason,
+          p_admin_pin: adminPin,
+        });
+        if (error) return res.status(400).json({ error: error.message, correlationId });
+        return res.json({ ok: true, data, correlationId });
+      }
+
+      case 'resolve_dispute': {
+        const { data, error } = await supabase.rpc('admin_resolve_dispute', {
+          p_booking_id: p.bookingId,
+          p_resolution: p.resolution,
+          p_refund_amount: Number(p.refundAmount ?? 0),
+          p_reason: p.reason ?? null,
+          p_admin_pin: adminPin,
+        });
+        if (error) return res.status(400).json({ error: error.message, correlationId });
+        return res.json({ ok: true, data, correlationId });
+      }
+
       case 'allow_refund': {
         const { data, error } = await supabase.rpc('admin_allow_refund', {
           p_booking_id: p.bookingId,
@@ -275,6 +298,35 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
           p_payout_id: p.payoutId,
           p_admin_pin: adminPin,
           p_idempotency_key: p.idempotencyKey || null,
+          p_bank_transfer_reference: p.bankTransferReference || null,
+        });
+        if (error) return res.status(400).json({ error: error.message, correlationId });
+        return res.json({ ok: true, data, correlationId });
+      }
+
+      case 'upsert_platform_bank': {
+        const { data, error } = await supabase.rpc('admin_upsert_platform_bank', {
+          p_id: p.id ?? null,
+          p_code: p.code,
+          p_short_name: p.shortName,
+          p_display_name_ar: p.displayNameAr,
+          p_account_holder_name: p.accountHolderName,
+          p_rib: p.rib,
+          p_logo_url: p.logoUrl ?? null,
+          p_channel_type: p.channelType || 'bank',
+          p_sort_order: Number(p.sortOrder ?? 0),
+          p_is_active: p.isActive ?? true,
+          p_admin_pin: adminPin,
+        });
+        if (error) return res.status(400).json({ error: error.message, correlationId });
+        return res.json({ ok: true, data, correlationId });
+      }
+
+      case 'toggle_platform_bank': {
+        const { data, error } = await supabase.rpc('admin_toggle_platform_bank', {
+          p_bank_id: p.bankId,
+          p_is_active: Boolean(p.isActive),
+          p_admin_pin: adminPin,
         });
         if (error) return res.status(400).json({ error: error.message, correlationId });
         return res.json({ ok: true, data, correlationId });

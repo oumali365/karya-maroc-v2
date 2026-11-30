@@ -342,7 +342,7 @@ export function checkLicenseSeniority(
 
 export const BOOKING_TRANSITIONS: Record<BookingStatus, BookingStatus[]> = {
   pending_payment: ['payment_uploaded', 'cancelled'],
-  payment_uploaded: ['payment_verified', 'confirmed', 'rejected', 'refund_requested', 'cancelled'],
+  payment_uploaded: ['pending_payment', 'payment_verified', 'confirmed', 'rejected', 'refund_requested', 'cancelled'],
   payment_verified: [
     'confirmed',
     'ready_for_pickup',
@@ -361,7 +361,7 @@ export const BOOKING_TRANSITIONS: Record<BookingStatus, BookingStatus[]> = {
   refund_requested: ['refunded', 'payment_verified', 'disputed'],
   refunded: [],
   cancelled: [],
-  rejected: ['payment_verified', 'refund_requested', 'refunded'],
+  rejected: ['payment_uploaded', 'payment_verified', 'refund_requested', 'refunded'],
   disputed: ['completed', 'refund_requested', 'refunded', 'cancelled'],
 };
 

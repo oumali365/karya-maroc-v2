@@ -523,5 +523,67 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     );
     expect(sqlTest2).toContain('bookings_settlement_equation_check');
   });
+
+  it('validates the complete 5-part SQL verification test suite (01 to 05)', () => {
+    const rootDir = process.cwd();
+    const testFiles = [
+      '01_test_booking_lifecycle.sql',
+      '02_test_financial_hardening.sql',
+      '03_test_security_and_rls.sql',
+      '04_test_double_booking_and_exclusions.sql',
+      '05_test_platform_invariants_and_rpcs.sql',
+    ];
+
+    for (const fileName of testFiles) {
+      const filePath = path.join(rootDir, 'supabase/test', fileName);
+      expect(fs.existsSync(filePath)).toBe(true);
+
+      const content = fs.readFileSync(filePath, 'utf8');
+      expect(content.length).toBeGreaterThan(500);
+      expect(content).toMatch(/^\s*BEGIN;/m);
+      expect(content).toMatch(/ROLLBACK;\s*$/m);
+      expect(content).toContain('ASSERT');
+    }
+
+    // 01: Booking Lifecycle State Machine
+    const sql1 = fs.readFileSync(path.join(rootDir, 'supabase/test/01_test_booking_lifecycle.sql'), 'utf8');
+    expect(sql1).toContain('transition_booking_status');
+    expect(sql1).toContain('trg_guard_booking_update');
+    expect(sql1).toContain('booking_status_history');
+
+    // 02: Financial Hardening & Settlements
+    const sql2 = fs.readFileSync(path.join(rootDir, 'supabase/test/02_test_financial_hardening.sql'), 'utf8');
+    expect(sql2).toContain('bookings_settlement_equation_check');
+    expect(sql2).toContain('uniq_booking_bank_transfer_ref');
+    expect(sql2).toContain('settle_booking_internal');
+    expect(sql2).toContain('admin_reject_payment');
+    expect(sql2).toContain('admin_resolve_dispute');
+
+    // 03: Security & RLS Verification
+    const sql3 = fs.readFileSync(path.join(rootDir, 'supabase/test/03_test_security_and_rls.sql'), 'utf8');
+    expect(sql3).toContain('relrowsecurity');
+    expect(sql3).toContain('payment-receipts');
+    expect(sql3).toContain('car-photos');
+    expect(sql3).toContain('has_column_privilege');
+    expect(sql3).toContain('customer_refund_rib');
+    expect(sql3).toContain('customer_access_token_hash');
+    expect(sql3).toContain('recipient_rib');
+
+    // 04: Double-Booking & GiST Exclusions
+    const sql4 = fs.readFileSync(path.join(rootDir, 'supabase/test/04_test_double_booking_and_exclusions.sql'), 'utf8');
+    expect(sql4).toContain('btree_gist');
+    expect(sql4).toContain('bookings_no_overlapping_active_dates');
+    expect(sql4).toContain('trg_bookings_compute_return_at');
+    expect(sql4).toContain('exclusion_violation');
+
+    // 05: Platform Invariants & Public RPC Grants
+    const sql5 = fs.readFileSync(path.join(rootDir, 'supabase/test/05_test_platform_invariants_and_rpcs.sql'), 'utf8');
+    expect(sql5).toContain('platform_settings');
+    expect(sql5).toContain('trg_enforce_car_deposit_policy');
+    expect(sql5).toContain('trg_car_catalog_max_limit');
+    expect(sql5).toContain('bookings_days_check');
+    expect(sql5).toContain('get_nearby_cars');
+    expect(sql5).toContain('create_booking');
+  });
 });
 

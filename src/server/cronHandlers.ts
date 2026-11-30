@@ -26,9 +26,12 @@ export async function handleCronExpireBookings(req: ApiRequest, res: ApiResponse
     return res.status(500).json({ error: error.message, correlationId });
   }
 
+  const autoCompleteRes = await supabase.rpc('auto_complete_returned_bookings', { p_limit: 100 });
+
   return res.json({
     ok: true,
     expiredCount: Number(data ?? 0),
+    autoCompletedCount: !autoCompleteRes.error ? Number(autoCompleteRes.data ?? 0) : 0,
     correlationId,
     timestamp: new Date().toISOString(),
   });
