@@ -1,3 +1,8 @@
+/**
+ * @reference docs/m3allem-frontend/PROTOTYPE_TEMPLATE_REFERENCE.md
+ * مرجع القالب التجريبي: مستوحى من نمط أكورديون الأسئلة الشائعة فائق الخفة (Zero-Dependency Accordion)
+ * مع الالتزام التام بالهوية البصرية واللوحة اللونية لمنصة Karya (الأزرق الأطلسي والنيلي وخط Cairo).
+ */
 import React, { useId, useState } from 'react';
 import { ChevronDown, HelpCircle } from 'lucide-react';
 

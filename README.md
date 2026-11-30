@@ -24,6 +24,7 @@
 | **دليل المقارنة والجاهزية** | [`docs/VERSION_COMPARISON_AND_READINESS.md`](./docs/VERSION_COMPARISON_AND_READINESS.md) | قياسات الجاهزية الرقمية والفروقات مقارنة بالنسخة الأولية السابقة. |
 | **التحصين المالي والمحاسبي** | [`docs/FINANCIAL_HARDENING_PROPOSAL.md`](./docs/FINANCIAL_HARDENING_PROPOSAL.md) | القواعد المحاسبية، رقم الحساب المرن، معادلة صيانة أموال العمولات والنزاعات. |
 | **خطة استقطاب الوكالات** | [`docs/AGENCY_OUTREACH_PLAN.md`](./docs/AGENCY_OUTREACH_PLAN.md) | استراتيجية التوسع الميداني، إقناع الوكالات، ونماذج العقود والتواصل. |
+| **مرجع القالب التجريبي** | [`docs/m3allem-frontend/PROTOTYPE_TEMPLATE_REFERENCE.md`](./docs/m3allem-frontend/PROTOTYPE_TEMPLATE_REFERENCE.md) | مرجع تصاميم الواجهات والتفاعلات المستقلة المستلهمة مع قواعد الفصل البصري الصارم. |
 | **دليل بيئة Supabase** | [`supabase/README.md`](./supabase/README.md) | التوثيق الداخلي لمجلد الترحيلات والاختبارات الآلية SQL. |
 
 ---

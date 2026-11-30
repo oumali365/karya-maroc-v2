@@ -1,3 +1,8 @@
+/**
+ * @reference docs/m3allem-frontend/PROTOTYPE_TEMPLATE_REFERENCE.md
+ * مرجع القالب التجريبي: مستوحى من شريط شارات الأمان والثقة (Trust Badges Row) والبطاقات الزجاجية
+ * المدمجة ضمن الهوية البصرية الرسمية لمنصة Karya.
+ */
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   MapPin,
