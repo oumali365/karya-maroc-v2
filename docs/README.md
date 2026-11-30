@@ -9,6 +9,7 @@
 | الملف | الغرض |
 |---|---|
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | البنية الهندسية الشاملة للنظام (الواجهة، الخادم، الـ API، التزامن اللحظي، وهيكلة الملفات). |
+| [`VERSION_COMPARISON_AND_READINESS.md`](./VERSION_COMPARISON_AND_READINESS.md) | مقارنة النسخة القديمة والحالية، نقاط القوة، ونِسب التطور والجاهزية والأخطاء. |
 | [`DATABASE_AND_MIGRATIONS.md`](./DATABASE_AND_MIGRATIONS.md) | مرجع قاعدة البيانات، الترحيلات التسلسلية (`0001`–`0006` + `seed.sql`)، الدوال، الـ RLS، ودورة حياة الحجز. |
 | [`API_REFERENCE.md`](./API_REFERENCE.md) | مرجع نقاط البرمجة الـ 14 (`/api/*`)، المصادقة، الحماية، وقائمة إجراءات الوكالة والإدارة. |
 | [`SECURITY_AND_INVARIANTS.md`](./SECURITY_AND_INVARIANTS.md) | الثوابت الحاكمة، آليات منع الحجز المزدوج، عزل الأسرار، الخصوصية، ونهج `Fail-Closed`. |
