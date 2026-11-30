@@ -503,6 +503,25 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     );
     expect(m0007).toContain('settle_booking_internal');
     expect(m0007).toContain('admin_resolve_dispute');
+
+    const m0008 = fs.readFileSync(
+      path.join(rootDir, 'supabase/migrations/0008_security_and_rls_verification.sql'),
+      'utf8',
+    );
+    expect(m0008).toContain('transition_booking_status');
+    expect(m0008).toContain('TO service_role');
+
+    const sqlTest1 = fs.readFileSync(
+      path.join(rootDir, 'supabase/test/01_test_booking_lifecycle.sql'),
+      'utf8',
+    );
+    expect(sqlTest1).toContain('ASSERT');
+
+    const sqlTest2 = fs.readFileSync(
+      path.join(rootDir, 'supabase/test/02_test_financial_hardening.sql'),
+      'utf8',
+    );
+    expect(sqlTest2).toContain('bookings_settlement_equation_check');
   });
 });
 
