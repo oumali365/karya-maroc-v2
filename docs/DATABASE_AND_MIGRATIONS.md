@@ -1,203 +1,78 @@
-دليل بيئة قاعدة البيانات Supabase — منصة Karya
-يحتوي هذا المجلد (supabase/) على جميع المكونات البرمجية المسؤولة عن بناء، وتهيئة، وتأمين، واختبار قاعدة بيانات منصة Karya (PostgreSQL / Supabase).
+# مرجع قاعدة البيانات والترحيلات — Karya
 
-📁 هيكل المجلد
-supabase/
-├── migrations/                             # ملفات الترحيل الهيكلية المرتبة زمنياً (0001 - 0008)
-│   ├── 0001_extensions_and_core_tables.sql
-│   ├── 0002_triggers_and_lifecycle_engine.sql
-│   ├── 0003_rls_and_storage_hardening.sql
-│   ├── 0004_public_and_customer_rpcs.sql
-│   ├── 0005_agency_session_and_admin_rpcs.sql
-│   ├── 0006_realtime_and_cron_jobs.sql
-│   ├── 0007_financial_hardening.sql
-│   └── 0008_security_and_rls_verification.sql
-├── seed.sql                                # بيانات التأسيس الأولية (المدن، إعدادات المنصة، بنوك التحويل، الكتالوج، الوكالات التجريبية)
-├── test/                                   # حزمة اختبارات التحقق المتسلسلة (Zero-Side-Effects عبر ROLLBACK)
-│   ├── 01_test_booking_lifecycle.sql
-│   ├── 02_test_financial_hardening.sql
-│   ├── 03_test_security_and_rls.sql
-│   ├── 04_test_double_booking_and_exclusions.sql
-│   └── 05_test_platform_invariants_and_rpcs.sql
-└── README.md                               # هذا الدليل التوجيهي
-🚀 1. ترتيب التثبيت والترحيل (Execution Order)
-عند إنشاء مشروع Supabase جديد أو إعادة ضبط قاعدة البيانات، يجب تنفيذ الملفات وفق الترتيب الدقيق التالي (عبر Supabase SQL Editor أو أداة Supabase CLI):
+تعتمد المنصة على قاعدة بيانات **PostgreSQL (Supabase)** تُنشأ حصراً عبر سلسلة الترحيلات المرتبة في `supabase/migrations/` متبوعة بملف التأسيس `supabase/seed.sql`.
 
-migrations/0001_extensions_and_core_tables.sql:
-تفعيل إضافات pgcrypto وbtree_gist.
-إنشاء الجداول الـ 15 الأساسية مع الفهارس وقيد الاستبعاد الذري لمنع الحجز المزدوج (bookings_no_overlapping_active_dates).
-migrations/0002_triggers_and_lifecycle_engine.sql:
-محرك تدقيق الأمان (log_audit_event)، وحساب نقاط ثقة الوكالة (recalculate_agency_trust_score).
-مشغّل حساب نهاية الكراء التلقائي الحتمي (trg_bookings_compute_return_at).
-مشغّل حراسة سجلات الحجز ومنع التعديل الخارجي المباشر (trg_guard_booking_update).
-قيود سقف الكتالوج (50 موديلاً) وسياسة الضمانة المالية (0، 1000، 2000، 3000 درهم).
-migrations/0003_rls_and_storage_hardening.sql:
-تفعيل سياسات الأمان على مستوى الصف (RLS) على جميع الجداول الـ 15.
-حجب الأعمدة الحساسة (REVOKE SELECT) عن المفاتيح العامة (anon, authenticated).
-ضبط سلات التخزين: car-photos (عامة) وpayment-receipts (خاصة وسرية).
-migrations/0004_public_and_customer_rpcs.sql:
-دوال البحث الجغرافي (get_nearby_cars) وإعدادات المنصة.
-دوال الزبون الذرية مع حجز الأقفال FOR UPDATE ومعالجة مفاتيح عدم التكرار (create_booking, submit_payment_receipt, إلخ).
-migrations/0005_agency_session_and_admin_rpcs.sql:
-نظام إدارة جلسات الوكالات بالهاتف والرمز السري (token_hash).
-دوال إدارة أسطول الوكالة (14 إجراء).
-دوال لوحة تحكم الإدارة العليا.
-migrations/0006_realtime_and_cron_jobs.sql:
-إشعارات الوقت الفعلي الآمنة والخالية من البيانات الشخصية (karya:booking-events).
-وظائف الصيانة الدورية (expire_stale_pending_bookings, get_operational_metrics).
-migrations/0007_financial_hardening.sql:
-تطبيق معادلة صيانة أموال التسوية (retained_commission_amount + refunded_commission_amount = commission_amount).
-حظر تكرار مراجع التحويل البنكي (uniq_booking_bank_transfer_ref).
-دوال حل النزاعات (admin_resolve_dispute) ورفض الدفع مع تمديد الصلاحية (admin_reject_payment).
-migrations/0008_security_and_rls_verification.sql:
-سحب صلاحيات التنفيذ للدوال الحساسة وقصرها على service_role.
-قفل دوال الإدارة والتحقق من عدم إمكانية استدعائها من أدوار anon.
-seed.sql:
-ملء البيانات المرجعية الأساسية: المدن المغربية الـ 12، إعدادات السياسة المالية، بنوك التحويل (التجاري وفا بنك، البنك الشعبي، بنك أفريقيا)، وكتالوج السيارات الاقتصادية المعتمدة.
-🔒 2. مصفوفة الأمان وقواعد RLS (Security Invariants)
-الجدول	حالة RLS	الصلاحيات العامة (anon)	الصلاحيات الخاصة بالإدارة/الخادم (service_role)
-bookings	✅ مفعلة	قراءة الحجز الشخصي فقط عبر التوكن أو رقم الهاتف الموثق	وصول كامل وسيطري
-platform_admins	✅ مفعلة	محجوبة تماماً؛ عمود pin_hash مسحوب	قراءة الحساب الإداري المرتبط
-agencies	✅ مفعلة	قراءة الوكالات المعتمدة فقط؛ أرقام الحسابات وpin_hash محجوبة	وصول وإدارة كاملة
-agency_sessions	✅ مفعلة	محجوبة تماماً عن المتصفح	معالجة حصرية عبر الخادم الوسيط (/api/agency/*)
-idempotency_keys	✅ مفعلة	محجوبة تماماً	فحص ومعالجة التكرار داخل الدوال الذرية
-audit_logs	✅ مفعلة	ممنوع الإدخال أو التعديل المباشر	قراءة الإدارة، وتسجيل آلي عبر دوال SECURITY DEFINER
-payouts	✅ مفعلة	لا يمكن قراءة recipient_rib إلا للإدارة	إدارة المستحقات والتحويلات
-📦 3. سلات التخزين (Storage Buckets)
-car-photos (عامة - Public: true):
-مخصصة لصور أسطول السيارات.
-يسمح بالقراءة للجميع.
-الإضافة والحذف محصوران على الإدارة أو عبر خادم المنصة.
-الحد الأقصى للملف: 5 ميغابايت (image/jpeg, image/png, image/webp).
-payment-receipts (خاصة وسرية - Public: false):
-مخصصة لوصولات التحويل البنكي وتأكيد الـ 10%.
-لا يمكن الوصول إليها عبر روابط مباشرة أو عامة نهائياً.
-الرفع يتم عبر روابط رفع موقعة مسبقاً (Signed Upload URLs) صادرة من الخادم (/api/bookings/receipt-upload).
-المعاينة تتم حصراً عبر روابط تحميل مؤقتة قصيرة الأجل تُنشأ لمديري المنصة (/api/admin/receipt-url).
-🧪 4. حزمة اختبارات التحقق (supabase/test/)
-تتضمن البيئة 5 ملفات اختبار مستقلة مبنية بنظام المعاملات الآمنة: تبدأ بـ BEGIN; وتنتهي بـ ROLLBACK;، بحيث تختبر كافة القواعد دون تلويث أو تعديل بيانات قاعدة البيانات الحقيقية:
+---
 
-01_test_booking_lifecycle.sql:
-اختبار قيود صلاحيات transition_booking_status.
-اختبار عمل مشغّل الحراسة (trg_guard_booking_update).
-اختبار التقدم الكامل لدورة حياة الحجز عبر المراحل الثمانية والتحقق من سجل التاريخ (booking_status_history).
-02_test_financial_hardening.sql:
-اختبار معادلة صيانة التسوية المالية (bookings_settlement_equation_check).
-اختبار منع تكرار مراجع التحويل البنكي (uniq_booking_bank_transfer_ref).
-اختبار سيناريوهات رفض الدفع وحل النزاعات وتسجيل العمولات المستحقة.
-03_test_security_and_rls.sql:
-التحقق البرمجي من تفعيل RLS على جميع الجداول الـ 15.
-التأكد من سحب صلاحيات SELECT عن كافة الأعمدة السرية والـ PII.
-التأكد من سرية سلة وصولات الدفع (payment-receipts).
-04_test_double_booking_and_exclusions.sql:
-التحقق من قيد GiST وتوليد خطأ 23P01 عند محاولة الحجز المزدوج لنفس السيارة في نفس الفترة.
-التحقق من دقة حساب نهاية الكراء التلقائي (return_at = delivery_at + days * 24h).
-التحقق من نجاح الحجوزات المتتابعة (Back-to-back) بدون تداخل.
-05_test_platform_invariants_and_rpcs.sql:
-التحقق من سقف الضمانة المالية (رفض أي مبلغ خارج 0 / 1000 / 2000 / 3000 درهم).
-التحقق من سقف الكتالوج المركزي (الحد الأقصى 50 موديلاً).
-التحقق من صلاحيات استدعاء دوال RPC العامة للزبناء وإلغائها عن غير المصرح لهم.
-لتشغيل أي اختبار:
-انسخ محتوى ملف الاختبار وضعه في نافذة Supabase SQL Editor واضغط Run. إذا تمت العملية بنجاح دون أخطاء، فهذا يعني أن جميع فحوصات الأمان اجتازت التحقق بنسبة 100%.
+## 1. ترتيب التنفيذ الإلزامي
 
-⚙️ 5. متغيرات البيئة للربط مع المنصة
-تُضاف هذه القيم في ملف .env المحلي وإعدادات الاستضافة:
+1. `supabase/migrations/0001_extensions_and_core_tables.sql`
+2. `supabase/migrations/0002_triggers_and_lifecycle_engine.sql`
+3. `supabase/migrations/0003_rls_and_storage_hardening.sql`
+4. `supabase/migrations/0004_public_and_customer_rpcs.sql`
+5. `supabase/migrations/0005_agency_session_and_admin_rpcs.sql`
+6. `supabase/migrations/0006_realtime_and_cron_jobs.sql`
+7. `supabase/migrations/0007_financial_hardening.sql`
+8. `supabase/migrations/0008_security_and_rls_verification.sql`
+9. `supabase/seed.sql`
 
-# مفاتيح الواجهة الأمامية (متاحة للمتصفح - لا تضع فيها service_role أبداً)
-VITE_SUPABASE_URL=https://<your-project-ref>.supabase.co
-VITE_SUPABASE_ANON_KEY=<your-anon-key>
+> جميع ملفات الترحيل محاطة بكتلة معاملة (`BEGIN; ... COMMIT;`) ومكتوبة بصيغة آمنة لإعادة التطبيق (`IF NOT EXISTS` / `CREATE OR REPLACE`).
 
-# مفاتيح الخادم الخلفي فقط (سرية وخاصة بالـ Backend)
-SUPABASE_SERVICE_ROLE_KEY=<your-service-role-key>
-ADMIN_PIN=<platform-admin-pin>
-ADMIN_SESSION_SECRET=<random-32-byte-hex>
-CRON_SECRET=<random-32-byte-hex>
-⚠️ تنبيه أمني بالغ الأهمية: مفتاح SUPABASE_SERVICE_ROLE_KEY يملك صلاحيات تخطي الـ RLS بالكامل؛ لذا يُمنع منعاً باتاً استيراده في كود الواجهة الأمامية (src/) ويجب أن يبقى محصوراً في بيئة الخادم (src/server/ أو دوال الـ API).
+---
 
-🌐 6. دليل النشر الإنتاجي على Vercel بدون أخطاء (Zero-Error Vercel Deployment)
-يتبع تطبيق Karya نموذج المعمارية الهجينة: React SPA سريع عبر Vite للواجهة الأمامية، مع Vercel Serverless Functions (في مجلد /api) لمعالجة طلبات الإدارة، والوكالات، وتأكيد وصولات الدفع، ومهام الـ Cron الآمنة.
+## 2. الجداول الـ 15 (`0001_extensions_and_core_tables.sql`)
 
-باتباع هذه الخطوات بدقة، تضمن نجاح عملية النشر (Build & Deploy) بنسبة 100% ودون أي أخطاء:
+| الفئة | الجداول | الدور |
+|---|---|---|
+| **مرجعية المنصة** | `cities`, `platform_admins`, `platform_banks`, `platform_settings` | المدن المغربية، حسابات الإدارة، حسابات التحويل البنكي للمنصة، وإعدادات السياسة العامة. |
+| **الوكالات والأسطول** | `agencies`, `agency_sessions`, `car_catalog`, `agency_cars` | حسابات الوكالات وتقييماتها، جلسات الوكالات (`token_hash`)، الكتالوج المركزي (حد 50 موديلاً)، وعروض السيارات. |
+| **الحجوزات والمالية** | `bookings`, `booking_status_history`, `idempotency_keys`, `payouts` | الحجوزات مع عمود `return_at` المحسوب، سجل تغير الحالات، مفاتيح عدم التكرار، وسجل العمولات. |
+| **الثقة والتدقيق** | `agency_reviews`, `booking_complaints`, `audit_logs` | تقييمات الزبناء، الشكاوى، وسجل التدقيق الشامل. |
 
-أ) الفحص المحلي الإلزامي قبل رفع الكود (Pre-flight Checks)
-قبل إرسال الكود إلى GitHub/GitLab، شغّل هذه الأوامر الثلاثة محلياً للتأكد من خلو المشروع من أخطاء الـ Typescript أو الاختبارات أو البناء:
+### القيد الذري لمنع الحجز المزدوج
+* يفعّل `0001` إضافة `btree_gist` ويفرض قيد استبعاد على جدول `bookings`:
+  `EXCLUDE USING gist (agency_car_id WITH =, tstzrange(delivery_at, return_at, '[)') WITH &&)` للحالات غير المنتهية (`WHERE status NOT IN ('cancelled', 'completed', 'refunded')`).
+* يُحسب `return_at` تلقائياً عبر Trigger (`compute_booking_return_at`) في `0002` حتى يكون عمود النطاق `IMMUTABLE`.
 
-# 1. فحص سلامة الأنواع وعدم وجود واردات مفقودة
-npm run lint
+---
 
-# 2. تشغيل حزمة اختبارات الوحدة والسياسات والأمان
-npm test
+## 3. الدوال والمحركات (`0002` + `0004` + `0005` + `0006` + `0007` + `0008`)
 
-# 3. محاكاة عملية بناء الإنتاج (Production Build)
-npm run build
-إذا اجتازت الأوامر الثلاثة بنجاح، فالكود جاهز تماماً للنشر على Vercel دون أي تعثر.
+* **الحماية والتدقيق (`0002`):**
+  * `guard_booking_update()`: يمنع تعديل سجل الحجز خارج السياق الداخلي (`karya.allow_internal_booking_mutation = 'on'`) ويحمي `deposit_policy_snapshot` من التعديل.
+  * `transition_booking_status(...)`: المرجع الوحيد لانتقالات حالات الحجز، يتحقق من مصفوفة الانتقالات القانونية ويسجل في `booking_status_history` و`audit_logs`.
+  * `is_admin_or_pin(...)`: يتحقق من هوية الإدارة عبر `auth.uid()` أو `service_role` أو `pin_hash`.
+* **دوال الزبون والبحث (`0004`):**
+  * `get_platform_settings()`, `get_nearby_cars(...)`
+  * `create_booking(...)`: يغلق مسودات `pending_payment` المنتهية أولاً، يقفل صف السيارة عبر `FOR UPDATE OF c`، ويعالج تصادم التواريخ (`23P01`).
+  * `submit_payment_receipt(...)`, `cancel_pending_booking(...)`
+  * `get_customer_booking_by_phone(...)`, `get_customer_bookings_by_token(...)`
+  * `request_full_refund(...)`, `submit_booking_review(...)`, `submit_booking_complaint(...)` (بالمعامل الموحد `p_customer_phone`).
+* **دوال الوكالة والإدارة (`0005`):**
+  * جلسات الوكالة: `create_agency_session`, `verify_agency_session_token`, `revoke_agency_session`, `register_agency_by_phone`, `login_agency_by_phone`.
+  * إدارة الوكالة (`14` عملية): `agency_get_cars`, `agency_add_catalog_car`, `agency_update_car`, `agency_delete_car`, `agency_update_profile`, `agency_change_pin`, `agency_delete_account`, `agency_get_bookings`, `agency_respond_precheck`, `agency_confirm_booking`, `agency_reject_booking`, `agency_mark_ready_for_pickup`, `agency_report_customer_issue`, `agency_confirm_car_delivery`, `agency_mark_rental_in_progress`, `agency_confirm_car_return`.
+  * لوحة الإدارة: `admin_get_dashboard_data` والدوال التنفيذية (`verify_payment`, `allow_refund`, `mark_payout_sent`, `verify_agency`, `reset_agency_pin`, `reassign_booking`, `manage_agency_perks`, `handle_complaint`, `update_platform_settings`, `upsert_catalog_car`, `delete_catalog_car`).
+* **التزامن والجدولة (`0006`):**
+  * `karya_emit_booking_event()`: Trigger يرسل بثاً غير حامل لبيانات شخصية (`karya:booking-events`).
+  * `expire_stale_pending_bookings(p_limit)`: يلغي مسودات الدفع المعلقة التي تجاوزت صلاحيتها ويحرر السيارة.
+  * `get_operational_metrics()`: يحسب التنبيهات التشغيلية المتأخرة ومؤشرات لوحة الإدارة.
+* **التحصين المالي والمحاسبي (`0007`):**
+  * `admin_reject_payment(...)`: رفض وصل الدفع مع توضيح السبب وتمديد صلاحية الحجز لتصحيح الدفع.
+  * `admin_resolve_dispute(...)`: تسوية النزاعات وفق معادلة الصيانة المحاسبية (`retained + refunded = commission`).
+  * `admin_upsert_platform_bank(...)` و`admin_toggle_platform_bank(...)`: إدارة ديناميكية لحسابات وبنوك المنصة مع دعم رفع الشعارات وتعدد القنوات.
+  * `auto_complete_returned_bookings(...)`: إتمام تلقائي للحجوزات المعادة المستقرة بعد 48 ساعة دون نزاعات مفتوحة.
+* **التحصين الأمني الإلزامي لـ RPCs (`0008`):**
+  * إلغاء الصلاحيات العامة (`REVOKE ALL FROM PUBLIC, anon, authenticated`) على دوال الانتقالات، التسوية، الجدولة، والتحقق وحصر تنفيذها بـ `service_role`.
 
-ب) إعداد المشروع في لوحة تحكم Vercel (Project Configuration)
-عند ربط مستودع Git على Vercel:
+---
 
-Framework Preset: اختر Vite (سيتعرف عليه Vercel تلقائياً).
-Root Directory: ./ (المجلد الرئيسي).
-Build Command: npm run build أو اتركه افتراضياً vite build.
-Output Directory: dist.
-Install Command: npm install.
-Node.js Version: اختر الإصدار 20.x أو 22.x من (Settings ➔ General ➔ Node.js Version).
-ج) ضبط متغيرات البيئة الـ 9 الإلزامية (Environment Variables)
-في لوحة تحكم Vercel، انتقل إلى: Settings ➔ Environment Variables وأضف المتغيرات التالية لجميع البيئات (Production, Preview, Development):
+## 4. سياسات RLS والتخزين (`0003_rls_and_storage_hardening.sql`)
 
-اسم المتغير	الاستخدام	القيمة المطلوبة / المصدر
-VITE_SUPABASE_URL	واجهة المستخدم (Vite)	رابط مشروع Supabase (https://<project-ref>.supabase.co)
-VITE_SUPABASE_ANON_KEY	واجهة المستخدم (Vite)	المفتاح العام anon public key من إعدادات Supabase
-VITE_SUPPORT_WHATSAPP	زر الدعم الفني للزبناء	رقم هاتف واتساب الدعم (مثال: 0772865632)
-SUPABASE_URL	دوال الخادم (/api/*)	نفس رابط مشروع Supabase
-SUPABASE_ANON_KEY	دوال الخادم (/api/*)	نفس المفتاح العام anon key
-SUPABASE_SERVICE_ROLE_KEY	دوال الخادم الحساسة	مفتاح service_role secret (سرّي جداً - لا تضع بادئة VITE_ قبله)
-ADMIN_PIN	تسجيل دخول مديري المنصة	رمز سري معقد من 6 إلى 12 خانة (مثال: Karya@Cas@2026)
-ADMIN_SESSION_SECRET	توقيع جلسات الإدارة	نص عشوائي قوي 64 خانة (توليد: openssl rand -hex 32)
-CRON_SECRET	تأمين مسار تنظيف الحجوزات	نص عشوائي قوي 64 خانة (توليد: openssl rand -hex 32)
-💡 ملاحظة: يتم توليد النصوص العشوائية بسهولة عبر شاشة الأوامر:
-
-openssl rand -hex 32
-د) بنية ملف vercel.json وحل مشكلة 404 عند التحديث
-تم تجهيز ملف vercel.json في المشروع مسبقاً بقواعد ذكية لإعادة التوجيه (Rewrites):
-
-{
-  "rewrites": [
-    {
-      "source": "/((?!api/|assets/|.*\\..*).*)",
-      "destination": "/index.html"
-    }
-  ],
-  "crons": [
-    {
-      "path": "/api/cron/expire-bookings",
-      "schedule": "*/10 * * * *"
-    }
-  ]
-}
-فائدة الـ Rewrites: تمنع ظهور خطأ 404 Not Found عند قيام المستخدم بتحديث الصفحة (Refresh) على مسارات الواجهة مثل /my-bookings أو فتح نافذة الإدارة، مع الحفاظ الكامل على استثناء دوال /api/* وملفات /assets/* لتعمل كـ Serverless Functions وملفات ثابتة أصلية.
-فائدة الـ Crons: يستدعي مسار تنظيف الحجوزات تلقائياً كل 10 دقائق (*/10 * * * *).
-هـ) اختبار الجاهزية الفوري بعد النشر (Post-Deployment Smoke Test)
-بمجرد اكتمال النشر وحصولك على رابط التطبيق (https://your-domain.vercel.app)، تحقق من النقاط التالية بالترتيب:
-
-فحص نقطة السلامة العامة: افتح في المتصفح: https://your-domain.vercel.app/api/health يجب أن تستجيب بـ 200 OK وجسم JSON يوضح حالة الخادم والبيئة:
-
-{ "status": "ok", "app": "karya-api", "timestamp": "..." }
-فحص جلسة المدير: افتح: https://your-domain.vercel.app/api/admin/session يجب أن تستجيب بـ authenticated: false دون أي خطأ 500 (مما يؤكد عمل اتصال Supabase الخلفي).
-
-تسجيل دخول الإدارة: اضغط 5 مرات متتالية على شارة الثقة في تذييل الموقع، أدخل رمز ADMIN_PIN الذي قمت بضبطه في Vercel، وتأكد من فتح لوحة التحكم الإدارية بالكامل.
-
-تجربة رفع وصل الدفع: قم بتجربة حجز سيارة ورفع صورة وصل تجريبية للتأكد من قدرة الخادم على إنشاء Signed Upload URL بنجاح مع Supabase Storage.
-
-و) معالجة الأخطاء الشائعة وحلولها (Troubleshooting)
-الخطأ: Supabase service client not configured (503):
-
-السبب: نسيت إضافة SUPABASE_SERVICE_ROLE_KEY أو SUPABASE_URL في Vercel Environment Variables.
-الحل: أضف المتغيرات في لوحة Vercel واضغط Redeploy.
-الخطأ: Unauthorized cron execution (401):
-
-السبب: عدم تطابق أو غياب متغير CRON_SECRET في إعدادات Vercel.
-الحل: تأكد من إدخال نفس قيمة CRON_SECRET في Environment Variables.
-الخطأ: الصفحة لا تُظهر أي سيارات (قائمة فارغة):
-
-السبب: لم يتم تنفيذ ملف supabase/seed.sql في قاعدة البيانات.
-الحل: افتح Supabase SQL Editor، الصق محتوى seed.sql ونفّذه، وستظهر سيارات الأسطول فوراً.
+* **تفعيل RLS على الـ 15 جدولاً** عبر **29 سياسة**.
+* **سحب صلاحيات القراءة الحساسة (`REVOKE SELECT`):**
+  * حجب `pin_hash, bank_name, bank_account_holder, bank_rib` من `agencies` عن `anon, authenticated`.
+  * حجب `phone, whatsapp_phone, commercial_register` من `agencies` عن `anon`.
+  * حجب `pin_hash` من `platform_admins` عن `anon, authenticated`.
+* **حاويات التخزين (Storage Buckets):**
+  * `payment-receipts`: **خاصة (`public = false`)**، لا يُرفع إليها إلا عبر Signed Upload URL صادر من `/api/bookings/receipt-upload`، ولا تُقرأ إلا عبر Signed URL مؤقت من `/api/admin/receipt-url`.
+  * `car-photos`: قراءة عامة، والكتابة والحذف مقصورة على الإدارة والخادم.
