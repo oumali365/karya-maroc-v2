@@ -1,20 +1,30 @@
 import React from 'react';
 import { MapPin, Check } from 'lucide-react';
+import { MOROCCAN_CITIES } from '../lib/supabase';
 
-export interface CityCardOption {
+interface CityCardOption {
   cityFr: string;
   cityAr: string;
   subtitle: string;
 }
 
-export const DELIVERY_CITIES: CityCardOption[] = [
-  { cityFr: 'Casablanca', cityAr: 'الدار البيضاء', subtitle: 'التسليم داخل المدينة' },
-  { cityFr: 'Rabat', cityAr: 'الرباط', subtitle: 'التسليم داخل المدينة' },
-  { cityFr: 'Marrakech', cityAr: 'مراكش', subtitle: 'التسليم داخل المدينة' },
-  { cityFr: 'Tangier', cityAr: 'طنجة', subtitle: 'التسليم داخل المدينة' },
-  { cityFr: 'Fès', cityAr: 'فاس', subtitle: 'التسليم داخل المدينة' },
-  { cityFr: 'Agadir', cityAr: 'أكادير', subtitle: 'التسليم داخل المدينة' },
-];
+const DELIVERY_CITY_SLUGS = [
+  'casablanca',
+  'rabat',
+  'marrakech',
+  'tangier',
+  'fes',
+  'agadir',
+] as const;
+
+const DELIVERY_CITIES: CityCardOption[] = DELIVERY_CITY_SLUGS.map((slug) => {
+  const city = MOROCCAN_CITIES.find((c) => c.slug === slug);
+  return {
+    cityFr: city?.nameFr ?? slug,
+    cityAr: city?.nameAr ?? slug,
+    subtitle: 'التسليم داخل المدينة',
+  };
+});
 
 interface CitySelectorProps {
   selectedCity: string;

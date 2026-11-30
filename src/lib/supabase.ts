@@ -49,11 +49,7 @@ export function formatDH(amount: number): string {
   return `${amount.toFixed(2)} DH`;
 }
 
-export function formatMAD(amount: number): string {
-  return `${Math.round(amount)} درهم`;
-}
-
-export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
   const earthRadiusKm = 6371;
   const dLat = toRad(lat2 - lat1);

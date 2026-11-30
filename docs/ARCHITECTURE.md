@@ -93,16 +93,21 @@
 
 ---
 
-## 4. دورة حياة الحجز (State Machine)
+## 4. دورة حياة الحجز (State Machine — 14 حالة)
 تُدار جميع الانتقالات عبر `public.transition_booking_status(...)`:
 * `pending_payment` ← `payment_uploaded` | `cancelled` (تُلغى تلقائياً بعد ساعتين عبر Cron إذا لم يُرفع وصل).
-* `payment_uploaded` ← `payment_verified` | `cancelled` | `refund_requested`.
-* `payment_verified` ← `confirmed` | `rejected_by_agency` | `reassigned` | `refund_requested`.
-* `confirmed` ← `ready_for_pickup` | `rejected_by_agency` | `cancelled`.
-* `ready_for_pickup` ← `car_delivered` | `cancelled`.
-* `car_delivered` ← `rental_in_progress`.
-* `rental_in_progress` ← `completed`.
-* `rejected_by_agency` ← `reassigned` | `refund_requested` | `refunded`.
+* `payment_uploaded` ← `payment_verified` | `confirmed` | `rejected` | `refund_requested` | `cancelled`.
+* `payment_verified` ← `confirmed` | `ready_for_pickup` | `car_delivered` | `rejected` | `refund_requested` | `disputed` | `cancelled`.
+* `confirmed` ← `ready_for_pickup` | `car_delivered` | `rejected` | `refund_requested` | `disputed` | `cancelled`.
+* `ready_for_pickup` ← `car_delivered` | `disputed` | `refund_requested` | `cancelled`.
+* `car_delivered` ← `rental_in_progress` | `returned` | `completed` | `disputed`.
+* `rental_in_progress` ← `returned` | `completed` | `disputed`.
+* `returned` ← `completed` | `disputed`.
+* `completed` ← `disputed` (حالة مغلقة باستثناء فتح نزاع لاحق).
+* `rejected` ← `payment_verified` (عند إعادة التعيين لوكالة بديلة) | `refund_requested` | `refunded`.
+* `refund_requested` ← `refunded` | `payment_verified` | `disputed`.
+* `disputed` ← `completed` | `refund_requested` | `refunded` | `cancelled`.
+* الحالات النهائية المغلقة: `refunded` و`cancelled`.
 
 ---
 

@@ -22,16 +22,18 @@ import {
   STARTER_CARS,
   resolveCatalogImage,
 } from '../data/starterData';
+import { AgencyGroupList } from './AgencyGroupList';
 import {
-  AgencyGroupList,
+  filterCarOffers,
   formatAgenciesCountAr,
   formatCarsCountAr,
   groupCarsByAgency,
-} from './AgencyGroupList';
-import { filterCarOffers } from '../lib/agencyGrouping';
+} from '../lib/agencyGrouping';
 import {
   computePriceBenchmark,
   fetchPlatformSettings,
+  formatDaysAr,
+  formatLicenseYearsLabelAr,
   getCachedPlatformSettings,
   type PriceBenchmarkResult,
 } from '../lib/bookingPolicy';
@@ -64,11 +66,6 @@ function getDefaultPickupDate(): string {
   return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
 }
 
-function formatDays(d: number): string {
-  if (d <= 10) return `${d} أيام`;
-  return `${d} يومًا`;
-}
-
 const CUSTOMER_FAQS = [
   {
     q: 'كيف تعمل الضمانة المالية في Karya؟ وهل يتوفر كراء بدون ضمانة؟',
@@ -80,7 +77,7 @@ const CUSTOMER_FAQS = [
   },
   {
     q: 'كيف أسترجع مبلغ التأكيد (10%) إذا اعتذرت الوكالة أو تعذّر التسليم؟',
-    a: 'إذا اعتذرت الوكالة عن توفير السيارة أو تعذّر تسليمها في الموعد، يمكنك طلب استرجاع الـ 10% كاملة من صفحة «حجوزاتي» مع إدخال رقم حسابك البنكي (RIB)، كما يمكن لفريق Karya اقتراح سيارة بديلة في نفس المدينة.',
+    a: 'إذا اعتذرت الوكالة عن توفير السيارة أو تعذّر تسليمها في الموعد، يمكنك طلب استرجاع الـ 10% كاملة من صفحة «حجوزاتي» مع إدخال رقم حسابك البنكي أو رقم هاتفك للاسترجاع، كما يمكن لفريق Karya اقتراح سيارة بديلة في نفس المدينة.',
   },
   {
     q: 'ما هي شروط الحجز وأقدمية رخصة السياقة المطلوبة؟',
@@ -335,7 +332,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
           <p className="flex items-center gap-2 text-xs text-slate-100">
             <ShieldCheck className="w-4 h-4 text-[var(--karya-accent)] shrink-0" aria-hidden="true" />
             <span>
-              رخصة سياقة منذ {platformSettings.min_license_years === 2 ? 'سنتين' : `${platformSettings.min_license_years} سنوات`} على الأقل · كراء ابتداءً من 3 أيام · بدون شيك ضمان
+              رخصة سياقة منذ {formatLicenseYearsLabelAr(platformSettings.min_license_years)} على الأقل · كراء ابتداءً من 3 أيام · بدون شيك ضمان
             </span>
           </p>
         </div>
@@ -411,7 +408,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 >
                   {[3, 4, 5, 7, 10, 14, 30].map((d) => (
                     <option key={d} value={d}>
-                      {formatDays(d)}
+                      {formatDaysAr(d)}
                     </option>
                   ))}
                 </select>

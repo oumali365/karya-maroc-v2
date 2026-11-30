@@ -275,7 +275,7 @@ export const BankTransferCheckout: React.FC<BankTransferCheckoutProps> = ({
               })}
             </div>
 
-            {/* Selected Bank RIB Card */}
+            {/* Selected Bank Account Card */}
             <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3.5 sm:p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="text-[var(--karya-text-muted)]">اسم المستفيد</span>
@@ -285,7 +285,7 @@ export const BankTransferCheckout: React.FC<BankTransferCheckoutProps> = ({
               </div>
 
               <div className="flex items-center justify-between gap-3 pt-0.5">
-                <span className="text-xs text-[var(--karya-text-muted)]">رقم RIB</span>
+                <span className="text-xs text-[var(--karya-text-muted)]">رقم الحساب</span>
                 <button
                   type="button"
                   onClick={handleCopyRib}
@@ -296,7 +296,7 @@ export const BankTransferCheckout: React.FC<BankTransferCheckoutProps> = ({
                   }`}
                 >
                   {copiedRib ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedRib ? 'تم النسخ' : 'نسخ RIB'}</span>
+                  <span>{copiedRib ? 'تم النسخ' : 'نسخ رقم الحساب'}</span>
                 </button>
               </div>
 
@@ -313,7 +313,7 @@ export const BankTransferCheckout: React.FC<BankTransferCheckoutProps> = ({
 
               {copiedRib && (
                 <p className="text-[11px] font-bold text-emerald-700 text-center">
-                  تم نسخ رقم الحساب البنكي RIB بنجاح
+                  تم نسخ رقم الحساب بنجاح
                 </p>
               )}
             </div>

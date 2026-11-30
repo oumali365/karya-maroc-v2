@@ -52,10 +52,12 @@ import {
   computeAgencyTrustScore,
   computePriceBenchmark,
   fetchPlatformSettings,
+  formatLicenseYearsLabelAr,
   getAvailableDepositTiers,
   getBookingStatusLabelAr,
   getCachedPlatformSettings,
   getDepositTierInfo,
+  getEffectiveCommissionRate,
   sanitizeAgencyBookingPii,
   validateDepositAmount,
 } from '../lib/bookingPolicy';
@@ -125,7 +127,9 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
     !isSupabaseConfigured && !import.meta.env.PROD ? STARTER_CARS : [],
   );
   const [bookings, setBookings] = useState<AgencyBookingRecord[]>([]);
-  const [catalog, setCatalog] = useState<CatalogCar[]>(STARTER_CATALOG);
+  const [catalog, setCatalog] = useState<CatalogCar[]>(
+    !isSupabaseConfigured && !import.meta.env.PROD ? STARTER_CATALOG : [],
+  );
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(() =>
     getCachedPlatformSettings(),
   );
@@ -170,8 +174,12 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
   };
 
   const loadCatalog = async () => {
-    if (!isSupabaseConfigured) {
+    if (!isSupabaseConfigured && !import.meta.env.PROD) {
       setCatalog(STARTER_CATALOG);
+      return;
+    }
+    if (!isSupabaseConfigured) {
+      setCatalog([]);
       return;
     }
     try {
@@ -181,14 +189,14 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
         .order('brand', { ascending: true })
         .order('model', { ascending: true });
 
-      if (!error && Array.isArray(data) && data.length > 0) {
+      if (!error && Array.isArray(data)) {
         setCatalog(data.map((row) => mapCatalogRow(row as Record<string, any>)));
         return;
       }
     } catch {
-      // Fallback to STARTER_CATALOG
+      // Fail-closed in configured/PROD mode: do not inject starter non-UUID catalog rows
     }
-    setCatalog(STARTER_CATALOG);
+    setCatalog(!isSupabaseConfigured && !import.meta.env.PROD ? STARTER_CATALOG : []);
   };
 
   const mapServerCars = (rawCars: Record<string, any>[], agencyName: string): CarOffer[] =>
@@ -222,13 +230,19 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
 
   const mapServerBookings = (
     rawBookings: Record<string, any>[],
-    agencyId: string,
-  ): AgencyBookingRecord[] =>
-    rawBookings.map((row) => {
+    agencyProfile: AgencyProfile,
+  ): AgencyBookingRecord[] => {
+    const fallbackCommRate = getEffectiveCommissionRate(
+      platformSettings,
+      agencyProfile.commission_override,
+    );
+    return rawBookings.map((row) => {
+      const totalAmt = Number(row.total_amount);
+      const fallbackCommission = Number((totalAmt * fallbackCommRate).toFixed(2));
       const record: AgencyBookingRecord = {
         id: String(row.id),
         booking_code: String(row.booking_code || row.id.slice(0, 8)),
-        agency_id: row.agency_id ? String(row.agency_id) : agencyId,
+        agency_id: row.agency_id ? String(row.agency_id) : agencyProfile.id,
         agency_car_id: row.agency_car_id ? String(row.agency_car_id) : null,
         customer_name: String(row.customer_name || ''),
         customer_cin: String(row.customer_cin || ''),
@@ -240,9 +254,11 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
         daily_price: Number(row.daily_price),
         deposit_amount: Number(row.deposit_amount ?? 0),
         min_license_years_required: Number(row.min_license_years_required ?? 2),
-        total_amount: Number(row.total_amount),
-        commission_amount: Number(row.commission_amount ?? Number(row.total_amount) * 0.1),
-        agency_payout_amount: Number(row.agency_payout_amount ?? Number(row.total_amount) * 0.9),
+        total_amount: totalAmt,
+        commission_amount: Number(row.commission_amount ?? fallbackCommission),
+        agency_payout_amount: Number(
+          row.agency_payout_amount ?? Number((totalAmt - fallbackCommission).toFixed(2)),
+        ),
         delivery_at: String(row.delivery_at),
         status: row.status,
         selected_bank_code: row.selected_bank_code,
@@ -261,8 +277,9 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
         delivery_checklist: row.delivery_checklist ?? null,
         return_checklist: row.return_checklist ?? null,
       };
-      return sanitizeAgencyBookingPii(record, agencyId);
+      return sanitizeAgencyBookingPii(record, agencyProfile.id);
     });
+  };
 
   const fetchAgencyData = async (silent = false) => {
     if (silent) {
@@ -282,7 +299,7 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
       if (data.agency) {
         setAgency(data.agency);
         setCars(mapServerCars(data.cars || [], data.agency.name));
-        setBookings(mapServerBookings(data.bookings || [], data.agency.id));
+        setBookings(mapServerBookings(data.bookings || [], data.agency));
       } else {
         inMemoryAgencyToken = null;
         setAgency(null);
@@ -799,7 +816,7 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
 };
 
 /* ============================================================================
-   1. SINGLE-SCREEN PHONE + PIN AUTH & REGISTRATION (NO EMAIL, NO BANK RIB)
+   1. SINGLE-SCREEN PHONE + PIN AUTH & REGISTRATION (NO EMAIL, NO BANK ACCOUNT)
    ============================================================================ */
 const AGENCY_FAQS = [
   {
@@ -824,7 +841,7 @@ const AGENCY_FAQS = [
   },
   {
     q: 'ما المطلوب لتسجيل وكالتي في Karya؟',
-    a: 'التسجيل يتم في خطوة واحدة عبر: اسم الوكالة، رقم الهاتف، المدينة، والرمز السري — دون الحاجة لبريد إلكتروني أو إيداع حساب بنكي (RIB).',
+    a: 'التسجيل يتم في خطوة واحدة عبر: اسم الوكالة، رقم الهاتف، المدينة، والرمز السري — دون الحاجة لبريد إلكتروني أو إيداع رقم حساب بنكي.',
   },
 ];
 
@@ -1218,6 +1235,9 @@ const AgencyFleetManager: React.FC<{
   const [selectedDeposit, setSelectedDeposit] = useState<number>(
     availableDepositTiers[0]?.amount ?? 0,
   );
+  const effectiveCommRate = getEffectiveCommissionRate(settings, agency.commission_override);
+  const agencyPayoutRate = 1 - effectiveCommRate;
+  const agencyPayoutPct = Math.round(agencyPayoutRate * 100);
   const [saving, setSaving] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
@@ -1736,7 +1756,7 @@ const AgencyFleetManager: React.FC<{
                         })()}
 
                         <div className="text-[11px] font-semibold text-[var(--karya-action)] font-mono-tabular">
-                          مستحقات الوكالة (90%): {formatDH(Math.max(0, priceDraft || 0) * 0.9)} / يوم
+                          مستحقات الوكالة ({agencyPayoutPct}%): {formatDH(Math.max(0, priceDraft || 0) * agencyPayoutRate)} / يوم
                         </div>
                       </div>
                     ) : (
@@ -1764,7 +1784,7 @@ const AgencyFleetManager: React.FC<{
                           </button>
                         </div>
                         <div className="text-[11px] font-semibold text-[var(--karya-action)] font-mono-tabular">
-                          مستحقات الوكالة (90%): {formatDH(car.daily_price * 0.9)} / يوم
+                          مستحقات الوكالة ({agencyPayoutPct}%): {formatDH(car.daily_price * agencyPayoutRate)} / يوم
                         </div>
                       </div>
                     )}
@@ -1935,7 +1955,9 @@ const AgencyFleetManager: React.FC<{
                   {/* Catalog Models Grid */}
                   {filteredCatalog.length === 0 ? (
                     <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-8 text-center text-xs sm:text-sm text-[var(--karya-text-muted)]">
-                      لا توجد سيارات مطابقة لبحثك. جرّب كلمة أخرى أو اختر «الكل».
+                      {catalog.length === 0
+                        ? 'تعذر تحميل موديلات الكتالوج المركزي حالياً. يرجى تحديث الصفحة أو المحاولة بعد قليل.'
+                        : 'لا توجد سيارات مطابقة لبحثك. جرّب كلمة أخرى أو اختر «الكل».'}
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -2219,23 +2241,23 @@ const AgencyFleetManager: React.FC<{
                       </div>
                     </div>
 
-                    {/* Live 90% Net Handover Calculator */}
+                    {/* Live Net Handover Calculator */}
                     <div className="rounded-xl bg-[var(--karya-bg)] border border-[var(--karya-border)] p-3.5 sm:p-4 space-y-2.5">
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
                         <div>
                           <div className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
-                            مستحقات الوكالة يومياً (90%)
+                            مستحقات الوكالة يومياً ({agencyPayoutPct}%)
                           </div>
                           <div className="text-base sm:text-lg font-extrabold text-[var(--karya-action)] font-mono-tabular mt-0.5">
-                            {formatDH(Math.max(0, Number(dailyPrice) || 0) * 0.9)}
+                            {formatDH(Math.max(0, Number(dailyPrice) || 0) * agencyPayoutRate)}
                           </div>
                         </div>
                         <div>
                           <div className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
-                            مستحقات الوكالة لأقل حجز (3 أيام — 90%)
+                            مستحقات الوكالة لأقل حجز (3 أيام — {agencyPayoutPct}%)
                           </div>
                           <div className="text-base sm:text-lg font-extrabold text-[var(--karya-primary)] font-mono-tabular mt-0.5">
-                            {formatDH(Math.max(0, Number(dailyPrice) || 0) * 3 * 0.9)}
+                            {formatDH(Math.max(0, Number(dailyPrice) || 0) * 3 * agencyPayoutRate)}
                           </div>
                         </div>
                         <div>
@@ -2359,12 +2381,7 @@ const AgencyBookingsManager: React.FC<{
   const [fuelLevel, setFuelLevel] = useState<'1/4' | '1/2' | '3/4' | '4/4'>('4/4');
   const [checklistNotes, setChecklistNotes] = useState('');
 
-  const minLicenseLabel =
-    settings.min_license_years === 2
-      ? 'سنتين'
-      : settings.min_license_years === 1
-        ? 'سنة واحدة'
-        : `${settings.min_license_years} سنوات`;
+  const minLicenseLabel = formatLicenseYearsLabelAr(settings.min_license_years);
 
   const preAlertCount = bookings.filter(
     (b) => b.status === 'pending_payment' || b.status === 'payment_uploaded',

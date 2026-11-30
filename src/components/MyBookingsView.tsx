@@ -1207,7 +1207,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                 htmlFor="refund-destination-input"
                 className="block text-xs font-bold text-[var(--karya-primary)] mb-1.5"
               >
-                رقم الهاتف (06/07) أو الحساب البنكي (RIB) للاسترجاع
+                رقم الهاتف (06/07) أو رقم الحساب البنكي للاسترجاع
               </label>
               <input
                 id="refund-destination-input"

@@ -4,6 +4,7 @@ import type {
   AgencyBookingRecord,
   BookingStatus,
   CarOffer,
+  FuelType,
   PlatformSettings,
   RestrictionLevel,
 } from '../types/karya';
@@ -162,7 +163,7 @@ export const AGENCY_DEPOSIT_TIPS: readonly string[] = [
 export const AGENCY_DEPOSIT_TIP_SECONDARY =
   'الخيار اختياري بالكامل، مع إبراز شارة «بدون ضمانة مالية» تلقائياً عند اختيار 0 درهم.';
 
-export interface DepositTierInfo {
+interface DepositTierInfo {
   amount: number;
   titleAr: string;
   shortLabelAr: string;
@@ -251,7 +252,7 @@ export function validateDepositAmount(
 // 2. DRIVER LICENSE SENIORITY RULE (DEFAULT: 2 YEARS / 24 MONTHS)
 // ============================================================================
 
-export function parseIsoDateParts(dateStr: string): { y: number; m: number; d: number } | null {
+function parseIsoDateParts(dateStr: string): { y: number; m: number; d: number } | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
   if (!match) return null;
   const y = Number(match[1]);
@@ -339,17 +340,6 @@ export function checkLicenseSeniority(
 // 3. BOOKING LIFECYCLE STATE MACHINE & VALID TRANSITIONS
 // ============================================================================
 
-export const ACTIVE_BOOKING_STATUSES: ReadonlySet<BookingStatus> = new Set([
-  'pending_payment',
-  'payment_uploaded',
-  'payment_verified',
-  'confirmed',
-  'ready_for_pickup',
-  'car_delivered',
-  'rental_in_progress',
-  'returned',
-]);
-
 export const BOOKING_TRANSITIONS: Record<BookingStatus, BookingStatus[]> = {
   pending_payment: ['payment_uploaded', 'cancelled'],
   payment_uploaded: ['payment_verified', 'confirmed', 'rejected', 'refund_requested', 'cancelled'],
@@ -371,7 +361,7 @@ export const BOOKING_TRANSITIONS: Record<BookingStatus, BookingStatus[]> = {
   refund_requested: ['refunded', 'payment_verified', 'disputed'],
   refunded: [],
   cancelled: [],
-  rejected: ['refund_requested', 'refunded'],
+  rejected: ['payment_verified', 'refund_requested', 'refunded'],
   disputed: ['completed', 'refund_requested', 'refunded', 'cancelled'],
 };
 
@@ -507,7 +497,7 @@ export function sanitizeAgencyBookingPii(
   }
   return {
     ...booking,
-    customer_name: 'عميل قيد المعالجة',
+    customer_name: 'عميل محمي الخصوصية',
     customer_cin: '••••••••',
     customer_phone: 'محجوب لحماية الخصوصية',
     customer_license_number: null,
@@ -521,7 +511,7 @@ export function sanitizeAgencyBookingPii(
 // 5. SMART PRICE BENCHMARKING & ALERTS
 // ============================================================================
 
-export type PriceBenchmarkTier = 'competitive' | 'fair' | 'high' | 'insufficient_data';
+type PriceBenchmarkTier = 'competitive' | 'fair' | 'high' | 'insufficient_data';
 
 export interface PriceBenchmarkResult {
   tier: PriceBenchmarkTier;
@@ -655,7 +645,7 @@ export function computePriceBenchmark(
 // 6. AGENCY TRUST SCORE & GRADUATED ENFORCEMENT
 // ============================================================================
 
-export interface AgencyTrustInput {
+interface AgencyTrustInput {
   isVerified: boolean;
   ratingAvg: number;
   ratingCount: number;
@@ -730,4 +720,45 @@ export function computeCarSearchScore(
     boostBonus +
     restrictionPenalty
   );
+}
+
+// ============================================================================
+// 7. SHARED FORMATTING & COMMISSION RATE HELPERS
+// ============================================================================
+
+export function formatDaysAr(days: number): string {
+  if (days <= 10) return `${days} أيام`;
+  return `${days} يوماً`;
+}
+
+export function getFuelLabelAr(fuel: FuelType): string {
+  if (fuel === 'diesel') return 'ديزل';
+  if (fuel === 'hybrid') return 'هجين';
+  if (fuel === 'electric') return 'كهرباء';
+  return 'بنزين';
+}
+
+export function formatLicenseYearsLabelAr(years: number): string {
+  if (years === 2) return 'سنتين';
+  if (years === 1) return 'سنة واحدة';
+  return `${years} سنوات`;
+}
+
+export function getEffectiveCommissionRate(
+  settings: PlatformSettings = DEFAULT_PLATFORM_SETTINGS,
+  agencyCommissionOverride?: number | null,
+): number {
+  if (
+    typeof agencyCommissionOverride === 'number' &&
+    Number.isFinite(agencyCommissionOverride) &&
+    agencyCommissionOverride > 0 &&
+    agencyCommissionOverride <= 0.5
+  ) {
+    return agencyCommissionOverride;
+  }
+  const base = settings.default_commission_rate;
+  if (typeof base === 'number' && Number.isFinite(base) && base >= 0 && base <= 0.5) {
+    return base;
+  }
+  return DEFAULT_PLATFORM_SETTINGS.default_commission_rate;
 }

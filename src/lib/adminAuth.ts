@@ -1,12 +1,12 @@
 import { supabase } from './supabase';
 
-export interface AdminVerificationResult {
+interface AdminVerificationResult {
   isAdmin: boolean;
   email: string | null;
   mode: 'pin' | 'supabase' | null;
 }
 
-export interface PinVerificationResult {
+interface PinVerificationResult {
   ok: boolean;
   error?: string;
   notConfigured?: boolean;
@@ -15,7 +15,7 @@ export interface PinVerificationResult {
 // Strict in-memory fallback token only (never written to sessionStorage/localStorage)
 let inMemoryAdminToken: string | null = null;
 
-export async function getAdminAuthHeaders(): Promise<Record<string, string>> {
+async function getAdminAuthHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     'X-Requested-With': 'XMLHttpRequest',
   };

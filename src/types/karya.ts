@@ -68,6 +68,7 @@ export interface PlatformBank {
   display_name_ar: string;
   account_holder_name: string;
   rib: string;
+  logo_url?: string | null;
   sort_order: number;
   is_active: boolean;
 }
@@ -115,19 +116,6 @@ export interface CarOffer {
   is_booked?: boolean;
   booked_until?: string | null;
   is_demo?: boolean;
-}
-
-export interface BookingFormPayload {
-  customerName: string;
-  customerCin: string;
-  customerPhone: string;
-  customerLicenseNumber: string;
-  customerLicenseIssueDate: string;
-  pickupLocation: string;
-  customerEmail?: string;
-  days: number;
-  deliveryAt: string;
-  deliveryNotes?: string;
 }
 
 export interface CreatedBooking {
@@ -237,16 +225,6 @@ export interface AgencyBookingRecord {
   refund_allowed_by_admin?: boolean;
   delivery_checklist?: HandoverChecklistSnapshot | null;
   return_checklist?: HandoverChecklistSnapshot | null;
-}
-
-export interface AgencyReview {
-  id: string;
-  booking_id: string;
-  booking_code?: string;
-  agency_id: string;
-  rating: number;
-  comment?: string | null;
-  created_at: string;
 }
 
 export type ComplaintType =

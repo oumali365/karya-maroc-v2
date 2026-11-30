@@ -174,8 +174,10 @@ describe('Booking Lifecycle State Machine & Role Authorization', () => {
     expect(validateBookingTransition('payment_uploaded', 'payment_verified', 'customer').valid).toBe(false);
     expect(validateBookingTransition('payment_verified', 'car_delivered', 'customer').valid).toBe(false);
 
-    // Admin verifies payment
+    // Admin verifies payment and can reassign rejected booking back to payment_verified
     expect(validateBookingTransition('payment_uploaded', 'payment_verified', 'admin').valid).toBe(true);
+    expect(validateBookingTransition('rejected', 'payment_verified', 'admin').valid).toBe(true);
+    expect(validateBookingTransition('rejected', 'payment_verified', 'agency').valid).toBe(false);
 
     // Agency progresses confirmed -> ready_for_pickup -> car_delivered -> rental_in_progress -> returned
     expect(validateBookingTransition('payment_verified', 'confirmed', 'agency').valid).toBe(true);

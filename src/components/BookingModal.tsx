@@ -34,8 +34,11 @@ import {
 import {
   checkLicenseSeniority,
   fetchPlatformSettings,
+  formatLicenseYearsLabelAr,
   getCachedPlatformSettings,
   getDepositTierInfo,
+  getEffectiveCommissionRate,
+  getFuelLabelAr,
 } from '../lib/bookingPolicy';
 import { STARTER_BANKS } from '../data/starterData';
 import { BankTransferCheckout } from './BankTransferCheckout';
@@ -89,19 +92,6 @@ function formatDateAr(dateStr: string, addDays = 0): string {
     month: 'short',
     year: 'numeric',
   });
-}
-
-function formatYearsLabelAr(years: number): string {
-  if (years === 2) return 'سنتين';
-  if (years === 1) return 'سنة واحدة';
-  return `${years} سنوات`;
-}
-
-function getFuelLabelAr(fuel: CarOffer['fuel_type']): string {
-  if (fuel === 'diesel') return 'ديزل';
-  if (fuel === 'hybrid') return 'هجين';
-  if (fuel === 'electric') return 'كهرباء';
-  return 'بنزين';
 }
 
 interface FloatingFieldProps {
@@ -321,7 +311,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const resolvedPickupLocation = pickupLocation.trim();
 
   const minLicenseYears = platformSettings.min_license_years || 2;
-  const minLicenseYearsLabel = formatYearsLabelAr(minLicenseYears);
+  const minLicenseYearsLabel = formatLicenseYearsLabelAr(minLicenseYears);
   const carDepositAmount = Number(car.deposit_amount ?? 0);
   const depositTier = useMemo(() => getDepositTierInfo(carDepositAmount), [carDepositAmount]);
   const showZeroDepositBadge =
@@ -333,7 +323,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   );
 
   const totalAmount = Number((car.daily_price * days).toFixed(2));
-  const commissionRate = platformSettings.default_commission_rate || 0.1;
+  const commissionRate = getEffectiveCommissionRate(platformSettings);
   const commissionAmount = Number((totalAmount * commissionRate).toFixed(2));
   const agencyPayoutAmount = Number((totalAmount - commissionAmount).toFixed(2));
   const returnDateLabel = useMemo(() => formatDateAr(pickupDate, days), [pickupDate, days]);

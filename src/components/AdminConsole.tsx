@@ -34,6 +34,7 @@ import {
 import { useKaryaRealtimeSync } from '../lib/useKaryaRealtimeSync';
 import {
   DEFAULT_PLATFORM_SETTINGS,
+  formatLicenseYearsLabelAr,
   getBookingStatusLabelAr,
   getDepositTierInfo,
   mergePlatformSettings,
@@ -155,7 +156,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       setCatalog(
         Array.isArray(payload.catalog) && payload.catalog.length > 0
           ? payload.catalog.map((r) => mapCatalogRow(r as Record<string, any>))
-          : STARTER_CATALOG,
+          : !isSupabaseConfigured && !import.meta.env.PROD
+            ? STARTER_CATALOG
+            : [],
       );
       const mergedSettings = mergePlatformSettings(
         ((payload.platform_settings ?? payload.settings) as Partial<PlatformSettings> | undefined) ||
@@ -416,12 +419,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
     }
   };
 
-  const minLicenseLabel =
-    platformSettings.min_license_years === 2
-      ? 'سنتين'
-      : platformSettings.min_license_years === 1
-        ? 'سنة واحدة'
-        : `${platformSettings.min_license_years} سنوات`;
+  const minLicenseLabel = formatLicenseYearsLabelAr(platformSettings.min_license_years);
 
   const buildAgencyWhatsAppUrl = (b: AgencyBookingRecord): string | null => {
     const rawPhone = (b.agency_phone || '').replace(/[^0-9]/g, '');

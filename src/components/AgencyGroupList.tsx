@@ -20,13 +20,6 @@ import {
 import { CarOfferCard } from './CarOfferCard';
 import type { CarOffer, PlatformSettings } from '../types/karya';
 
-export {
-  formatAgenciesCountAr,
-  formatCarsCountAr,
-  groupCarsByAgency,
-  type AgencyGroup,
-} from '../lib/agencyGrouping';
-
 interface AgencyGroupListProps {
   groups: AgencyGroup[];
   searchDays: number;

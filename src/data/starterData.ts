@@ -7,7 +7,7 @@ import carHyundaiTucson from '../assets/images/car_hyundai_tucson_1794765025832.
 import carVwGolf from '../assets/images/car_vw_golf_1794765027161.jpg';
 
 export const HERO_IMAGE_URL = heroMoroccoDrive;
-export const DEFAULT_CAR_IMAGE_URL = carRenaultClio;
+const DEFAULT_CAR_IMAGE_URL = carRenaultClio;
 
 export const MAX_CATALOG_CARS = 50;
 
@@ -23,14 +23,6 @@ export const KNOWN_ECONOMIC_BRANDS: string[] = [
   'Kia',
   'Opel',
   'Toyota',
-];
-
-export const STARTER_IMAGE_TEMPLATES = [
-  { label: 'Dacia Duster', url: carDaciaDuster },
-  { label: 'Renault Clio 5', url: carRenaultClio },
-  { label: 'Peugeot 208', url: carPeugeot208 },
-  { label: 'Hyundai / SUV', url: carHyundaiTucson },
-  { label: 'VW Golf 8', url: carVwGolf },
 ];
 
 const BUNDLED_CAR_ASSETS = new Set<string>([
