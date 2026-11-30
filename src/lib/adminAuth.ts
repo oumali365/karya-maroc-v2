@@ -12,51 +12,64 @@ export interface PinVerificationResult {
   notConfigured?: boolean;
 }
 
-const ADMIN_TOKEN_STORAGE_KEY = 'karya_admin_session_token_v1';
-const ADMIN_PIN_STORAGE_KEY = 'karya_admin_pin_session_v1';
-let rpcPinUnlocked = false;
-let inMemoryAdminPin: string | null = null;
+// Strict in-memory fallback token only (never written to sessionStorage/localStorage)
+let inMemoryAdminToken: string | null = null;
 
-function getStoredToken(): string | null {
-  try {
-    return window.sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
+export async function getAdminAuthHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest',
+  };
+
+  if (inMemoryAdminToken) {
+    headers.Authorization = `Bearer ${inMemoryAdminToken}`;
+    return headers;
   }
+
+  try {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (session?.access_token) {
+      headers.Authorization = `Bearer ${session.access_token}`;
+    }
+  } catch {
+    // Ignore Supabase session retrieval errors
+  }
+
+  return headers;
 }
 
-function setStoredToken(token: string) {
-  try {
-    window.sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
-  } catch {
-    // Ignore storage errors
-  }
-}
+export async function adminFetchJson<T = Record<string, unknown>>(
+  url: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const authHeaders = await getAdminAuthHeaders();
+  const mergedHeaders: Record<string, string> = {
+    ...authHeaders,
+    ...(init.headers as Record<string, string> | undefined),
+  };
 
-function setStoredAdminPin(pin: string) {
-  inMemoryAdminPin = pin;
-  try {
-    window.sessionStorage.setItem(ADMIN_PIN_STORAGE_KEY, pin);
-  } catch {
-    // Ignore storage errors
+  if (init.body && !mergedHeaders['Content-Type']) {
+    mergedHeaders['Content-Type'] = 'application/json';
   }
-}
 
-export function getAdminSessionPin(): string | null {
-  if (inMemoryAdminPin) return inMemoryAdminPin;
-  try {
-    return window.sessionStorage.getItem(ADMIN_PIN_STORAGE_KEY);
-  } catch {
-    return null;
+  const res = await fetch(url, {
+    ...init,
+    credentials: 'include',
+    headers: mergedHeaders,
+  });
+
+  const payload = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(payload?.error || `فشل الطلب (${res.status})`);
   }
+  return payload;
 }
 
 /**
- * Verifies the Admin PIN strictly via:
- * 1) Secure Supabase RPC (`public.verify_admin_pin`, bcrypt-hashed `pin_hash` in `platform_admins`), OR
- * 2) Server-side endpoint (`/api/admin/verify-pin` reading server-only `ADMIN_PIN` / Supabase RPC).
- *
- * No PIN or hash secret is ever stored or embedded in browser code.
+ * Verifies the Admin PIN strictly via the server endpoint (`/api/admin/verify-pin`),
+ * which sets an HttpOnly HMAC-signed cookie (`karya_admin_session`).
+ * No PIN or hash secret is ever stored in localStorage/sessionStorage or browser code.
  */
 export async function verifyAdminPin(pinInput: string): Promise<PinVerificationResult> {
   const pin = pinInput.trim();
@@ -64,13 +77,13 @@ export async function verifyAdminPin(pinInput: string): Promise<PinVerificationR
     return { ok: false, error: 'يرجى إدخال الرمز السري للإدارة.' };
   }
 
-  let serverErrorMsg: string | undefined;
-
-  // 1. Primary: Server-side verification (/api/admin/verify-pin checks ADMIN_PIN or Supabase verify_admin_pin RPC)
   try {
     const res = await fetch('/api/admin/verify-pin', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
       credentials: 'include',
       body: JSON.stringify({ pin }),
     });
@@ -84,131 +97,64 @@ export async function verifyAdminPin(pinInput: string): Promise<PinVerificationR
 
     if (res.ok && payload.ok) {
       if (payload.token) {
-        setStoredToken(payload.token);
+        inMemoryAdminToken = payload.token;
       }
-      setStoredAdminPin(pin);
       return { ok: true };
     }
 
-    if (res.status === 401) {
-      return {
-        ok: false,
-        error: payload.error || 'الرمز السري غير صحيح. يرجى التحقق والمحاولة مرة أخرى.',
-      };
-    }
-
-    if (payload.error) {
-      serverErrorMsg = payload.error;
-    }
+    return {
+      ok: false,
+      notConfigured: Boolean(payload.notConfigured),
+      error: payload.error || 'الرمز السري غير صحيح. يرجى التحقق والمحاولة مرة أخرى.',
+    };
   } catch {
-    // Backend unavailable; proceed to direct Supabase RPC verification
+    return {
+      ok: false,
+      notConfigured: true,
+      error: 'تعذر الاتصال بخادم التحقق من الإدارة. يرجى المحاولة مرة أخرى.',
+    };
   }
-
-  // 2. Direct Secure Supabase RPC (SECURITY DEFINER + pgcrypto bcrypt against platform_admins.pin_hash)
-  try {
-    const { data, error } = await supabase.rpc('verify_admin_pin', { p_pin: pin });
-    if (!error) {
-      if (data === true) {
-        rpcPinUnlocked = true;
-        setStoredAdminPin(pin);
-        return { ok: true };
-      }
-      return {
-        ok: false,
-        error: 'الرمز السري غير صحيح. يرجى التحقق والمحاولة مرة أخرى.',
-      };
-    }
-  } catch {
-    // RPC unavailable or not deployed yet
-  }
-
-  return {
-    ok: false,
-    notConfigured: true,
-    error:
-      serverErrorMsg ||
-      'تعذر التحقق من الرمز السري. تأكد من تشغيل دالة verify_admin_pin في Supabase أو ضبط ADMIN_PIN على الخادم، أو سجّل الدخول بحساب المسؤول.',
-  };
 }
 
 export async function logoutAdminAccess(): Promise<void> {
-  rpcPinUnlocked = false;
-  inMemoryAdminPin = null;
+  inMemoryAdminToken = null;
   try {
-    window.sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
-    window.sessionStorage.removeItem(ADMIN_PIN_STORAGE_KEY);
-  } catch {
-    // Ignore storage errors
-  }
-  try {
-    await fetch('/api/admin/logout', { method: 'POST', credentials: 'include' });
+    await fetch('/api/admin/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    });
   } catch {
     // Ignore network errors on logout
   }
 }
 
-/**
- * Programmatically verifies that the current visitor has either:
- * 1) A server-signed Admin PIN session or verified Supabase RPC unlock, OR
- * 2) An authenticated Supabase user registered in public.platform_admins.
- */
 export async function verifyAdminAccess(): Promise<AdminVerificationResult> {
-  // 1. Server-signed session check (HMAC-SHA256 cookie / Bearer token)
   try {
-    const token = getStoredToken();
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
+    const headers = await getAdminAuthHeaders();
     const res = await fetch('/api/admin/session', {
       method: 'GET',
       headers,
       credentials: 'include',
     });
+
     if (res.ok) {
-      const data = (await res.json()) as { authenticated?: boolean };
+      const data = (await res.json()) as {
+        authenticated?: boolean;
+        mode?: 'pin' | 'supabase' | null;
+        email?: string | null;
+      };
       if (data.authenticated) {
-        return { isAdmin: true, email: null, mode: 'pin' };
+        return {
+          isAdmin: true,
+          email: data.email ?? null,
+          mode: data.mode ?? 'pin',
+        };
       }
     }
   } catch {
-    // Ignore if backend session check fails
+    // Ignore backend errors
   }
 
-  // 2. In-memory Supabase RPC PIN unlock check
-  if (rpcPinUnlocked) {
-    return { isAdmin: true, email: null, mode: 'pin' };
-  }
-
-  // 3. Supabase platform_admins session check
-  try {
-    const {
-      data: { session },
-      error: sessionErr,
-    } = await supabase.auth.getSession();
-
-    const userEmail = session?.user?.email?.trim().toLowerCase() ?? null;
-    if (sessionErr || !session?.user || !userEmail) {
-      return { isAdmin: false, email: null, mode: null };
-    }
-
-    const { data, error } = await supabase
-      .from('platform_admins')
-      .select('user_id, email')
-      .ilike('email', userEmail)
-      .maybeSingle();
-
-    if (error || !data || !data.email) {
-      return { isAdmin: false, email: userEmail, mode: null };
-    }
-
-    const matched = data.email.trim().toLowerCase() === userEmail;
-    return {
-      isAdmin: matched,
-      email: userEmail,
-      mode: matched ? 'supabase' : null,
-    };
-  } catch {
-    return { isAdmin: false, email: null, mode: null };
-  }
+  return { isAdmin: false, email: null, mode: null };
 }

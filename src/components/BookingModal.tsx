@@ -472,6 +472,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     setStep('review');
   };
 
+  const draftKeyRef = useRef<string>(crypto.randomUUID());
+  const receiptKeyRef = useRef<string>(crypto.randomUUID());
+
   // Step 3 final submission: create booking (idempotent on retry) -> upload receipt -> submit receipt
   const handleFinalSubmitBooking = async () => {
     if (submittingRef.current || submitting || submittedSuccess) return;
@@ -562,13 +565,15 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           // Ignore if RPC unavailable
         }
         activeBooking = null;
+        draftKeyRef.current = crypto.randomUUID();
+        receiptKeyRef.current = crypto.randomUUID();
         setCreatedBooking(null);
         setDraftSignature(null);
       }
 
-      // 1. Create booking draft only if we don't already have an active draft for these exact details
+      // 1. Create booking draft atomically (with exclusion constraint + idempotency key)
       if (!activeBooking) {
-        let rpcResult = await supabase.rpc('create_booking', {
+        const rpcResult = await supabase.rpc('create_booking', {
           p_agency_car_id: car.id,
           p_customer_name: customerName.trim(),
           p_customer_cin: customerCin.trim().toUpperCase(),
@@ -580,27 +585,17 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           p_customer_license_number: customerLicenseNumber.trim().toUpperCase(),
           p_customer_license_issue_date: customerLicenseIssueDate,
           p_pickup_location: resolvedPickupLocation,
+          p_idempotency_key: draftKeyRef.current,
         });
 
-        if (
-          rpcResult.error &&
-          (rpcResult.error.message.includes('Could not find the function') ||
-            rpcResult.error.message.includes('p_customer_license_number'))
-        ) {
-          rpcResult = await supabase.rpc('create_booking', {
-            p_agency_car_id: car.id,
-            p_customer_name: customerName.trim(),
-            p_customer_cin: customerCin.trim().toUpperCase(),
-            p_customer_phone: customerPhone.trim(),
-            p_days: days,
-            p_delivery_at: deliveryDateObj.toISOString(),
-            p_platform_bank_id: selectedBank.id,
-            p_delivery_notes: packedNotes,
-          });
-        }
-
         if (rpcResult.error) {
-          throw new Error(rpcResult.error.message);
+          const msg = rpcResult.error.message || '';
+          if (msg.includes('CAR_NOT_AVAILABLE')) {
+            throw new Error(
+              'عذراً، تم حجز هذه السيارة للتو في نفس التوقيت. يرجى اختيار سيارة أخرى أو تغيير موعد الاستلام.',
+            );
+          }
+          throw new Error(msg);
         }
 
         if (!rpcResult.data || !rpcResult.data[0]) {
@@ -632,6 +627,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           status: 'pending_payment',
           customer_phone: customerPhone.trim(),
           agency_ack_status: 'pending',
+          customer_access_token: row.customer_access_token
+            ? String(row.customer_access_token)
+            : undefined,
           is_demo: false,
         };
 
@@ -639,26 +637,50 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         setDraftSignature(currentBookingSignature);
       }
 
-      // 2. Upload receipt file to payment-receipts bucket
-      const ext = receiptFile.name.split('.').pop()?.toLowerCase() || 'jpg';
-      const objectPath = `receipts/${activeBooking.booking_code}_${Date.now()}.${ext}`;
+      // 2. Request server-issued signed upload URL for private payment-receipts bucket
+      const uploadMetaRes = await fetch('/api/bookings/receipt-upload', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({
+          bookingId: activeBooking.booking_id,
+          bookingCode: activeBooking.booking_code,
+          contentType: receiptFile.type || 'image/jpeg',
+          fileSize: receiptFile.size,
+        }),
+      });
+
+      const uploadMeta = (await uploadMetaRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        path?: string;
+        token?: string;
+        error?: string;
+      };
+
+      if (!uploadMetaRes.ok || !uploadMeta.ok || !uploadMeta.path || !uploadMeta.token) {
+        throw new Error(uploadMeta.error || 'تعذر تجهيز رابط الرفع الآمن لوصل الدفع.');
+      }
+
       const { error: uploadErr } = await supabase.storage
         .from('payment-receipts')
-        .upload(objectPath, receiptFile, { upsert: true });
+        .uploadToSignedUrl(uploadMeta.path, uploadMeta.token, receiptFile);
 
       if (uploadErr) {
         throw new Error(`تعذر رفع وصل التحويل: ${uploadErr.message}`);
       }
 
-      // 3. Submit payment receipt on the booking
+      // 3. Submit payment receipt strictly in database (no silent fallback on error)
       const { error: submitErr } = await supabase.rpc('submit_payment_receipt', {
         p_booking_id: activeBooking.booking_id,
         p_booking_code: activeBooking.booking_code,
         p_platform_bank_id: selectedBank.id,
-        p_receipt_url: objectPath,
+        p_receipt_url: uploadMeta.path,
+        p_idempotency_key: receiptKeyRef.current,
       });
 
-      if (submitErr && !submitErr.message.includes('Could not find the function')) {
+      if (submitErr) {
         throw new Error(submitErr.message);
       }
 
@@ -666,7 +688,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         ...activeBooking,
         status: 'payment_uploaded',
         selected_bank_code: selectedBank.short_name,
-        receipt_url: objectPath,
+        receipt_url: uploadMeta.path,
       };
 
       setCreatedBooking(finalBooking);

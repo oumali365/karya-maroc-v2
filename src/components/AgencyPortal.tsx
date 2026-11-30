@@ -36,7 +36,14 @@ import {
   ClipboardCheck,
   Star,
 } from 'lucide-react';
-import { supabase, MOROCCAN_CITIES, formatDH, getCityLabelAr } from '../lib/supabase';
+import {
+  supabase,
+  isSupabaseConfigured,
+  MOROCCAN_CITIES,
+  formatDH,
+  getCityLabelAr,
+} from '../lib/supabase';
+import { useKaryaRealtimeSync } from '../lib/useKaryaRealtimeSync';
 import {
   AGENCY_DEPOSIT_TIP_PRIMARY,
   AGENCY_DEPOSIT_TIP_SECONDARY,
@@ -75,44 +82,40 @@ interface AgencyPortalProps {
   onGoToCustomer: () => void;
 }
 
-interface StoredAgencySession {
-  agencyId: string;
-  phone: string;
-  pin: string;
-}
+// Strict in-memory fallback token only (never written to localStorage/sessionStorage)
+let inMemoryAgencyToken: string | null = null;
 
-const AGENCY_SESSION_KEY = 'karya_agency_phone_session_v1';
-
-function loadAgencySession(): StoredAgencySession | null {
-  try {
-    const raw = window.localStorage.getItem(AGENCY_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredAgencySession;
-    if (parsed?.agencyId && parsed?.pin) return parsed;
-    return null;
-  } catch {
-    return null;
+async function agencyFetchJson<T = Record<string, any>>(
+  url: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest',
+    ...(init.headers as Record<string, string> | undefined),
+  };
+  if (inMemoryAgencyToken) {
+    headers.Authorization = `Bearer ${inMemoryAgencyToken}`;
   }
-}
-
-function saveAgencySession(sess: StoredAgencySession | null) {
-  try {
-    if (!sess) {
-      window.localStorage.removeItem(AGENCY_SESSION_KEY);
-    } else {
-      window.localStorage.setItem(AGENCY_SESSION_KEY, JSON.stringify(sess));
-    }
-  } catch {
-    // Ignore storage errors
+  if (init.body && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
   }
+
+  const res = await fetch(url, {
+    ...init,
+    credentials: 'include',
+    headers,
+  });
+
+  const payload = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(payload?.error || `تعذر إتمام الطلب (${res.status})`);
+  }
+  return payload;
 }
 
 export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) => {
-  const [sessionCreds, setSessionCreds] = useState<StoredAgencySession | null>(() =>
-    loadAgencySession(),
-  );
   const [agency, setAgency] = useState<AgencyProfile | null>(null);
-  const [loading, setLoading] = useState<boolean>(() => Boolean(loadAgencySession()));
+  const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState(false);
   const [view, setView] = useState<'dashboard' | 'cars' | 'bookings' | 'profile'>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -126,17 +129,19 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
   );
 
   const loadMarketPool = async () => {
+    if (!isSupabaseConfigured) return;
     try {
       const { data, error } = await supabase.rpc('get_nearby_cars', {
         p_city: null,
-        p_user_lat: null,
-        p_user_lng: null,
-        p_pickup_date: null,
+        p_lat: null,
+        p_lng: null,
+        p_radius_km: 80,
+        p_pickup_at: null,
         p_days: 3,
       });
       if (!error && Array.isArray(data) && data.length > 0) {
         const mapped = data.map((row: Record<string, any>) => ({
-          id: String(row.id),
+          id: String(row.car_id || row.id),
           agency_id: String(row.agency_id),
           agency_name: String(row.agency_name || ''),
           agency_rating: Number(row.agency_rating ?? 5),
@@ -163,6 +168,10 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
   };
 
   const loadCatalog = async () => {
+    if (!isSupabaseConfigured) {
+      setCatalog(STARTER_CATALOG);
+      return;
+    }
     try {
       const { data, error } = await supabase
         .from('car_catalog')
@@ -180,182 +189,168 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
     setCatalog(STARTER_CATALOG);
   };
 
-  const fetchCars = async (creds: StoredAgencySession, agencyName: string) => {
-    const { data, error } = await supabase.rpc('agency_get_cars', {
-      p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
+  const mapServerCars = (rawCars: Record<string, any>[], agencyName: string): CarOffer[] =>
+    rawCars.map((row) => {
+      const brand = String(row.brand || 'سيارة');
+      const model = String(row.model || '');
+      const img = resolveCatalogImage(brand, model, row.primary_image_url);
+      return {
+        id: String(row.id),
+        agency_id: String(row.agency_id),
+        catalog_id: row.catalog_id ? String(row.catalog_id) : null,
+        agency_name: agencyName,
+        agency_rating: 5,
+        agency_rating_count: 0,
+        brand,
+        model,
+        model_year: row.model_year ? Number(row.model_year) : null,
+        color: row.color ? String(row.color) : null,
+        fuel_type: (row.fuel_type as FuelType) || 'diesel',
+        transmission: (row.transmission as TransmissionType) || 'manual',
+        seats: Number(row.seats ?? 5),
+        primary_image_url: img,
+        gallery_images: [img],
+        daily_price: Number(row.daily_price),
+        deposit_amount: Number(row.deposit_amount ?? 0),
+        city: String(row.city),
+        status: row.status === 'unavailable' ? 'unavailable' : 'available',
+        distance_km: null,
+      };
     });
 
-    if (!error && Array.isArray(data)) {
-      const mapped: CarOffer[] = data.map((row: Record<string, any>) => {
-        const brand = String(row.brand || 'سيارة');
-        const model = String(row.model || '');
-        const img = resolveCatalogImage(brand, model, row.primary_image_url);
-        return {
-          id: String(row.id),
-          agency_id: String(row.agency_id),
-          catalog_id: row.catalog_id ? String(row.catalog_id) : null,
-          agency_name: agencyName,
-          agency_rating: 5,
-          agency_rating_count: 0,
-          brand,
-          model,
-          model_year: row.model_year ? Number(row.model_year) : null,
-          color: row.color ? String(row.color) : null,
-          fuel_type: (row.fuel_type as FuelType) || 'diesel',
-          transmission: (row.transmission as TransmissionType) || 'manual',
-          seats: Number(row.seats ?? 5),
-          primary_image_url: img,
-          gallery_images: [img],
-          daily_price: Number(row.daily_price),
-          deposit_amount: Number(row.deposit_amount ?? 0),
-          city: String(row.city),
-          status: row.status === 'unavailable' ? 'unavailable' : 'available',
-          distance_km: null,
-        };
-      });
-      setCars(mapped);
-    }
-  };
-
-  const fetchBookings = async (creds: StoredAgencySession) => {
-    const { data, error } = await supabase.rpc('agency_get_bookings', {
-      p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
+  const mapServerBookings = (
+    rawBookings: Record<string, any>[],
+    agencyId: string,
+  ): AgencyBookingRecord[] =>
+    rawBookings.map((row) => {
+      const record: AgencyBookingRecord = {
+        id: String(row.id),
+        booking_code: String(row.booking_code || row.id.slice(0, 8)),
+        agency_id: row.agency_id ? String(row.agency_id) : agencyId,
+        agency_car_id: row.agency_car_id ? String(row.agency_car_id) : null,
+        customer_name: String(row.customer_name || ''),
+        customer_cin: String(row.customer_cin || ''),
+        customer_phone: String(row.customer_phone || ''),
+        customer_license_number: row.customer_license_number ?? null,
+        customer_license_issue_date: row.customer_license_issue_date ?? null,
+        pickup_location: row.pickup_location ?? null,
+        days: Number(row.days),
+        daily_price: Number(row.daily_price),
+        deposit_amount: Number(row.deposit_amount ?? 0),
+        min_license_years_required: Number(row.min_license_years_required ?? 2),
+        total_amount: Number(row.total_amount),
+        commission_amount: Number(row.commission_amount ?? Number(row.total_amount) * 0.1),
+        agency_payout_amount: Number(row.agency_payout_amount ?? Number(row.total_amount) * 0.9),
+        delivery_at: String(row.delivery_at),
+        status: row.status,
+        selected_bank_code: row.selected_bank_code,
+        receipt_url: row.receipt_url,
+        created_at: String(row.created_at),
+        car_brand: row.car_brand,
+        car_model: row.car_model,
+        car_image: row.car_image,
+        car_city: row.car_city,
+        agency_ack_status: row.agency_ack_status || 'pending',
+        agency_ack_at: row.agency_ack_at ?? null,
+        agency_ack_note: row.agency_ack_note ?? null,
+        reassigned_at: row.reassigned_at ?? null,
+        dispute_flag: row.dispute_flag ?? null,
+        rejected_reason: row.rejected_reason ?? null,
+        delivery_checklist: row.delivery_checklist ?? null,
+        return_checklist: row.return_checklist ?? null,
+      };
+      return sanitizeAgencyBookingPii(record, agencyId);
     });
 
-    if (!error && Array.isArray(data)) {
-      const mapped: AgencyBookingRecord[] = data.map((row: Record<string, any>) => {
-        const record: AgencyBookingRecord = {
-          id: String(row.id),
-          booking_code: String(row.booking_code || row.id.slice(0, 8)),
-          agency_id: row.agency_id ? String(row.agency_id) : creds.agencyId,
-          agency_car_id: row.agency_car_id ? String(row.agency_car_id) : null,
-          customer_name: String(row.customer_name || ''),
-          customer_cin: String(row.customer_cin || ''),
-          customer_phone: String(row.customer_phone || ''),
-          customer_license_number: row.customer_license_number ?? null,
-          customer_license_issue_date: row.customer_license_issue_date ?? null,
-          pickup_location: row.pickup_location ?? null,
-          days: Number(row.days),
-          daily_price: Number(row.daily_price),
-          deposit_amount: Number(row.deposit_amount ?? 0),
-          min_license_years_required: Number(row.min_license_years_required ?? 2),
-          total_amount: Number(row.total_amount),
-          commission_amount: Number(row.commission_amount ?? Number(row.total_amount) * 0.1),
-          agency_payout_amount: Number(row.agency_payout_amount ?? Number(row.total_amount) * 0.9),
-          delivery_at: String(row.delivery_at),
-          status: row.status,
-          selected_bank_code: row.selected_bank_code,
-          receipt_url: row.receipt_url,
-          created_at: String(row.created_at),
-          car_brand: row.car_brand,
-          car_model: row.car_model,
-          car_image: row.car_image,
-          car_city: row.car_city,
-          agency_ack_status: row.agency_ack_status || 'pending',
-          agency_ack_at: row.agency_ack_at ?? null,
-          agency_ack_note: row.agency_ack_note ?? null,
-          reassigned_at: row.reassigned_at ?? null,
-          dispute_flag: row.dispute_flag ?? null,
-          rejected_reason: row.rejected_reason ?? null,
-          delivery_checklist: row.delivery_checklist ?? null,
-          return_checklist: row.return_checklist ?? null,
-        };
-        return sanitizeAgencyBookingPii(record, creds.agencyId);
-      });
-      setBookings(mapped);
+  const fetchAgencyData = async (silent = false) => {
+    if (silent) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
     }
-  };
 
-  const hydrateAgencyFromCreds = async (creds: StoredAgencySession) => {
-    setLoading(true);
     try {
-      const { data, error } = await supabase.rpc('login_agency_by_phone', {
-        p_phone: creds.phone,
-        p_pin: creds.pin,
-      });
+      const data = await agencyFetchJson<{
+        ok: boolean;
+        agency: AgencyProfile;
+        cars: Record<string, any>[];
+        bookings: Record<string, any>[];
+      }>('/api/agency/data', { method: 'GET' });
 
-      if (error || !Array.isArray(data) || data.length === 0) {
-        saveAgencySession(null);
-        setSessionCreds(null);
+      if (data.agency) {
+        setAgency(data.agency);
+        setCars(mapServerCars(data.cars || [], data.agency.name));
+        setBookings(mapServerBookings(data.bookings || [], data.agency.id));
+      } else {
+        inMemoryAgencyToken = null;
         setAgency(null);
-        setLoading(false);
-        return;
       }
-
-      const row = data[0] as AgencyProfile;
-      setAgency(row);
-      await Promise.all([
-        loadCatalog(),
-        fetchCars(creds, row.name),
-        fetchBookings(creds),
-      ]);
     } catch {
-      saveAgencySession(null);
-      setSessionCreds(null);
+      inMemoryAgencyToken = null;
       setAgency(null);
+      setCars([]);
+      setBookings([]);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const refreshAgencyData = async (creds: StoredAgencySession) => {
-    setRefreshing(true);
-    try {
-      const { data, error } = await supabase.rpc('login_agency_by_phone', {
-        p_phone: creds.phone,
-        p_pin: creds.pin,
-      });
-      if (!error && Array.isArray(data) && data[0]) {
-        const latest = data[0] as AgencyProfile;
-        setAgency(latest);
-        await Promise.all([
-          fetchCars(creds, latest.name),
-          fetchBookings(creds),
-        ]);
-      } else {
-        await Promise.all([
-          fetchCars(creds, agency?.name || ''),
-          fetchBookings(creds),
-        ]);
-      }
-    } finally {
       setRefreshing(false);
     }
   };
 
   useEffect(() => {
-    loadCatalog();
-    loadMarketPool();
-    fetchPlatformSettings().then((s) => setPlatformSettings(s));
-    if (sessionCreds) {
-      hydrateAgencyFromCreds(sessionCreds);
-    }
+    void loadCatalog();
+    void loadMarketPool();
+    void fetchPlatformSettings().then((s) => setPlatformSettings(s));
+
+    const checkSession = async () => {
+      try {
+        const res = await agencyFetchJson<{
+          authenticated?: boolean;
+          agency?: AgencyProfile | null;
+        }>('/api/agency/session', { method: 'GET' });
+        if (res.authenticated && res.agency) {
+          setAgency(res.agency);
+          await fetchAgencyData(true);
+        }
+      } catch {
+        setAgency(null);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    void checkSession();
   }, []);
 
   useEffect(() => {
-    if (sessionCreds && agency) {
-      refreshAgencyData(sessionCreds);
+    if (agency) {
+      void fetchAgencyData(true);
     }
   }, [view]);
 
-  const handleAuthSuccess = async (profile: AgencyProfile, creds: StoredAgencySession) => {
-    saveAgencySession(creds);
-    setSessionCreds(creds);
+  useKaryaRealtimeSync({
+    enabled: Boolean(agency),
+    onSync: () => fetchAgencyData(true),
+  });
+
+  const handleAuthSuccess = async (profile: AgencyProfile, sessionToken?: string) => {
+    if (sessionToken) {
+      inMemoryAgencyToken = sessionToken;
+    }
     setAgency(profile);
-    setLoading(true);
-    await Promise.all([
-      loadCatalog(),
-      fetchCars(creds, profile.name),
-      fetchBookings(creds),
-    ]);
-    setLoading(false);
+    await Promise.all([loadCatalog(), fetchAgencyData(true)]);
   };
 
-  const handleLogout = () => {
-    saveAgencySession(null);
-    setSessionCreds(null);
+  const handleLogout = async () => {
+    inMemoryAgencyToken = null;
+    try {
+      await fetch('/api/agency/logout', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      });
+    } catch {
+      // Ignore network errors
+    }
     setAgency(null);
     setCars([]);
     setBookings([]);
@@ -370,7 +365,7 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
     );
   }
 
-  if (!sessionCreds || !agency) {
+  if (!agency) {
     return (
       <AgencyPhoneAuthView
         onAuthenticated={handleAuthSuccess}
@@ -572,7 +567,7 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
           <button
             type="button"
             disabled={refreshing}
-            onClick={() => refreshAgencyData(sessionCreds)}
+            onClick={() => fetchAgencyData(true)}
             aria-label="تحديث البيانات"
             className="min-h-[44px] min-w-[44px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-bg)] hover:bg-[var(--karya-surface-muted)] text-[var(--karya-primary)] flex items-center justify-center transition-colors"
           >
@@ -741,23 +736,22 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
 
             {/* Fleet directly visible on the main workspace */}
             <AgencyFleetManager
-              creds={sessionCreds}
               agency={agency}
               catalog={catalog}
               cars={cars}
               marketPool={marketPool}
               settings={platformSettings}
               bookings={bookings}
-              onRefresh={() => fetchCars(sessionCreds, agency.name)}
+              onRefresh={() => fetchAgencyData(true)}
               sectionTitle="أسطولي الحالي"
               sectionSubtitle="تظهر سياراتك هنا مباشرة بمجرد إضافتها مع السعر والضمانة المالية وحالة الحجوزات النشطة"
             />
 
             <AgencyBookingsManager
-              creds={sessionCreds}
+              agencyId={agency.id}
               bookings={actionRequiredBookings.slice(0, 8)}
               settings={platformSettings}
-              onRefresh={() => fetchBookings(sessionCreds)}
+              onRefresh={() => fetchAgencyData(true)}
               title="الطلبات والحجوزات الجارية"
             />
           </div>
@@ -765,41 +759,34 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
 
         {view === 'cars' && (
           <AgencyFleetManager
-            creds={sessionCreds}
             agency={agency}
             catalog={catalog}
             cars={cars}
             marketPool={marketPool}
             settings={platformSettings}
             bookings={bookings}
-            onRefresh={() => fetchCars(sessionCreds, agency.name)}
+            onRefresh={() => fetchAgencyData(true)}
           />
         )}
 
         {view === 'bookings' && (
           <AgencyBookingsManager
-            creds={sessionCreds}
+            agencyId={agency.id}
             bookings={bookings}
             settings={platformSettings}
-            onRefresh={() => fetchBookings(sessionCreds)}
+            onRefresh={() => fetchAgencyData(true)}
           />
         )}
 
         {view === 'profile' && (
           <AgencyProfileSettings
-            creds={sessionCreds}
             agency={agency}
-            onSaved={(updatedProfile, updatedPhone) => {
-              const nextCreds = { ...sessionCreds, phone: updatedPhone };
-              saveAgencySession(nextCreds);
-              setSessionCreds(nextCreds);
+            onSaved={(updatedProfile) => {
               setAgency(updatedProfile);
-              fetchCars(nextCreds, updatedProfile.name);
+              void fetchAgencyData(true);
             }}
-            onPinChanged={(nextPin) => {
-              const nextCreds = { ...sessionCreds, pin: nextPin };
-              saveAgencySession(nextCreds);
-              setSessionCreds(nextCreds);
+            onPinChanged={() => {
+              void fetchAgencyData(true);
             }}
             onDeleted={handleLogout}
           />
@@ -840,7 +827,7 @@ const AGENCY_FAQS = [
 ];
 
 const AgencyPhoneAuthView: React.FC<{
-  onAuthenticated: (profile: AgencyProfile, creds: StoredAgencySession) => void;
+  onAuthenticated: (profile: AgencyProfile, sessionToken?: string) => void;
   onGoToCustomer: () => void;
 }> = ({ onAuthenticated, onGoToCustomer }) => {
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -904,50 +891,38 @@ const AgencyPhoneAuthView: React.FC<{
 
     setLoading(true);
     try {
-      if (mode === 'login') {
-        const { data, error: rpcErr } = await supabase.rpc('login_agency_by_phone', {
-          p_phone: cleanPhone,
-          p_pin: cleanPin,
-        });
+      const authRes = await agencyFetchJson<{
+        ok?: boolean;
+        agency?: AgencyProfile;
+        sessionToken?: string;
+        error?: string;
+      }>('/api/agency/auth', {
+        method: 'POST',
+        body: JSON.stringify(
+          mode === 'login'
+            ? {
+                mode: 'login',
+                phone: cleanPhone,
+                pin: cleanPin,
+              }
+            : {
+                mode: 'register',
+                name: name.trim(),
+                phone: cleanPhone,
+                city,
+                pin: cleanPin,
+                lat: coords?.lat ?? null,
+                lng: coords?.lng ?? null,
+                termsAccepted,
+              },
+        ),
+      });
 
-        if (rpcErr) {
-          throw new Error(rpcErr.message);
-        }
-        if (!Array.isArray(data) || data.length === 0) {
-          throw new Error('رقم الهاتف أو الرمز السري غير صحيح.');
-        }
-
-        const profile = data[0] as AgencyProfile;
-        onAuthenticated(profile, {
-          agencyId: profile.id,
-          phone: profile.phone,
-          pin: cleanPin,
-        });
-      } else {
-        const { data, error: rpcErr } = await supabase.rpc('register_agency_by_phone', {
-          p_name: name.trim(),
-          p_phone: cleanPhone,
-          p_city: city,
-          p_pin: cleanPin,
-          p_lat: coords?.lat ?? null,
-          p_lng: coords?.lng ?? null,
-          p_terms_accepted: termsAccepted,
-        });
-
-        if (rpcErr) {
-          throw new Error(rpcErr.message);
-        }
-        if (!Array.isArray(data) || data.length === 0) {
-          throw new Error('تعذر إتمام التسجيل، يرجى المحاولة مرة أخرى.');
-        }
-
-        const profile = data[0] as AgencyProfile;
-        onAuthenticated(profile, {
-          agencyId: profile.id,
-          phone: profile.phone,
-          pin: cleanPin,
-        });
+      if (!authRes.ok || !authRes.agency) {
+        throw new Error(authRes.error || 'تعذر التحقق من بيانات الوكالة.');
       }
+
+      onAuthenticated(authRes.agency, authRes.sessionToken);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'حدث خطأ أثناء الاتصال بالخادم.');
     } finally {
@@ -1193,7 +1168,6 @@ const AgencyPhoneAuthView: React.FC<{
    2. FLEET MANAGER (CATALOG-ONLY PICKER + INLINE PRICE EDIT + DELETE)
    ============================================================================ */
 const AgencyFleetManager: React.FC<{
-  creds: StoredAgencySession;
   agency: AgencyProfile;
   catalog: CatalogCar[];
   cars: CarOffer[];
@@ -1204,7 +1178,6 @@ const AgencyFleetManager: React.FC<{
   sectionTitle?: string;
   sectionSubtitle?: string;
 }> = ({
-  creds,
   agency,
   catalog,
   cars,
@@ -1364,32 +1337,25 @@ const AgencyFleetManager: React.FC<{
           selectedModel.id,
         );
 
-      const basePayload = {
-        p_agency_id: creds.agencyId,
-        p_pin: creds.pin,
-        p_catalog_id: isUuid ? selectedModel.id : null,
-        p_brand: selectedModel.brand,
-        p_model: selectedModel.model,
-        p_image_url: selectedModel.image_url,
-        p_fuel_type: fuelType,
-        p_transmission: transmission,
-        p_daily_price: parsedPrice,
-        p_model_year: modelYear || 2025,
-        p_seats: selectedModel.seats || 5,
-        p_color: color.trim() || null,
-      };
-
-      let { error } = await supabase.rpc('agency_add_catalog_car', {
-        ...basePayload,
-        p_deposit_amount: selectedDeposit,
+      await agencyFetchJson('/api/agency/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'add_car',
+          payload: {
+            catalogId: isUuid ? selectedModel.id : null,
+            brand: selectedModel.brand,
+            model: selectedModel.model,
+            imageUrl: selectedModel.image_url,
+            fuelType,
+            transmission,
+            dailyPrice: parsedPrice,
+            modelYear: modelYear || 2025,
+            seats: selectedModel.seats || 5,
+            color: color.trim() || null,
+            depositAmount: selectedDeposit,
+          },
+        }),
       });
-
-      if (error && /p_deposit_amount|function .* does not exist/i.test(error.message)) {
-        const retry = await supabase.rpc('agency_add_catalog_car', basePayload);
-        error = retry.error;
-      }
-
-      if (error) throw new Error(error.message);
 
       setShowAddModal(false);
       setAddStep('select');
@@ -1408,16 +1374,23 @@ const AgencyFleetManager: React.FC<{
     setBusyCarId(car.id);
     setActionError(null);
     const nextStatus = car.status === 'available' ? 'unavailable' : 'available';
-    const { error } = await supabase.rpc('agency_update_car', {
-      p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
-      p_car_id: car.id,
-      p_daily_price: null,
-      p_status: nextStatus,
-    });
-    if (error) setActionError(error.message);
-    setBusyCarId(null);
-    onRefresh();
+    try {
+      await agencyFetchJson('/api/agency/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'update_car',
+          payload: {
+            carId: car.id,
+            status: nextStatus,
+          },
+        }),
+      });
+      onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'تعذر تحديث حالة السيارة.');
+    } finally {
+      setBusyCarId(null);
+    }
   };
 
   const handleSavePrice = async (carId: string) => {
@@ -1433,48 +1406,45 @@ const AgencyFleetManager: React.FC<{
 
     setBusyCarId(carId);
     setActionError(null);
-    let { error } = await supabase.rpc('agency_update_car', {
-      p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
-      p_car_id: carId,
-      p_daily_price: priceDraft,
-      p_status: null,
-      p_deposit_amount: depositDraft,
-    });
-    if (error && /p_deposit_amount|function .* does not exist/i.test(error.message)) {
-      const retry = await supabase.rpc('agency_update_car', {
-        p_agency_id: creds.agencyId,
-        p_pin: creds.pin,
-        p_car_id: carId,
-        p_daily_price: priceDraft,
-        p_status: null,
+    try {
+      await agencyFetchJson('/api/agency/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'update_car',
+          payload: {
+            carId,
+            dailyPrice: priceDraft,
+            depositAmount: depositDraft,
+          },
+        }),
       });
-      error = retry.error;
-    }
-    if (error) {
-      setActionError(error.message);
-    } else {
       setEditingPriceId(null);
       onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'تعذر حفظ السعر الجديد.');
+    } finally {
+      setBusyCarId(null);
     }
-    setBusyCarId(null);
   };
 
   const handleDeleteCar = async (carId: string) => {
     setBusyCarId(carId);
     setActionError(null);
-    const { error } = await supabase.rpc('agency_delete_car', {
-      p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
-      p_car_id: carId,
-    });
-    if (error) {
-      setActionError(error.message);
-    } else {
+    try {
+      await agencyFetchJson('/api/agency/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'delete_car',
+          payload: { carId },
+        }),
+      });
       setConfirmDeleteId(null);
       onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'تعذر حذف السيارة.');
+    } finally {
+      setBusyCarId(null);
     }
-    setBusyCarId(null);
   };
 
   const modalPriceBenchmark = useMemo(() => {
@@ -2369,12 +2339,12 @@ const AgencyFleetManager: React.FC<{
    3. BOOKINGS MANAGER (CLOUD SYNCED BY PHONE + PIN)
    ============================================================================ */
 const AgencyBookingsManager: React.FC<{
-  creds: StoredAgencySession;
+  agencyId: string;
   bookings: AgencyBookingRecord[];
   settings: PlatformSettings;
   onRefresh: () => void;
   title?: string;
-}> = ({ creds, bookings, settings, onRefresh, title = 'الحجوزات والطلبات الواردة' }) => {
+}> = ({ agencyId, bookings, settings, onRefresh, title = 'الحجوزات والطلبات الواردة' }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'prealert' | 'verified' | 'closed'>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [disputeOpenId, setDisputeOpenId] = useState<string | null>(null);
@@ -2448,41 +2418,56 @@ const AgencyBookingsManager: React.FC<{
   const handlePrecheck = async (bookingId: string, ackStatus: 'available' | 'unavailable') => {
     setBusyId(bookingId);
     setActionErr(null);
-    const { error } = await supabase.rpc('agency_respond_precheck', {
-      p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
-      p_booking_id: bookingId,
-      p_ack_status: ackStatus,
-      p_note: ackStatus === 'unavailable' ? 'الوكالة أبلغت عن عدم توفر السيارة' : null,
-    });
-    setBusyId(null);
-    if (error) {
-      setActionErr(error.message);
-      return;
+    try {
+      await agencyFetchJson('/api/agency/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'respond_precheck',
+          payload: {
+            bookingId,
+            ackStatus,
+            note: ackStatus === 'unavailable' ? 'الوكالة أبلغت عن عدم توفر السيارة' : null,
+          },
+        }),
+      });
+      onRefresh();
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'تعذر إرسال رد الوكالة.');
+    } finally {
+      setBusyId(null);
     }
-    onRefresh();
   };
 
-  const handleLifecycleRpc = async (
-    rpcName: string,
+  const handleLifecycleAction = async (
+    actionName:
+      | 'reject_booking'
+      | 'confirm_booking'
+      | 'ready_for_pickup'
+      | 'mark_rental_in_progress',
     bookingId: string,
-    extraParams?: Record<string, unknown>,
+    extraPayload?: Record<string, unknown>,
   ) => {
     setBusyId(bookingId);
     setActionErr(null);
-    const { error } = await supabase.rpc(rpcName, {
-      p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
-      p_booking_id: bookingId,
-      ...(extraParams || {}),
-    });
-    setBusyId(null);
-    if (error) {
-      setActionErr(error.message);
+    try {
+      await agencyFetchJson('/api/agency/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: actionName,
+          payload: {
+            bookingId,
+            ...(extraPayload || {}),
+          },
+        }),
+      });
+      onRefresh();
+      return true;
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'تعذر تحديث حالة الحجز.');
       return false;
+    } finally {
+      setBusyId(null);
     }
-    onRefresh();
-    return true;
   };
 
   const openHandoverModal = (booking: AgencyBookingRecord, mode: 'deliver' | 'return') => {
@@ -2512,42 +2497,24 @@ const AgencyBookingsManager: React.FC<{
     setBusyId(booking.id);
     setActionErr(null);
 
-    if (mode === 'deliver') {
-      let { error } = await supabase.rpc('agency_confirm_car_delivery', {
-        p_agency_id: creds.agencyId,
-        p_pin: creds.pin,
-        p_booking_id: booking.id,
-        p_checklist: checklist,
+    try {
+      await agencyFetchJson('/api/agency/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: mode === 'deliver' ? 'confirm_car_delivery' : 'confirm_car_return',
+          payload: {
+            bookingId: booking.id,
+            checklist,
+          },
+        }),
       });
-      if (error && /p_checklist|function .* does not exist/i.test(error.message)) {
-        const retry = await supabase.rpc('agency_confirm_car_delivery', {
-          p_agency_id: creds.agencyId,
-          p_pin: creds.pin,
-          p_booking_id: booking.id,
-        });
-        error = retry.error;
-      }
+      setHandoverModal(null);
+      onRefresh();
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'تعذر حفظ المحضر.');
+    } finally {
       setBusyId(null);
-      if (error) {
-        setActionErr(error.message);
-        return;
-      }
-    } else {
-      const { error } = await supabase.rpc('agency_confirm_car_return', {
-        p_agency_id: creds.agencyId,
-        p_pin: creds.pin,
-        p_booking_id: booking.id,
-        p_checklist: checklist,
-      });
-      setBusyId(null);
-      if (error) {
-        setActionErr(error.message);
-        return;
-      }
     }
-
-    setHandoverModal(null);
-    onRefresh();
   };
 
   const handleReportIssue = async (
@@ -2560,20 +2527,25 @@ const AgencyBookingsManager: React.FC<{
       issueType === 'invalid_license'
         ? `رخصة سياقة أقل من ${minLicenseLabel} أو بيانات غير مطابقة عند التسليم`
         : 'تغيب العميل عن موعد استلام السيارة';
-    const { error } = await supabase.rpc('agency_report_customer_issue', {
-      p_agency_id: creds.agencyId,
-      p_pin: creds.pin,
-      p_booking_id: bookingId,
-      p_issue_type: issueType,
-      p_note: note,
-    });
-    setBusyId(null);
-    if (error) {
-      setActionErr(error.message);
-      return;
+    try {
+      await agencyFetchJson('/api/agency/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'report_customer_issue',
+          payload: {
+            bookingId,
+            issueType,
+            note,
+          },
+        }),
+      });
+      setDisputeOpenId(null);
+      onRefresh();
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'تعذر تسجيل البلاغ.');
+    } finally {
+      setBusyId(null);
     }
-    setDisputeOpenId(null);
-    onRefresh();
   };
 
   return (
@@ -2635,8 +2607,8 @@ const AgencyBookingsManager: React.FC<{
       ) : (
         <div className="space-y-4">
           {filteredBookings.map((rawBooking) => {
-            const b = sanitizeAgencyBookingPii(rawBooking, creds.agencyId);
-            const canViewPii = canAgencyViewCustomerPii(b.status, b.agency_id, creds.agencyId);
+            const b = sanitizeAgencyBookingPii(rawBooking, agencyId);
+            const canViewPii = canAgencyViewCustomerPii(b.status, b.agency_id, agencyId);
             const isMaskedPreAlert =
               b.status === 'pending_payment' || b.status === 'payment_uploaded';
             const hasUrgentAlert =
@@ -2861,7 +2833,7 @@ const AgencyBookingsManager: React.FC<{
                           <button
                             type="button"
                             disabled={busyId === b.id}
-                            onClick={() => handleLifecycleRpc('agency_reject_booking', b.id)}
+                            onClick={() => handleLifecycleAction('reject_booking', b.id)}
                             className="min-h-[46px] rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] hover:bg-red-50 disabled:opacity-60 text-[var(--karya-text-muted)] hover:text-red-700 px-4 py-2.5 text-xs font-bold transition-colors"
                           >
                             اعتذار / رفض
@@ -2880,7 +2852,7 @@ const AgencyBookingsManager: React.FC<{
                           <button
                             type="button"
                             disabled={busyId === b.id}
-                            onClick={() => handleLifecycleRpc('agency_confirm_booking', b.id)}
+                            onClick={() => handleLifecycleAction('confirm_booking', b.id)}
                             className="min-h-[44px] rounded-xl border border-[var(--karya-primary)] bg-white hover:bg-[var(--karya-primary-soft)] text-[var(--karya-primary)] px-4 py-2 text-xs sm:text-sm font-extrabold transition-colors"
                           >
                             تأكيد الحجز
@@ -2890,7 +2862,7 @@ const AgencyBookingsManager: React.FC<{
                           <button
                             type="button"
                             disabled={busyId === b.id}
-                            onClick={() => handleLifecycleRpc('agency_mark_ready_for_pickup', b.id)}
+                            onClick={() => handleLifecycleAction('ready_for_pickup', b.id)}
                             className="min-h-[44px] rounded-xl border border-[var(--karya-action)] bg-[var(--karya-action-soft)] hover:bg-[var(--karya-action)]/15 text-[var(--karya-primary)] px-4 py-2 text-xs sm:text-sm font-extrabold transition-colors"
                           >
                             جاهزة للاستلام
@@ -2959,7 +2931,7 @@ const AgencyBookingsManager: React.FC<{
                         <button
                           type="button"
                           disabled={busyId === b.id}
-                          onClick={() => handleLifecycleRpc('agency_mark_rental_in_progress', b.id)}
+                          onClick={() => handleLifecycleAction('mark_rental_in_progress', b.id)}
                           className="min-h-[44px] rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] hover:bg-[var(--karya-surface-muted)] text-[var(--karya-primary)] px-4 py-2 text-xs font-extrabold"
                         >
                           تحديث الحالة: الكراء قيد التنفيذ
@@ -3111,12 +3083,11 @@ const AgencyBookingsManager: React.FC<{
    4. AGENCY PROFILE SETTINGS + DELETE AGENCY ACCOUNT (NO BANK FIELDS)
    ============================================================================ */
 const AgencyProfileSettings: React.FC<{
-  creds: StoredAgencySession;
   agency: AgencyProfile;
-  onSaved: (updated: AgencyProfile, updatedPhone: string) => void;
-  onPinChanged: (nextPin: string) => void;
+  onSaved: (updated: AgencyProfile) => void;
+  onPinChanged: () => void;
   onDeleted: () => void;
-}> = ({ creds, agency, onSaved, onPinChanged, onDeleted }) => {
+}> = ({ agency, onSaved, onPinChanged, onDeleted }) => {
   const [name, setName] = useState(agency.name);
   const [phone, setPhone] = useState(agency.phone);
   const [city, setCity] = useState(agency.city);
@@ -3168,32 +3139,28 @@ const AgencyProfileSettings: React.FC<{
     setErrMsg(null);
 
     try {
-      const basePayload = {
-        p_agency_id: creds.agencyId,
-        p_pin: creds.pin,
-        p_name: name.trim(),
-        p_phone: phone.trim(),
-        p_city: city,
-        p_lat: coords?.lat ?? null,
-        p_lng: coords?.lng ?? null,
-      };
-      let { data, error } = await supabase.rpc('agency_update_profile', {
-        ...basePayload,
-        p_additional_terms: additionalTerms.trim() || null,
-      });
+      const res = await agencyFetchJson<{ ok?: boolean; data?: AgencyProfile[] | AgencyProfile }>(
+        '/api/agency/action',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'update_profile',
+            payload: {
+              name: name.trim(),
+              phone: phone.trim(),
+              city,
+              lat: coords?.lat ?? null,
+              lng: coords?.lng ?? null,
+              additionalTerms: additionalTerms.trim() || null,
+            },
+          }),
+        },
+      );
 
-      if (error && /p_additional_terms|function .* does not exist/i.test(error.message)) {
-        const retry = await supabase.rpc('agency_update_profile', basePayload);
-        data = retry.data;
-        error = retry.error;
-      }
-
-      if (error) throw new Error(error.message);
-
-      if (Array.isArray(data) && data[0]) {
-        const updated = data[0] as AgencyProfile;
+      const updated = Array.isArray(res.data) ? res.data[0] : res.data;
+      if (updated) {
         setSavedMsg('تم تحديث بيانات الوكالة ومزامنتها مع السحابة بنجاح.');
-        onSaved(updated, updated.phone);
+        onSaved(updated);
       }
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : 'تعذر حفظ التغييرات.');
@@ -3213,13 +3180,14 @@ const AgencyProfileSettings: React.FC<{
 
     setDeleting(true);
     try {
-      const { error } = await supabase.rpc('agency_delete_account', {
-        p_agency_id: creds.agencyId,
-        p_pin: deletePin.trim(),
+      await agencyFetchJson('/api/agency/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'delete_account',
+          payload: { pin: deletePin.trim() },
+        }),
       });
-
-      if (error) throw new Error(error.message);
-
+      inMemoryAgencyToken = null;
       onDeleted();
     } catch (err) {
       setDeleteErr(err instanceof Error ? err.message : 'تعذر حذف الوكالة.');
@@ -3252,15 +3220,25 @@ const AgencyProfileSettings: React.FC<{
 
     setChangingPin(true);
     try {
-      const { error } = await supabase.rpc('agency_change_pin', {
-        p_agency_id: creds.agencyId,
-        p_current_pin: cleanCurrent,
-        p_new_pin: cleanNew,
-      });
+      const res = await agencyFetchJson<{ ok?: boolean; sessionToken?: string }>(
+        '/api/agency/action',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'change_pin',
+            payload: {
+              currentPin: cleanCurrent,
+              newPin: cleanNew,
+            },
+          }),
+        },
+      );
 
-      if (error) throw new Error(error.message);
+      if (res.sessionToken) {
+        inMemoryAgencyToken = res.sessionToken;
+      }
 
-      onPinChanged(cleanNew);
+      onPinChanged();
       setCurrentPin('');
       setNewPin('');
       setConfirmNewPin('');

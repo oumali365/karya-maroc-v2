@@ -157,10 +157,12 @@ export interface CreatedBooking {
   customer_phone?: string;
   agency_ack_status?: AgencyAckStatus;
   dispute_flag?: string | null;
+  rejected_reason?: string | null;
   refund_allowed_by_admin?: boolean;
   delivery_checklist?: HandoverChecklistSnapshot | null;
   return_checklist?: HandoverChecklistSnapshot | null;
   has_review?: boolean;
+  customer_access_token?: string;
   is_demo?: boolean;
 }
 

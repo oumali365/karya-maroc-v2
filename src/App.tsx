@@ -48,11 +48,12 @@ function saveStoredBookings(bookings: CreatedBooking[]) {
   }
 }
 
-function pathToRoute(pathname: string): AppRoute {
+function pathToRoute(pathname: string, search = ''): AppRoute {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   if (normalized === '/admin-portal') return 'admin';
   if (normalized === '/agency') return 'agency';
   if (normalized === '/my-bookings' || normalized === '/track') return 'bookings';
+  if (search && new URLSearchParams(search).get('track')?.trim()) return 'bookings';
   return 'discover';
 }
 
@@ -71,7 +72,9 @@ function routeToPath(route: AppRoute): string {
 }
 
 export function App() {
-  const [route, setRoute] = useState<AppRoute>(() => pathToRoute(window.location.pathname));
+  const [route, setRoute] = useState<AppRoute>(() =>
+    pathToRoute(window.location.pathname, window.location.search),
+  );
   const [recentBookings, setRecentBookings] = useState<CreatedBooking[]>(() => loadStoredBookings());
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminChecked, setAdminChecked] = useState(false);
@@ -108,7 +111,7 @@ export function App() {
     });
 
     const handlePopState = () => {
-      setRoute(pathToRoute(window.location.pathname));
+      setRoute(pathToRoute(window.location.pathname, window.location.search));
     };
     window.addEventListener('popstate', handlePopState);
 

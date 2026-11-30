@@ -21,7 +21,8 @@ import {
   Star,
   AlertTriangle,
 } from 'lucide-react';
-import { supabase, formatDH, getCityLabelAr } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, formatDH, getCityLabelAr } from '../lib/supabase';
+import { useKaryaRealtimeSync } from '../lib/useKaryaRealtimeSync';
 import {
   canCustomerReviewBooking,
   fetchPlatformSettings,
@@ -326,6 +327,124 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   const [complaintError, setComplaintError] = useState<string | null>(null);
   const [complaintFeedback, setComplaintFeedback] = useState<string | null>(null);
 
+  const syncAllBookings = async () => {
+    const tokenParam =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('track')?.trim()
+        : '';
+
+    const tokensToFetch = Array.from(
+      new Set(
+        [
+          tokenParam,
+          ...recentBookings
+            .filter((b) => !b.is_demo && b.customer_access_token)
+            .map((b) => b.customer_access_token),
+        ].filter((t): t is string => Boolean(t && t.length >= 12)),
+      ),
+    );
+
+    const tokenRefreshed: CreatedBooking[] = [];
+    for (const accessToken of tokensToFetch) {
+      try {
+        const { data, error } = await supabase.rpc('get_customer_bookings_by_token', {
+          p_access_token: accessToken,
+        });
+        if (!error && Array.isArray(data) && data.length > 0) {
+          for (const r of data as Record<string, any>[]) {
+            const existingRecent = recentBookings.find(
+              (b) => b.booking_code === String(r.booking_code),
+            );
+            if (existingRecent && r.status && r.status !== existingRecent.status) {
+              onUpdateBookingStatus(String(r.booking_code), r.status);
+            }
+            tokenRefreshed.push({
+              booking_id: String(r.booking_id),
+              booking_code: String(r.booking_code),
+              car_label: String(r.car_label),
+              car_image: String(r.car_image || ''),
+              agency_id: r.agency_id ? String(r.agency_id) : undefined,
+              agency_name: String(r.agency_name),
+              city: String(r.city),
+              days: Number(r.days),
+              daily_price: Number(r.daily_price ?? 0),
+              deposit_amount: Number(r.deposit_amount ?? 0),
+              min_license_years_required: Number(r.min_license_years_required ?? 2),
+              rental_terms_snapshot: r.rental_terms_snapshot ?? null,
+              has_review: Boolean(r.has_review),
+              total_amount: Number(r.total_amount),
+              commission_amount: Number(r.commission_amount),
+              agency_payout_amount: Number(r.agency_payout_amount),
+              delivery_at: String(r.delivery_at),
+              status: r.status,
+              agency_ack_status: r.agency_ack_status ?? 'pending',
+              dispute_flag: r.dispute_flag ?? null,
+              rejected_reason: r.rejected_reason ?? null,
+              refund_allowed_by_admin: Boolean(r.refund_allowed_by_admin),
+              delivery_checklist: r.delivery_checklist ?? null,
+              return_checklist: r.return_checklist ?? null,
+              customer_access_token: accessToken,
+              is_demo: false,
+            });
+          }
+        }
+      } catch {
+        // Ignore single token lookup error
+      }
+    }
+
+    const toRefresh = recentBookings.filter((b) => !b.is_demo && b.customer_phone);
+    const phoneRefreshed: CreatedBooking[] = [];
+    for (const item of toRefresh) {
+      try {
+        const { data, error } = await supabase.rpc('get_customer_booking_by_phone', {
+          p_booking_code: item.booking_code,
+          p_customer_phone: item.customer_phone,
+        });
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const r = data[0];
+          if (r.status && r.status !== item.status) {
+            onUpdateBookingStatus(item.booking_code, r.status);
+          }
+          phoneRefreshed.push({
+            ...item,
+            booking_id: String(r.booking_id),
+            car_image: item.car_image || String(r.car_image || ''),
+            agency_id: r.agency_id ? String(r.agency_id) : item.agency_id,
+            daily_price: Number(r.daily_price ?? item.daily_price ?? 0),
+            deposit_amount: Number(r.deposit_amount ?? item.deposit_amount ?? 0),
+            min_license_years_required: Number(
+              r.min_license_years_required ?? item.min_license_years_required ?? 2,
+            ),
+            rental_terms_snapshot: r.rental_terms_snapshot ?? item.rental_terms_snapshot ?? null,
+            has_review: Boolean(r.has_review ?? item.has_review),
+            status: r.status,
+            agency_ack_status: r.agency_ack_status ?? 'pending',
+            dispute_flag: r.dispute_flag ?? null,
+            rejected_reason: r.rejected_reason ?? item.rejected_reason ?? null,
+            refund_allowed_by_admin: Boolean(r.refund_allowed_by_admin),
+            delivery_checklist: r.delivery_checklist ?? item.delivery_checklist ?? null,
+            return_checklist: r.return_checklist ?? item.return_checklist ?? null,
+          });
+        }
+      } catch {
+        // Ignore single refresh failure
+      }
+    }
+
+    const combined = [...tokenRefreshed, ...phoneRefreshed];
+    if (combined.length > 0) {
+      setLookupBookings((prev) => {
+        const nextMap = new Map(prev.map((x) => [x.booking_code, x]));
+        for (const r of combined) {
+          const existing = nextMap.get(r.booking_code);
+          nextMap.set(r.booking_code, { ...existing, ...r });
+        }
+        return Array.from(nextMap.values());
+      });
+    }
+  };
+
   useEffect(() => {
     let active = true;
     fetchPlatformSettings().then((s) => {
@@ -382,58 +501,17 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
       }
     };
 
-    const refreshRecentDeviceBookings = async () => {
-      const toRefresh = recentBookings.filter((b) => !b.is_demo && b.customer_phone);
-      if (toRefresh.length === 0) return;
-
-      const refreshed: CreatedBooking[] = [];
-      for (const item of toRefresh) {
-        try {
-          const { data, error } = await supabase.rpc('get_customer_booking_by_phone', {
-            p_booking_code: item.booking_code,
-            p_customer_phone: item.customer_phone,
-          });
-          if (!error && Array.isArray(data) && data.length > 0) {
-            const r = data[0];
-            refreshed.push({
-              ...item,
-              booking_id: String(r.booking_id),
-              car_image: item.car_image || String(r.car_image || ''),
-              agency_id: r.agency_id ? String(r.agency_id) : item.agency_id,
-              deposit_amount: Number(r.deposit_amount ?? item.deposit_amount ?? 0),
-              min_license_years_required: Number(
-                r.min_license_years_required ?? item.min_license_years_required ?? 2,
-              ),
-              rental_terms_snapshot: r.rental_terms_snapshot ?? item.rental_terms_snapshot ?? null,
-              has_review: Boolean(r.has_review ?? item.has_review),
-              status: r.status,
-              agency_ack_status: r.agency_ack_status ?? 'pending',
-              dispute_flag: r.dispute_flag ?? null,
-              refund_allowed_by_admin: Boolean(r.refund_allowed_by_admin),
-            });
-          }
-        } catch {
-          // Ignore single refresh failure
-        }
-      }
-
-      if (active && refreshed.length > 0) {
-        setLookupBookings((prev) => {
-          const nextMap = new Map(prev.map((x) => [x.booking_code, x]));
-          for (const r of refreshed) {
-            nextMap.set(r.booking_code, r);
-          }
-          return Array.from(nextMap.values());
-        });
-      }
-    };
-
-    loadAuthenticatedCustomerBookings();
-    refreshRecentDeviceBookings();
+    void loadAuthenticatedCustomerBookings();
+    void syncAllBookings();
     return () => {
       active = false;
     };
   }, [recentBookings]);
+
+  useKaryaRealtimeSync({
+    enabled: isSupabaseConfigured,
+    onSync: syncAllBookings,
+  });
 
   const handleLookupByPhone = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -462,7 +540,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           agency_name: String(r.agency_name),
           city: String(r.city),
           days: Number(r.days),
-          daily_price: 0,
+          daily_price: Number(r.daily_price ?? 0),
           deposit_amount: Number(r.deposit_amount ?? 0),
           min_license_years_required: Number(r.min_license_years_required ?? 2),
           rental_terms_snapshot: r.rental_terms_snapshot ?? null,
@@ -475,7 +553,10 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           customer_phone: trackPhone.trim(),
           agency_ack_status: r.agency_ack_status ?? 'pending',
           dispute_flag: r.dispute_flag ?? null,
+          rejected_reason: r.rejected_reason ?? null,
           refund_allowed_by_admin: Boolean(r.refund_allowed_by_admin),
+          delivery_checklist: r.delivery_checklist ?? null,
+          return_checklist: r.return_checklist ?? null,
           is_demo: false,
         };
         setLookupBookings((prev) => [
@@ -715,7 +796,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         const { error } = await supabase.rpc('submit_booking_complaint', {
           p_booking_id: complaintTarget.booking_id,
           p_booking_code: complaintTarget.booking_code,
-          p_reporter_phone: complaintPhone.trim() || complaintTarget.customer_phone || '',
+          p_customer_phone: complaintPhone.trim() || complaintTarget.customer_phone || '',
           p_complaint_type: complaintType,
           p_description: complaintDescription.trim(),
         });
@@ -982,7 +1063,8 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                         booking.status,
                       ) && (
                         <div className="w-full rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-800">
-                          اعتذرت الوكالة عن توفير السيارة — يمكنك الآن طلب استرجاع التسبيق كاملاً.
+                          اعتذرت الوكالة عن توفير السيارة
+                          {booking.rejected_reason ? ` (${booking.rejected_reason})` : ''} — يمكنك الآن طلب استرجاع التسبيق كاملاً.
                         </div>
                       )}
 

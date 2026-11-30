@@ -356,47 +356,143 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     expect(validateDepositAmount(4000, capped).valid).toBe(false);
   });
 
-  it('maintains aligned schema.sql and reversible Phase 3 SQL migrations with RLS and 2-year rule', () => {
+  it('maintains sequential clean-DB migrations 0001..0006 + seed.sql with RLS, atomic locking, and 2-year rule', () => {
     const rootDir = process.cwd();
-    const schemaSql = fs.readFileSync(path.join(rootDir, 'supabase/schema.sql'), 'utf8');
-    const upSql = fs.readFileSync(
-      path.join(rootDir, 'supabase/migrations/2026112201_phase3_karya_policies_and_rls.sql'),
-      'utf8',
-    );
-    const downSql = fs.readFileSync(
-      path.join(rootDir, 'supabase/migrations/2026112201_phase3_karya_policies_and_rls.down.sql'),
-      'utf8',
-    );
+    const migrationFiles = [
+      '0001_extensions_and_core_tables.sql',
+      '0002_triggers_and_lifecycle_engine.sql',
+      '0003_rls_and_storage_hardening.sql',
+      '0004_public_and_customer_rpcs.sql',
+      '0005_agency_session_and_admin_rpcs.sql',
+      '0006_realtime_and_cron_jobs.sql',
+    ];
 
-    expect(upSql).toContain('BEGIN;');
-    expect(upSql).toContain('COMMIT;');
-    expect(upSql).toContain(schemaSql);
-    expect(downSql).toContain('BEGIN;');
-    expect(downSql).toContain('COMMIT;');
+    const sqlByFile = Object.fromEntries(
+      migrationFiles.map((name) => [
+        name,
+        fs.readFileSync(path.join(rootDir, 'supabase/migrations', name), 'utf8'),
+      ]),
+    );
+    const seedSql = fs.readFileSync(path.join(rootDir, 'supabase/seed.sql'), 'utf8');
+    const allMigrationsSql = migrationFiles.map((f) => sqlByFile[f]).join('\n');
+
+    for (const name of migrationFiles) {
+      expect(sqlByFile[name]).toContain('BEGIN;');
+      expect(sqlByFile[name]).toContain('COMMIT;');
+    }
+    expect(seedSql).toContain('BEGIN;');
+    expect(seedSql).toContain('COMMIT;');
 
     // No 3-year license rule remaining in SQL
-    expect(schemaSql).not.toMatch(/3\s*سنوات|36\s*شهراً|min_license_years\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+3/);
-    expect(schemaSql).toContain('min_license_years INTEGER NOT NULL DEFAULT 2');
+    expect(allMigrationsSql).not.toMatch(/3\s*سنوات|36\s*شهراً|min_license_years\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+3/);
+    expect(sqlByFile['0001_extensions_and_core_tables.sql']).toContain('min_license_years INTEGER NOT NULL DEFAULT 2');
 
-    // RLS enabled on all core tables
+    // Double-booking prevention: btree_gist exclusion constraint + FOR UPDATE row lock
+    expect(sqlByFile['0001_extensions_and_core_tables.sql']).toContain('CREATE EXTENSION IF NOT EXISTS "btree_gist"');
+    expect(sqlByFile['0001_extensions_and_core_tables.sql']).toContain('EXCLUDE USING gist');
+    expect(sqlByFile['0004_public_and_customer_rpcs.sql']).toContain('FOR UPDATE OF c');
+    expect(sqlByFile['0004_public_and_customer_rpcs.sql']).toContain('p_customer_phone TEXT');
+
+    // RLS enabled on all core and security tables
     for (const table of [
       'platform_settings',
       'agencies',
+      'agency_sessions',
       'agency_cars',
       'bookings',
+      'booking_status_history',
+      'idempotency_keys',
       'payouts',
       'agency_reviews',
       'booking_complaints',
       'audit_logs',
     ]) {
-      expect(schemaSql).toContain(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY;`);
+      expect(sqlByFile['0003_rls_and_storage_hardening.sql']).toContain(
+        `ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY;`,
+      );
     }
 
-    // Column & table hardening + snapshot immutability checks
-    expect(schemaSql).toContain('REVOKE SELECT (pin_hash, bank_name, bank_account_holder, bank_rib) ON public.agencies FROM anon, authenticated;');
-    expect(schemaSql).toContain('REVOKE SELECT (phone, whatsapp_phone, commercial_register) ON public.agencies FROM anon;');
-    expect(schemaSql).toContain('REVOKE SELECT (pin_hash) ON public.platform_admins FROM anon, authenticated;');
-    expect(schemaSql).toContain('NEW.deposit_policy_snapshot IS DISTINCT FROM OLD.deposit_policy_snapshot');
-    expect(schemaSql).toContain("PERFORM set_config('karya.allow_internal_booking_mutation', 'on', true);");
+    // Column & storage hardening + unified lifecycle transition engine
+    expect(sqlByFile['0003_rls_and_storage_hardening.sql']).toContain(
+      'REVOKE SELECT (pin_hash, bank_name, bank_account_holder, bank_rib) ON public.agencies FROM anon, authenticated;',
+    );
+    expect(sqlByFile['0003_rls_and_storage_hardening.sql']).toContain(
+      'REVOKE SELECT (phone, whatsapp_phone, commercial_register) ON public.agencies FROM anon;',
+    );
+    expect(sqlByFile['0003_rls_and_storage_hardening.sql']).toContain(
+      'REVOKE SELECT (pin_hash) ON public.platform_admins FROM anon, authenticated;',
+    );
+    expect(sqlByFile['0003_rls_and_storage_hardening.sql']).toContain(
+      "('payment-receipts', 'payment-receipts', false",
+    );
+    expect(sqlByFile['0002_triggers_and_lifecycle_engine.sql']).toContain(
+      'NEW.deposit_policy_snapshot IS DISTINCT FROM OLD.deposit_policy_snapshot',
+    );
+    expect(sqlByFile['0002_triggers_and_lifecycle_engine.sql']).toContain(
+      "PERFORM set_config('karya.allow_internal_booking_mutation', 'on', true);",
+    );
+    expect(sqlByFile['0002_triggers_and_lifecycle_engine.sql']).toContain(
+      'CREATE OR REPLACE FUNCTION public.transition_booking_status(',
+    );
+    expect(sqlByFile['0002_triggers_and_lifecycle_engine.sql']).toContain(
+      "auth.role(), '') = 'service_role'",
+    );
+  });
+
+  it('prevents legacy fallback URLs, browser PIN storage, and direct client admin/agency RPCs', () => {
+    const rootDir = process.cwd();
+    const walkTsFiles = (dir: string): string[] => {
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      const files: string[] = [];
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name === '__tests__' || entry.name === 'node_modules') continue;
+          files.push(...walkTsFiles(full));
+        } else if (/\.(ts|tsx)$/.test(entry.name)) {
+          files.push(full);
+        }
+      }
+      return files;
+    };
+
+    const clientFiles = walkTsFiles(path.join(rootDir, 'src')).filter(
+      (f) => !f.includes(`${path.sep}server${path.sep}`),
+    );
+    const allSrcAndApiFiles = [
+      ...walkTsFiles(path.join(rootDir, 'src')),
+      ...walkTsFiles(path.join(rootDir, 'api')),
+      path.join(rootDir, 'server.ts'),
+    ];
+
+    for (const file of allSrcAndApiFiles) {
+      const content = fs.readFileSync(file, 'utf8');
+      expect(content).not.toContain('fvadhrdyxykromonpnoo');
+    }
+
+    for (const file of clientFiles) {
+      const content = fs.readFileSync(file, 'utf8');
+      expect(content).not.toContain('karya_agency_phone_session_v1');
+      expect(content).not.toContain('karya_admin_pin_session_v1');
+      expect(content).not.toContain('getAdminSessionPin');
+      expect(content).not.toMatch(/supabase\.rpc\(\s*['"](admin_|agency_)/);
+    }
+
+    const serverFiles = [
+      path.join(rootDir, 'server.ts'),
+      ...walkTsFiles(path.join(rootDir, 'src/server')),
+      ...walkTsFiles(path.join(rootDir, 'api')),
+    ];
+    for (const file of serverFiles) {
+      const content = fs.readFileSync(file, 'utf8');
+      expect(content).not.toMatch(/from\s+['"][^'"]+\.js['"]/);
+    }
+
+    const myBookings = fs.readFileSync(
+      path.join(rootDir, 'src/components/MyBookingsView.tsx'),
+      'utf8',
+    );
+    expect(myBookings).toContain('p_customer_phone:');
+    expect(myBookings).not.toContain('p_reporter_phone');
   });
 });

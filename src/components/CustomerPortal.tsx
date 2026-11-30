@@ -10,7 +10,13 @@ import {
   Building2,
   ArrowLeft,
 } from 'lucide-react';
-import { supabase, MOROCCAN_CITIES, getCityLabelAr } from '../lib/supabase';
+import {
+  supabase,
+  isSupabaseConfigured,
+  MOROCCAN_CITIES,
+  getCityLabelAr,
+} from '../lib/supabase';
+import { useKaryaRealtimeSync } from '../lib/useKaryaRealtimeSync';
 import {
   HERO_IMAGE_URL,
   STARTER_CARS,
@@ -112,6 +118,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [cars, setCars] = useState<CarOffer[]>([]);
   const [loadingCars, setLoadingCars] = useState(true);
   const [dbConnected, setDbConnected] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [brandFilter, setBrandFilter] = useState<string>('all');
   const [transmissionFilter, setTransmissionFilter] = useState<'all' | TransmissionType>('all');
@@ -128,14 +135,33 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     cityToLoad: string,
     pickupDateStr: string = searchPickupDate,
     daysCount: number = searchDays,
+    silent = false,
   ) => {
-    setLoadingCars(true);
+    if (!silent) {
+      setLoadingCars(true);
+    }
+    setLoadError(null);
+
+    if (!isSupabaseConfigured && !import.meta.env.PROD) {
+      const demoCityCars = STARTER_CARS.filter(
+        (c) => c.city.toLowerCase() === cityToLoad.toLowerCase(),
+      ).map((c) => ({ ...c, agency_verified: false }));
+      setCars(
+        demoCityCars.length > 0
+          ? demoCityCars
+          : STARTER_CARS.slice(0, 3).map((c) => ({ ...c, agency_verified: false })),
+      );
+      setDbConnected(false);
+      setLoadingCars(false);
+      return;
+    }
+
     try {
       const pickupIso = pickupDateStr
         ? new Date(`${pickupDateStr}T10:00:00`).toISOString()
         : null;
 
-      let rpcRes = await supabase.rpc('get_nearby_cars', {
+      const rpcRes = await supabase.rpc('get_nearby_cars', {
         p_city: cityToLoad,
         p_lat: null,
         p_lng: null,
@@ -144,145 +170,64 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         p_days: daysCount,
       });
 
-      if (
-        rpcRes.error &&
-        (rpcRes.error.message.includes('Could not find the function') ||
-          rpcRes.error.message.includes('p_pickup_at'))
-      ) {
-        rpcRes = await supabase.rpc('get_nearby_cars', {
-          p_city: cityToLoad,
-          p_lat: null,
-          p_lng: null,
-          p_radius_km: 80,
+      if (rpcRes.error || !Array.isArray(rpcRes.data)) {
+        throw new Error(rpcRes.error?.message || 'تعذر التحقق من التوفر');
+      }
+
+      const mapped: CarOffer[] = rpcRes.data
+        .filter((row: Record<string, unknown>) => row.agency_restriction_level !== 'suspended')
+        .map((row: Record<string, unknown>) => {
+          const brand = String(row.brand);
+          const model = String(row.model);
+          const img = resolveCatalogImage(brand, model, String(row.primary_image_url || ''));
+          return {
+            id: String(row.car_id),
+            agency_id: String(row.agency_id),
+            agency_name: String(row.agency_name || 'وكالة معتمدة'),
+            agency_verified: true,
+            agency_trusted_badge: Boolean(row.agency_trusted_badge),
+            agency_trust_score:
+              row.agency_trust_score != null ? Number(row.agency_trust_score) : undefined,
+            agency_boost_priority:
+              row.agency_boost_priority != null ? Number(row.agency_boost_priority) : 0,
+            agency_restriction_level:
+              (row.agency_restriction_level as RestrictionLevel) || 'none',
+            agency_additional_terms: row.agency_additional_terms
+              ? String(row.agency_additional_terms)
+              : null,
+            agency_rating: Number(row.agency_rating ?? 5),
+            agency_rating_count: Number(row.agency_rating_count ?? 0),
+            brand,
+            model,
+            model_year: row.model_year ? Number(row.model_year) : null,
+            fuel_type: (row.fuel_type as CarOffer['fuel_type']) || 'diesel',
+            transmission: (row.transmission as CarOffer['transmission']) || 'manual',
+            seats: Number(row.seats ?? 5),
+            primary_image_url: img,
+            gallery_images:
+              Array.isArray(row.gallery_images) && row.gallery_images.length > 0
+                ? (row.gallery_images as string[])
+                : [img],
+            daily_price: Number(row.daily_price),
+            deposit_amount: Number(row.deposit_amount ?? 0),
+            city: String(row.city),
+            status: 'available',
+            distance_km: row.distance_km != null ? Number(row.distance_km) : null,
+            is_booked: Boolean(row.is_booked),
+            booked_until: row.booked_until ? String(row.booked_until) : null,
+            is_demo: false,
+          };
         });
-      }
-
-      if (!rpcRes.error && Array.isArray(rpcRes.data)) {
-        const mapped: CarOffer[] = rpcRes.data
-          .filter((row: Record<string, unknown>) => row.agency_restriction_level !== 'suspended')
-          .map((row: Record<string, unknown>) => {
-            const brand = String(row.brand);
-            const model = String(row.model);
-            const img = resolveCatalogImage(brand, model, String(row.primary_image_url || ''));
-            return {
-              id: String(row.car_id),
-              agency_id: String(row.agency_id),
-              agency_name: String(row.agency_name || 'وكالة معتمدة'),
-              agency_verified: true,
-              agency_trusted_badge: Boolean(row.agency_trusted_badge),
-              agency_trust_score:
-                row.agency_trust_score != null ? Number(row.agency_trust_score) : undefined,
-              agency_boost_priority:
-                row.agency_boost_priority != null ? Number(row.agency_boost_priority) : 0,
-              agency_restriction_level:
-                (row.agency_restriction_level as RestrictionLevel) || 'none',
-              agency_additional_terms: row.agency_additional_terms
-                ? String(row.agency_additional_terms)
-                : null,
-              agency_rating: Number(row.agency_rating ?? 5),
-              agency_rating_count: Number(row.agency_rating_count ?? 0),
-              brand,
-              model,
-              model_year: row.model_year ? Number(row.model_year) : null,
-              fuel_type: (row.fuel_type as CarOffer['fuel_type']) || 'diesel',
-              transmission: (row.transmission as CarOffer['transmission']) || 'manual',
-              seats: Number(row.seats ?? 5),
-              primary_image_url: img,
-              gallery_images:
-                Array.isArray(row.gallery_images) && row.gallery_images.length > 0
-                  ? (row.gallery_images as string[])
-                  : [img],
-              daily_price: Number(row.daily_price),
-              deposit_amount: Number(row.deposit_amount ?? 0),
-              city: String(row.city),
-              status: 'available',
-              distance_km: row.distance_km != null ? Number(row.distance_km) : null,
-              is_booked: Boolean(row.is_booked),
-              booked_until: row.booked_until ? String(row.booked_until) : null,
-              is_demo: false,
-            };
-          });
-        setCars(mapped);
-        setDbConnected(true);
-        setLoadingCars(false);
-        return;
-      }
-
-      const { data: tableData, error: tableErr } = await supabase
-        .from('agency_cars')
-        .select(
-          '*, car_catalog(*), agencies(name, rating_avg, rating_count, verification_status, is_trusted_badge, trust_score, boost_priority, restriction_level, additional_terms)',
-        )
-        .eq('city', cityToLoad)
-        .eq('status', 'available');
-
-      if (!tableErr && Array.isArray(tableData)) {
-        const mapped: CarOffer[] = tableData
-          .filter(
-            (row: Record<string, any>) =>
-              row.agencies?.verification_status === 'verified' &&
-              row.agencies?.restriction_level !== 'suspended',
-          )
-          .map((row: Record<string, any>) => {
-            const brand = String(row.brand || row.car_catalog?.brand || 'سيارة');
-            const model = String(row.model || row.car_catalog?.model || '');
-            const img = resolveCatalogImage(
-              brand,
-              model,
-              row.primary_image_url || row.car_catalog?.image_url,
-            );
-            return {
-              id: String(row.id),
-              agency_id: String(row.agency_id),
-              agency_name: String(row.agencies?.name || 'وكالة معتمدة'),
-              agency_verified: row.agencies?.verification_status === 'verified',
-              agency_trusted_badge: Boolean(row.agencies?.is_trusted_badge),
-              agency_trust_score:
-                row.agencies?.trust_score != null ? Number(row.agencies.trust_score) : undefined,
-              agency_boost_priority: Number(row.agencies?.boost_priority ?? 0),
-              agency_restriction_level:
-                (row.agencies?.restriction_level as RestrictionLevel) || 'none',
-              agency_additional_terms: row.agencies?.additional_terms ?? null,
-              agency_rating: Number(row.agencies?.rating_avg ?? 5),
-              agency_rating_count: Number(row.agencies?.rating_count ?? 0),
-              brand,
-              model,
-              model_year: row.model_year ? Number(row.model_year) : null,
-              color: row.color ?? null,
-              fuel_type: row.fuel_type || 'diesel',
-              transmission: row.transmission || 'manual',
-              seats: Number(row.seats ?? 5),
-              primary_image_url: img,
-              gallery_images: [img],
-              daily_price: Number(row.daily_price),
-              deposit_amount: Number(row.deposit_amount ?? 0),
-              city: String(row.city),
-              status: 'available',
-              distance_km: null,
-              is_booked: false,
-              booked_until: null,
-              is_demo: false,
-            };
-          });
-        setCars(mapped);
-        setDbConnected(true);
-        setLoadingCars(false);
-        return;
-      }
+      setCars(mapped);
+      setDbConnected(true);
+      setLoadingCars(false);
     } catch {
-      // fallback to starter fleet
+      // Fail-Closed: never expose unverified or starter inventory as available when backend check fails
+      setCars([]);
+      setDbConnected(false);
+      setLoadError('تعذر التحقق من توفر السيارات حالياً. يرجى المحاولة مرة أخرى.');
+      setLoadingCars(false);
     }
-
-    const demoCityCars = STARTER_CARS.filter(
-      (c) => c.city.toLowerCase() === cityToLoad.toLowerCase(),
-    ).map((c) => ({ ...c, agency_verified: false }));
-    setCars(
-      demoCityCars.length > 0
-        ? demoCityCars
-        : STARTER_CARS.slice(0, 3).map((c) => ({ ...c, agency_verified: false })),
-    );
-    setDbConnected(false);
-    setLoadingCars(false);
   };
 
   useEffect(() => {
@@ -295,6 +240,11 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   useEffect(() => {
     loadCars(selectedCity, searchPickupDate, searchDays);
   }, [selectedCity, searchPickupDate, searchDays]);
+
+  useKaryaRealtimeSync({
+    enabled: isSupabaseConfigured,
+    onSync: () => loadCars(selectedCity, searchPickupDate, searchDays, true),
+  });
 
   const handleDiscoverClick = (e: React.FormEvent) => {
     e.preventDefault();
@@ -790,6 +740,23 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 </div>
               </div>
             ))}
+          </div>
+        ) : loadError ? (
+          <div className="bg-[var(--karya-surface)] rounded-xl border border-red-200 p-10 text-center space-y-3">
+            <CarFront className="w-10 h-10 text-red-400 mx-auto" aria-hidden="true" />
+            <h3 className="font-bold text-lg text-[var(--karya-primary)]">
+              تعذر التحقق من التوفر حالياً
+            </h3>
+            <p className="text-sm text-[var(--karya-text-muted)] max-w-md mx-auto">
+              {loadError}
+            </p>
+            <button
+              type="button"
+              onClick={() => loadCars(selectedCity, searchPickupDate, searchDays)}
+              className="inline-flex items-center gap-1.5 mt-2 px-5 py-2.5 rounded-lg bg-[var(--karya-primary)] text-white text-sm font-bold hover:bg-[var(--karya-primary-hover)] transition-colors"
+            >
+              إعادة التحقق من التوفر
+            </button>
           </div>
         ) : filteredCars.length === 0 ? (
           <div className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] p-12 text-center space-y-3">

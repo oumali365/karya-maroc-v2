@@ -25,12 +25,13 @@ import {
   History,
   ShieldAlert,
 } from 'lucide-react';
-import { supabase, formatDH, getCityLabelAr } from '../lib/supabase';
+import { formatDH, getCityLabelAr, isSupabaseConfigured } from '../lib/supabase';
 import {
-  getAdminSessionPin,
+  adminFetchJson,
   logoutAdminAccess,
   verifyAdminAccess,
 } from '../lib/adminAuth';
+import { useKaryaRealtimeSync } from '../lib/useKaryaRealtimeSync';
 import {
   DEFAULT_PLATFORM_SETTINGS,
   getBookingStatusLabelAr,
@@ -107,6 +108,14 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
   const [agencySearch, setAgencySearch] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
+  const [receiptLoadingId, setReceiptLoadingId] = useState<string | null>(null);
+  const [operationalMetrics, setOperationalMetrics] = useState<{
+    pending_receipts_over_15m: number;
+    pending_actions_over_30m: number;
+    stale_drafts_to_expire: number;
+    open_complaints: number;
+    pending_payouts: number;
+  } | null>(null);
   const [receiptPreview, setReceiptPreview] = useState<{
     bookingId: string;
     bookingCode: string;
@@ -127,7 +136,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
     setErrorMsg(null);
 
     try {
-      const { isAdmin, mode } = await verifyAdminAccess();
+      const { isAdmin } = await verifyAdminAccess();
       if (!isAdmin) {
         setAuthorized(false);
         onUnauthorized();
@@ -135,92 +144,40 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       }
 
       setAuthorized(true);
-      const adminPin = getAdminSessionPin();
+      const payload = await adminFetchJson<Record<string, unknown>>('/api/admin/dashboard');
 
-      // Primary: Unified SECURITY DEFINER RPC (works for both Admin PIN & Supabase Auth)
-      const { data: dashData, error: dashErr } = await supabase.rpc('admin_get_dashboard_data', {
-        p_admin_pin: adminPin,
-      });
-
-      if (!dashErr && dashData && typeof dashData === 'object') {
-        const payload = dashData as Record<string, unknown>;
-        setBookings(((payload.bookings as AgencyBookingRecord[]) || []) as AgencyBookingRecord[]);
-        setPayouts(((payload.payouts as PayoutRecord[]) || []) as PayoutRecord[]);
-        setAgencies(((payload.agencies as AgencyProfile[]) || []) as AgencyProfile[]);
-        setAvailableCars(((payload.available_cars as AdminReassignCarOption[]) || []) as AdminReassignCarOption[]);
-        setCatalog(
-          Array.isArray(payload.catalog) && payload.catalog.length > 0
-            ? payload.catalog.map((r) => mapCatalogRow(r as Record<string, any>))
-            : STARTER_CATALOG,
-        );
-        const mergedSettings = mergePlatformSettings(
-          ((payload.platform_settings ?? payload.settings) as Partial<PlatformSettings> | undefined) ||
-            null,
-        );
-        setPlatformSettings(mergedSettings);
-        setSettingsDraft(mergedSettings);
-        setCachedPlatformSettings(mergedSettings);
-        setComplaints(((payload.complaints as BookingComplaint[]) || []) as BookingComplaint[]);
-        setAuditLogs(((payload.audit_logs as AuditLogEntry[]) || []) as AuditLogEntry[]);
-        setLastRefreshedAt(new Date());
-        setLoading(false);
-        setRefreshing(false);
-        return;
-      }
-
-      // Fallback direct table queries if admin logged in via Supabase Auth or schema RPC isn't updated yet
-      const [bRes, pRes, aRes, cRes, sRes, compRes, auditRes] = await Promise.all([
-        supabase
-          .from('bookings')
-          .select('*, agencies(name), agency_cars(brand, model)')
-          .order('created_at', { ascending: false }),
-        supabase.from('payouts').select('*').order('created_at', { ascending: false }),
-        supabase
-          .from('agencies')
-          .select(
-            'id, name, phone, whatsapp_phone, city, address, latitude, longitude, verification_status, rating_avg, rating_count, terms_accepted_at, strike_count, last_strike_at, trust_score, is_trusted_badge, commission_override, boost_priority, warning_count, restriction_level, completed_bookings_count, cancelled_by_agency_count, additional_terms, created_at',
-          )
-          .order('created_at', { ascending: false }),
-        supabase.from('car_catalog').select('*').order('brand', { ascending: true }),
-        supabase.from('platform_settings').select('*').limit(1),
-        supabase.from('booking_complaints').select('*').order('created_at', { ascending: false }),
-        supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100),
-      ]);
-
-      if (bRes.error && mode === 'supabase') throw new Error(bRes.error.message);
-      if (pRes.error && mode === 'supabase') throw new Error(pRes.error.message);
-      if (aRes.error && mode === 'supabase') throw new Error(aRes.error.message);
-
-      setBookings(
-        (bRes.data || []).map((r: Record<string, any>) => ({
-          ...r,
-          agency_name: r.agencies?.name,
-          car_brand: r.agency_cars?.brand,
-          car_model: r.agency_cars?.model,
-        })) as AgencyBookingRecord[],
+      setBookings(((payload.bookings as AgencyBookingRecord[]) || []) as AgencyBookingRecord[]);
+      setPayouts(((payload.payouts as PayoutRecord[]) || []) as PayoutRecord[]);
+      setAgencies(((payload.agencies as AgencyProfile[]) || []) as AgencyProfile[]);
+      setAvailableCars(
+        ((payload.available_cars as AdminReassignCarOption[]) || []) as AdminReassignCarOption[],
       );
-      setPayouts((pRes.data || []) as PayoutRecord[]);
-      setAgencies((aRes.data || []) as AgencyProfile[]);
       setCatalog(
-        !cRes.error && Array.isArray(cRes.data) && cRes.data.length > 0
-          ? cRes.data.map((r) => mapCatalogRow(r as Record<string, any>))
+        Array.isArray(payload.catalog) && payload.catalog.length > 0
+          ? payload.catalog.map((r) => mapCatalogRow(r as Record<string, any>))
           : STARTER_CATALOG,
       );
-      if (!sRes.error && Array.isArray(sRes.data) && sRes.data[0]) {
-        const merged = mergePlatformSettings(sRes.data[0] as Partial<PlatformSettings>);
-        setPlatformSettings(merged);
-        setSettingsDraft(merged);
-        setCachedPlatformSettings(merged);
-      }
-      if (!compRes.error && Array.isArray(compRes.data)) {
-        setComplaints(compRes.data as BookingComplaint[]);
-      }
-      if (!auditRes.error && Array.isArray(auditRes.data)) {
-        setAuditLogs(auditRes.data as AuditLogEntry[]);
-      }
+      const mergedSettings = mergePlatformSettings(
+        ((payload.platform_settings ?? payload.settings) as Partial<PlatformSettings> | undefined) ||
+          null,
+      );
+      setPlatformSettings(mergedSettings);
+      setSettingsDraft(mergedSettings);
+      setCachedPlatformSettings(mergedSettings);
+      setComplaints(((payload.complaints as BookingComplaint[]) || []) as BookingComplaint[]);
+      setAuditLogs(((payload.audit_logs as AuditLogEntry[]) || []) as AuditLogEntry[]);
+      setOperationalMetrics(
+        (payload.operational_metrics as {
+          pending_receipts_over_15m: number;
+          pending_actions_over_30m: number;
+          stale_drafts_to_expire: number;
+          open_complaints: number;
+          pending_payouts: number;
+        } | null) || null,
+      );
       setLastRefreshedAt(new Date());
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'تعذر تحميل بيانات الإدارة من قاعدة البيانات.');
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر تحميل بيانات الإدارة من الخادم.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -231,60 +188,74 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
     loadAdminData();
   }, []);
 
+  useKaryaRealtimeSync({
+    enabled: authorized && isSupabaseConfigured,
+    onSync: () => loadAdminData(true),
+  });
+
   const handleVerifyPayment = async (bookingId: string) => {
-    const adminPin = getAdminSessionPin();
-    const { error } = await supabase.rpc('admin_verify_payment', {
-      p_booking_id: bookingId,
-      p_admin_pin: adminPin,
-    });
-    if (error) {
-      setErrorMsg(error.message);
-      return;
+    setErrorMsg(null);
+    try {
+      await adminFetchJson('/api/admin/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'verify_payment',
+          payload: { bookingId, idempotencyKey: `admin-verify:${bookingId}` },
+        }),
+      });
+      await loadAdminData(true);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر تأكيد استلام الدفعة.');
     }
-    loadAdminData();
   };
 
   const handleAllowRefund = async (bookingId: string) => {
     setErrorMsg(null);
-    const adminPin = getAdminSessionPin();
-    const { error } = await supabase.rpc('admin_allow_refund', {
-      p_booking_id: bookingId,
-      p_admin_pin: adminPin,
-    });
-    if (error) {
-      setErrorMsg(error.message);
-      return;
+    try {
+      await adminFetchJson('/api/admin/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'allow_refund',
+          payload: { bookingId },
+        }),
+      });
+      setReassignFeedback('تم فتح خيار طلب الاسترجاع للعميل في صفحة "حجوزاتي".');
+      await loadAdminData(true);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر فتح خيار الاسترجاع.');
     }
-    setReassignFeedback('تم فتح خيار طلب الاسترجاع للعميل في صفحة "حجوزاتي".');
-    await loadAdminData();
   };
 
   const handleMarkPayoutSent = async (payoutId: string) => {
-    const adminPin = getAdminSessionPin();
-    const { error } = await supabase.rpc('admin_mark_payout_sent', {
-      p_payout_id: payoutId,
-      p_admin_pin: adminPin,
-    });
-    if (error) {
-      await supabase
-        .from('payouts')
-        .update({ status: 'sent', sent_at: new Date().toISOString() })
-        .eq('id', payoutId);
+    setErrorMsg(null);
+    try {
+      await adminFetchJson('/api/admin/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'mark_payout_sent',
+          payload: { payoutId, idempotencyKey: `admin-payout:${payoutId}` },
+        }),
+      });
+      await loadAdminData(true);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر تأكيد إرسال الاسترجاع.');
     }
-    loadAdminData();
   };
 
   const handleVerifyAgency = async (agencyId: string, status: 'verified' | 'suspended') => {
-    const adminPin = getAdminSessionPin();
-    const { error } = await supabase.rpc('admin_verify_agency', {
-      p_agency_id: agencyId,
-      p_status: status,
-      p_admin_pin: adminPin,
-    });
-    if (error) {
-      await supabase.from('agencies').update({ verification_status: status }).eq('id', agencyId);
+    setErrorMsg(null);
+    try {
+      await adminFetchJson('/api/admin/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'verify_agency',
+          payload: { agencyId, status },
+        }),
+      });
+      await loadAdminData(true);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر تحديث حالة الوكالة.');
     }
-    loadAdminData();
   };
 
   const handleResetAgencyPin = async (e: React.FormEvent, ag: AgencyProfile) => {
@@ -300,13 +271,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
 
     setResettingPin(true);
     try {
-      const adminPin = getAdminSessionPin();
-      const { error } = await supabase.rpc('admin_reset_agency_pin', {
-        p_agency_id: ag.id,
-        p_new_pin: cleanPin,
-        p_admin_pin: adminPin,
+      await adminFetchJson('/api/admin/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'reset_agency_pin',
+          payload: { agencyId: ag.id, newPin: cleanPin },
+        }),
       });
-      if (error) throw new Error(error.message);
 
       setResetFeedback(
         `تم تعيين رمز سري مؤقت للوكالة "${ag.name}" (${ag.phone}): ${cleanPin} — يرجى إبلاغ صاحب الوكالة لتغييره بعد الدخول.`,
@@ -328,18 +299,18 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
     setErrorMsg(null);
     setReassignFeedback(null);
     try {
-      const adminPin = getAdminSessionPin();
-      const { error } = await supabase.rpc('admin_reassign_booking', {
-        p_booking_id: bookingId,
-        p_target_car_id: reassignTargetCarId,
-        p_admin_pin: adminPin,
+      await adminFetchJson('/api/admin/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'reassign_booking',
+          payload: { bookingId, targetCarId: reassignTargetCarId },
+        }),
       });
-      if (error) throw new Error(error.message);
 
       setReassignFeedback('تم تحويل الطلب إلى الوكالة البديلة بنجاح. يمكنك الآن إشعار الوكالة الجديدة عبر واتساب.');
       setReassignBookingId(null);
       setReassignTargetCarId('');
-      await loadAdminData();
+      await loadAdminData(true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'تعذر تحويل الطلب للوكالة البديلة.');
     } finally {
@@ -359,23 +330,28 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
   ) => {
     setBusyActionId(agencyId);
     setErrorMsg(null);
-    const adminPin = getAdminSessionPin();
-    const { error } = await supabase.rpc('admin_manage_agency_perks', {
-      p_agency_id: agencyId,
-      p_admin_pin: adminPin,
-      p_is_trusted_badge: patch.is_trusted_badge ?? null,
-      p_boost_priority: patch.boost_priority ?? null,
-      p_commission_override:
-        patch.commission_override === undefined ? null : patch.commission_override,
-      p_restriction_level: patch.restriction_level ?? null,
-      p_reset_warnings: patch.reset_warnings ?? false,
-    });
-    setBusyActionId(null);
-    if (error) {
-      setErrorMsg(error.message);
-      return;
+    try {
+      await adminFetchJson('/api/admin/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'manage_agency_perks',
+          payload: {
+            agencyId,
+            is_trusted_badge: patch.is_trusted_badge ?? null,
+            boost_priority: patch.boost_priority ?? null,
+            commission_override:
+              patch.commission_override === undefined ? null : patch.commission_override,
+            restriction_level: patch.restriction_level ?? null,
+            reset_warnings: patch.reset_warnings ?? false,
+          },
+        }),
+      });
+      await loadAdminData(true);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر تحديث امتيازات الوكالة.');
+    } finally {
+      setBusyActionId(null);
     }
-    await loadAdminData(true);
   };
 
   const handleResolveComplaint = async (
@@ -384,7 +360,6 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
   ) => {
     setBusyActionId(complaintId);
     setErrorMsg(null);
-    const adminPin = getAdminSessionPin();
     const resolutionNote =
       complaintNotes[complaintId]?.trim() ||
       (action === 'dismissed'
@@ -394,18 +369,24 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
           : action === 'restriction'
             ? 'تم تقييد ظهور الوكالة مؤقتاً لمخالفة السياسة'
             : 'تم تعليق حساب الوكالة بسبب مخالفة جسيمة أو تكرر التحايل');
-    const { error } = await supabase.rpc('admin_handle_complaint', {
-      p_complaint_id: complaintId,
-      p_enforcement_action: action,
-      p_admin_note: resolutionNote,
-      p_admin_pin: adminPin,
-    });
-    setBusyActionId(null);
-    if (error) {
-      setErrorMsg(error.message);
-      return;
+    try {
+      await adminFetchJson('/api/admin/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'handle_complaint',
+          payload: {
+            complaintId,
+            enforcementAction: action,
+            adminNote: resolutionNote,
+          },
+        }),
+      });
+      await loadAdminData(true);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر معالجة الشكوى.');
+    } finally {
+      setBusyActionId(null);
     }
-    await loadAdminData(true);
   };
 
   const handleSavePlatformSettings = async (e: React.FormEvent) => {
@@ -416,12 +397,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
 
     try {
       const normalized = mergePlatformSettings(settingsDraft);
-      const adminPin = getAdminSessionPin();
-      const { error } = await supabase.rpc('admin_update_platform_settings', {
-        p_admin_pin: adminPin,
-        p_settings: normalized,
+      await adminFetchJson('/api/admin/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'update_platform_settings',
+          payload: { settings: normalized },
+        }),
       });
-      if (error) throw new Error(error.message);
       setPlatformSettings(normalized);
       setSettingsDraft(normalized);
       setCachedPlatformSettings(normalized);
@@ -493,25 +475,30 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
     setTimeout(() => setCopiedId(null), 1800);
   };
 
-  const openReceiptPreview = (b: AgencyBookingRecord) => {
+  const openReceiptPreview = async (b: AgencyBookingRecord) => {
     const receiptPath = b.receipt_url;
     if (!receiptPath || receiptPath.startsWith('local://')) return;
-    const isPdf = receiptPath.toLowerCase().endsWith('.pdf');
-    let resolvedUrl = receiptPath;
-    if (!/^https?:\/\//i.test(receiptPath)) {
-      const { data } = supabase.storage.from('payment-receipts').getPublicUrl(receiptPath);
-      resolvedUrl = data.publicUrl;
+    setReceiptLoadingId(b.id);
+    setErrorMsg(null);
+    try {
+      const res = await adminFetchJson<{ ok: boolean; signedUrl: string; isPdf: boolean }>(
+        `/api/admin/receipt-url?bookingId=${encodeURIComponent(b.id)}`,
+      );
+      setReceiptPreview({
+        bookingId: b.id,
+        bookingCode: b.booking_code,
+        customerName: b.customer_name,
+        bankCode: b.selected_bank_code,
+        commissionAmount: Number(b.commission_amount || 0),
+        status: b.status,
+        url: res.signedUrl,
+        isPdf: Boolean(res.isPdf),
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر تحميل رابط معاينة الوصل.');
+    } finally {
+      setReceiptLoadingId(null);
     }
-    setReceiptPreview({
-      bookingId: b.id,
-      bookingCode: b.booking_code,
-      customerName: b.customer_name,
-      bankCode: b.selected_bank_code,
-      commissionAmount: Number(b.commission_amount || 0),
-      status: b.status,
-      url: resolvedUrl,
-      isPdf,
-    });
   };
 
   if (loading) {
@@ -746,6 +733,18 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                 className="rounded-lg bg-[var(--karya-primary)] hover:bg-[var(--karya-primary-hover)] text-white px-3 py-1.5 text-xs font-bold transition-colors"
               >
                 وكالات بانتظار التوثيق ({pendingAgenciesCount})
+              </button>
+            )}
+            {operationalMetrics && operationalMetrics.pending_receipts_over_15m > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('receipts');
+                  setBookingFilter('pending');
+                }}
+                className="rounded-lg bg-red-50 border border-red-200 text-red-800 px-3 py-1.5 text-xs font-bold transition-colors"
+              >
+                تأخر مراجعة +15د ({operationalMetrics.pending_receipts_over_15m})
               </button>
             )}
           </div>
@@ -1059,10 +1058,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                           {b.receipt_url && !b.receipt_url.startsWith('local://') && (
                             <button
                               type="button"
+                              disabled={receiptLoadingId === b.id}
                               onClick={() => openReceiptPreview(b)}
-                              className="min-h-[38px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] hover:bg-[var(--karya-surface-muted)] text-[var(--karya-primary)] px-3 py-2 text-xs font-bold transition-colors inline-flex items-center gap-1.5"
+                              className="min-h-[38px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] hover:bg-[var(--karya-surface-muted)] disabled:opacity-60 text-[var(--karya-primary)] px-3 py-2 text-xs font-bold transition-colors inline-flex items-center gap-1.5"
                             >
-                              <FileText className="w-3.5 h-3.5 text-[var(--karya-action)]" />
+                              {receiptLoadingId === b.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--karya-action)]" />
+                              ) : (
+                                <FileText className="w-3.5 h-3.5 text-[var(--karya-action)]" />
+                              )}
                               <span>عرض الوصل</span>
                             </button>
                           )}
@@ -2164,34 +2168,38 @@ const AdminCatalogManager: React.FC<{
 
     setSaving(true);
     try {
-      let finalUrl = imageUrlInput.trim();
+      let imageBase64: string | undefined;
+      let imageMime: string | undefined;
 
       if (imageFile) {
-        const ext = imageFile.name.split('.').pop() || 'jpg';
-        const objectPath = `catalog/${brand.trim().toLowerCase()}-${Date.now()}.${ext}`;
-        const { error: uploadErr } = await supabase.storage
-          .from('car-photos')
-          .upload(objectPath, imageFile, { upsert: true });
-
-        if (uploadErr) {
-          throw new Error(`تعذر رفع الصورة للتخزين السحابي: ${uploadErr.message}`);
-        }
-        const { data: pubData } = supabase.storage.from('car-photos').getPublicUrl(objectPath);
-        finalUrl = pubData.publicUrl;
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة.'));
+          reader.readAsDataURL(imageFile);
+        });
+        const commaIdx = dataUrl.indexOf(',');
+        imageBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+        imageMime = imageFile.type || 'image/jpeg';
       }
 
-      const { error } = await supabase.rpc('admin_upsert_catalog_car', {
-        p_brand: brand.trim(),
-        p_model: model.trim(),
-        p_category: category,
-        p_seats: seats,
-        p_default_fuel: defaultFuel,
-        p_default_transmission: defaultTransmission,
-        p_image_url: finalUrl || null,
-        p_admin_pin: getAdminSessionPin(),
+      await adminFetchJson('/api/admin/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'upsert_catalog_car',
+          payload: {
+            brand: brand.trim(),
+            model: model.trim(),
+            category,
+            seats,
+            defaultFuel,
+            defaultTransmission,
+            imageUrl: imageUrlInput.trim() || undefined,
+            imageBase64,
+            imageMime,
+          },
+        }),
       });
-
-      if (error) throw new Error(error.message);
 
       setModel('');
       setImageFile(null);
@@ -2210,16 +2218,19 @@ const AdminCatalogManager: React.FC<{
   const handleDeleteModel = async (item: CatalogCar) => {
     setErrorMsg(null);
     setFeedback(null);
-    const { error } = await supabase.rpc('admin_delete_catalog_car', {
-      p_catalog_id: item.id,
-      p_admin_pin: getAdminSessionPin(),
-    });
-    if (error) {
-      setErrorMsg(error.message);
-      return;
+    try {
+      await adminFetchJson('/api/admin/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'delete_catalog_car',
+          payload: { catalogId: item.id },
+        }),
+      });
+      setFeedback(`تم حذف ${item.brand} ${item.model} من الكتالوج.`);
+      onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر حذف الموديل.');
     }
-    setFeedback(`تم حذف ${item.brand} ${item.model} من الكتالوج.`);
-    onRefresh();
   };
 
   const previewImageSrc = imagePreview || imageUrlInput.trim() || null;
