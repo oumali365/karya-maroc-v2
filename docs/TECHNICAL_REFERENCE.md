@@ -1,119 +1,172 @@
-# Karya Engineering Technical Reference
+# المرجع التقني والهندسي لمنصة Karya
+(Karya Engineering Technical Reference & Production Architecture Standard)
 
-> **Document Classification**: Engineering Technical Reference & Production Architecture Standard  
-> **Target System**: Karya Platform (Car Rental & Fleet Management SaaS)  
-> **Status**: Production-Grade Architecture & Hardening Specification
+> **تصنيف الوثيقة**: مرجع هندسي تقني ومعيار معماري للإنتاج التشغيلي  
+> **النظام المستهدف**: منصة Karya (منصة كراء السيارات وإدارة الأساطيل بالمغرب)  
+> **الحالة**: مواصفات معمارية جاهزة للإنتاج والتحصين الأمني (Production-Grade Architecture)
 
 ---
 
-## 1. Introduction & Architecture Overview
+## 1. المقدمة ونظرة عامة على المعمارية (Introduction & Architecture Overview)
 
-Karya has evolved from a decentralized car booking interface into a **unified software platform** governed by rigorous operational logic, transactional safety, and independent security boundaries. 
+تطورت منصة **Karya** من مجرد واجهة حجز سيارات لامركزية إلى **منصة برمجية موحدة** تخضع لمنطق تشغيلي صارم، وأمان عالي للمعاملات، وحدود أمنية مستقلة ومعزولة.
 
-The architecture is structured around distinct, decoupled layers ensuring maintainability, auditability, and scale:
+تم تصميم المعمارية وفق طبقات منفصلة ومفككة (Decoupled Layers) تضمن قابلية الصيانة، والتدقيق الجنائي، والتوسع المستقبلي:
 
-```
+```text
 ┌─────────────────────────────────────────────────────────────┐
-│                 Presentation Layer                          │
-│        (Customer Portal · Agency Portal · Admin Console)      │
+│                 طبقة العرض والواجهات (Presentation Layer)   │
+│        (بوابة العملاء · بوابة الوكالات · لوحة تحكم الإدارة)  │
 ├─────────────────────────────────────────────────────────────┤
-│               Unified Business Logic Layer                  │
-│   (Booking Policies · State Machines · Financial Rules)     │
+│         طبقة منطق الأعمال الموحد (Unified Business Logic)   │
+│   (سياسات الحجز · آلات الحالات · القواعد المالية والمحاسبية) │
 ├─────────────────────────────────────────────────────────────┤
-│             Execution & Security Middleware                 │
-│      (API Handlers · HMAC Sessions · Rate Limiting)         │
+│        طبقة التنفيذ والوسائط البرمجية (Execution & Security) │
+│      (معالجات API · جلسات HMAC المشفرة · محدد معدل الطلب)    │
 ├─────────────────────────────────────────────────────────────┤
-│                Source of Truth (Persistence)                │
-│       (PostgreSQL · Supabase RLS · Encrypted Storage)       │
+│              مصدر الحقيقة الثابت (Persistence Layer)         │
+│       (قاعدة بيانات PostgreSQL · أمان RLS · تخزين مشفر)      │
 └─────────────────────────────────────────────────────────────┘
 ```
 
-### Architectural Pillars
-- **Database-Centric Truth**: Client state and `LocalStorage` are treated solely as presentation caches; all critical invariants, pricing calculations, and availability checks are enforced at the database level.
-- **Strict State Machines**: Booking transitions (`pending`, `payment_uploaded`, `confirmed`, `completed`, `cancelled`) follow strict unidirectional state paths.
-- **Zero-Trust Client Boundary**: Client actions cannot bypass server-side validation or Row Level Security (RLS) policies.
+### الركائز الهندسية الحاكمة (Architectural Pillars)
+* **الحقيقة المركزية في قاعدة البيانات (Database-Centric Truth):** تُعامل حالة العميل (Client State) والذاكرة المحلية `LocalStorage` على أنها مجرد تخزين مؤقت للعرض؛ جميع الثوابت الحرجة، وحسابات الأسعار والعمولات، والتحقق من التوفر تُفرض بشكل إلزامي على مستوى قاعدة البيانات.
+* **آلات حالات أحادية الاتجاه صارمة (Strict State Machines):** تتبع انتقالات الحجز (`pending` -> `payment_uploaded` -> `payment_verified` -> `confirmed` -> `in_progress` -> `completed` / `cancelled` / `rejected`) مسارات محددة لا يمكن تجاوزها أو القفز فوقها.
+* **حدود العميل عديم الثقة (Zero-Trust Client Boundary):** لا يُسمح بأي إجراء من طرف المتصفح يتجاوز التحقق الخادمي أو سياسات الأمان على مستوى الصفوف (Row Level Security - RLS).
 
 ---
 
-## 2. Core Technical Implementation
+## 2. التنفيذ التقني الأساسي (Core Technical Implementation)
 
-### A. Concurrency Control & Double-Booking Prevention
-To eliminate race conditions when multiple users attempt to reserve the same vehicle simultaneously:
-1. **Atomic Locking**: PostgreSQL transaction locks (`FOR UPDATE` / advisory locks) isolate vehicle availability queries.
-2. **Pre-flight & Final Validation**: The booking engine re-validates date ranges inside an atomic transaction before committing the reservation record.
+### أ. التحكم في التزامن ومنع الحجز المزدوج (Concurrency Control & Double-Booking Prevention)
+للقضاء الجذري على حالات السباق (Race Conditions) عند محاولة عدة مستخدمين حجز نفس السيارة في نفس الفترة:
+1. **القفل الذري للصفوف (Atomic Locking):** استخدام أقفال معاملات PostgreSQL (`FOR UPDATE OF c` / Advisory Locks) لعزل استعلامات توفر السيارات ومنع التضارب اللحظي.
+2. **الفحص المسبق والتحقق النهائي (Pre-flight & Final Validation):** يعيد محرك الحجز التحقق من النطاقات الزمنية داخل معاملة ذرية متزامنة قبل اعتماد سجل الحجز، مدعوماً بقيد الاستبعاد الفضائي-الزمني `EXCLUDE USING gist` على النطاق الزمني `[delivery_at, return_at)`.
 
-### B. Payment Verification & Receipt Upload Workflow
-- Transfer receipts uploaded by customers are stored in secure Supabase storage buckets with restricted access policies.
-- Payment confirmation (`payment_uploaded`) **never** flags success on the client side optimistically; it requires successful execution of the backend RPC procedure (`upload_receipt` / `confirm_payment`).
+### ب. مسار التحقق من الدفع ورفع وصل التحويل (Payment Verification & Receipt Upload Workflow)
+* تُخزن إيصالات التحويل البنكي المرفوعة من العملاء في حاويات تخزين خاصة ومحمية (`payment-receipts`) في Supabase مع سياسات وصول مشددة تمنع الاستعراض العام (`public = false`).
+* تأكيد الدفع (`payment_uploaded`) **لا يُسجل أبداً بنجاح تفاؤلي (Optimistic Update)** من طرف واجهة العميل؛ بل يشترط نجاح التنفيذ الفعلي لإجراء الخادم الخلفي RPC (`submit_payment_receipt` / `upload_receipt`).
 
-### C. Realtime Sync & Resilience Engine
-- **Hybrid Synchronization**: Combines Supabase Realtime WebSocket event listeners with a resilient 30-second fallback polling mechanism.
-- **Multi-Portal Awareness**: Changes made in the Admin Console or Agency Portal instantly propagate to Customer views without manual page reloads.
-
----
-
-## 3. Business Rules & Security Invariants
-
-### A. Financial Policy Invariants
-- **Deposit Rate**: Fixed 10% online deposit required upon booking initiation.
-- **Agency Balance**: 90% direct agency remittance allocation.
-- **Immutability**: Commission calculations and currency rules are hardcoded in the policy engine and cannot be overridden by client requests.
-
-### B. Access Control & Row Level Security (RLS)
-- **Role Isolation**: Explicit separation between `customer`, `agency`, and `admin` roles.
-- **Data Minimization**: Customer sensitive documents (driver licenses, identity records) are shielded from agency visibility until booking confirmation thresholds are met.
-
-### C. Critical Security Hardening Checklist
-| Component / Risk Area | Vulnerability / Concern | Required Remediation |
-|-----------------------|-------------------------|----------------------|
-| **SQL RPC Functions** | Default `PUBLIC` execution permissions on `SECURITY DEFINER` functions (e.g., `transition_booking_status`). | Explicitly `REVOKE EXECUTE FROM PUBLIC, anon, authenticated` and grant solely to `service_role`. |
-| **Session Management**| Fallback random HMAC secrets causing session invalidation across serverless restarts. | Enforce mandatory environment variable `ADMIN_SESSION_SECRET` with strict startup validation. |
-| **Rate Limiting**     | In-memory `Map` storage failing across distributed Vercel serverless functions. | Migrate to Redis / Upstash or database-backed rate limiting for production traffic. |
-| **Admin Authentication**| Mixed validation relying solely on email instead of verified database user IDs. | Standardize admin verification on UUID primary keys and cryptographically signed session tokens. |
+### ج. محرك المزامنة اللحظية والمرونة (Realtime Sync & Resilience Engine)
+* **تزامن هجين (Hybrid Synchronization):** يجمع بين الاستماع لأحداث قنوات Supabase Realtime عبر WebSockets وآلية استطلاع احتياطية دورية (Fallback Polling) كل 30 ثانية لضمان استمرارية الاتصال في الشبكات المتقلبة.
+* **إدراك فوري متعدد البوابات (Multi-Portal Awareness):** التغييرات المعتمدة في لوحة الإدارة أو بوابة الوكالة تنعكس فوراً ولحظياً في واجهات العملاء دون الحاجة لإعادة تحميل الصفحة يدوياً.
 
 ---
 
-## 4. Production Readiness & Operations
+## 3. قواعد العمل والثوابت الأمنية الحاكمة (Business Rules & Security Invariants)
 
-### A. System Events & Audit Logging (`system_events`)
-To achieve full traceability across distributed operations, all critical actions log structured telemetry into a centralized `system_events` table:
+### أ. ثوابت السياسة المالية والمحاسبية (Financial Policy Invariants)
+* **نسبة العربون المسبق:** عربون إلزامي بنسبة 10% يُدفع عبر المنصة لتأكيد جدية الحجز وتغطية العمولة.
+* **مستحقات الوكالة المتبقية:** 90% تُدفع مباشرة للوكالة الشريكة عند استلام السيارة وتوقيع العقد.
+* **ثبات القواعد المحاسبية (Immutability):** احتساب العمولات وقواعد العملة والضمانة المالية مبرمجة في طبقة الخادم وقاعدة البيانات ولا يمكن تعديلها أو تجاوزها عبر طلبات المتصفح.
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `id` | UUID | Primary event identifier |
-| `event_type` | VARCHAR | Classification (e.g., `PAYMENT_FAILED`, `BOOKING_CONFLICT`) |
-| `severity` | ENUM | `info`, `warning`, `critical` |
-| `actor_id` | UUID | User or system process responsible |
-| `entity_type` | VARCHAR | Target domain object (`booking`, `vehicle`, `agency`) |
-| `entity_id` | UUID | Foreign key reference |
-| `correlation_id` | UUID | Distributed trace ID linking multi-step workflows |
-| `message` | TEXT | Human-readable event description |
-| `metadata` | JSONB | Sanitized technical context (excluding PII / secrets) |
-| `created_at` | TIMESTAMPTZ | Exact UTC timestamp |
+### ب. التحكم في الوصول والأمان على مستوى الصفوف (Access Control & Row Level Security - RLS)
+* **عزل الأدوار (Role Isolation):** فصل صارم بين صلاحيات العميل (`customer`)، الوكالة (`agency`)، والإدارة (`admin`).
+* **تقليل كشف البيانات الحساسة (Data Minimization):** الوثائق والمعطيات الشخصية الحساسة للعملاء (رقم البطاقة الوطنية، رقم رخصة السياقة، الهاتف) تظل محجوبة عن الوكالة حتى يتجاوز الحجز مرحلة التحقق من الدفع (`payment_verified`).
 
-### B. CI/CD & Automated Quality Gates
-Production deployments follow a strict, automated 7-stage pipeline:
-1. **Developer Push** -> Version control sync.
-2. **Static Analysis** -> TypeScript strict checks & ESLint verification.
-3. **Automated Testing** -> Vitest execution covering business policies, security invariants, and state machines.
-4. **Build Verification** -> Zero-error production bundle compilation (`vite build`).
-5. **Database Migration Checks** -> Automated Supabase schema validation.
-6. **Staging Deployment** -> Isolated preview environment validation.
-7. **Production Sign-Off** -> Automated acceptance sign-off and post-deployment telemetry monitoring.
+### ج. قائمة التحصين الأمني الحرج (Critical Security Hardening Checklist)
 
-### C. Operational Best Practices & KPS (Karya Production Standard)
-- **Backup & Recovery**: Daily automated database backups paired with documented quarterly restore drills.
-- **Environment Isolation**: Complete separation between Development, Staging, and Production databases and API keys.
-- **Idempotency**: All payment and booking mutations are idempotent, preventing duplicate charges or reservations upon network retries.
+| المكون / مجال الخطر | الثغرة / القلق الأمني | الإجراء التصحيحي الإلزامي |
+|---|---|---|
+| **دوال SQL RPC** | صلاحيات تنفيذ افتراضية عامة `PUBLIC` على دوال `SECURITY DEFINER` (مثل `transition_booking_status`). | إلغاء الصلاحيات صراحة عبر `REVOKE EXECUTE FROM PUBLIC, anon, authenticated` ومنحها حصراً لدور `service_role`. |
+| **إدارة الجلسات** | استخدام أسرار عشوائية بديلة لـ HMAC تفقد الجلسات فعاليتها عند إعادة تشغيل بيئة Serverless. | فرض وجود متغير البيئة `ADMIN_SESSION_SECRET` و`AGENCY_SESSION_SECRET` والتحقق منهما عند بدء تشغيل الخادم. |
+| **تحديد معدل الطلبات** | التخزين المؤقت في الذاكرة `Map` يفقد فعاليته عبر دوال Vercel Serverless الموزعة. | الترحيل نحو Redis / Upstash أو الاعتماد على تتبع القيود داخل قاعدة البيانات لحركة المرور في الإنتاج. |
+| **مصادقة مسؤولي المنصة** | الاعتماد على البريد الإلكتروني وحده بدلاً من معرفات المستخدمين المعتمدة في قاعدة البيانات. | توحيد التحقق عبر المفاتيح الأساسية (UUIDs) وتوقيع رموز الجلسات (Signed Session Cookies) بتشفير قوي. |
 
 ---
 
-## 5. Phased Implementation Roadmap
+## 4. الجاهزية التشغيلية وإجراءات الإنتاج (Production Readiness & Operations)
 
-- **Phase 0 (Immediate P0)**: Close all critical RLS and RPC execution security gaps; enforce environment-driven secrets.
-- **Phase 1 (Monitoring & Telemetry)**: Deploy `system_events` table, correlation ID tracking, and Admin Operations Center metrics.
-- **Phase 2 (Automated Testing & CI/CD)**: Configure GitHub Actions for continuous integration, Vitest suites, and automated staging checks.
-- **Phase 3 (Scale & Performance)**: Optimize database indexes, configure advanced rate limiting, and execute high-concurrency load tests.
+### أ. أحداث النظام وسجلات التدقيق الموحدة (`system_events` / `audit_logs`)
+لتحقيق التتبع الكامل لجميع الإجراءات التشغيلية الحساسة، تُسجل جميع العمليات في جدول مركزي موحد:
+
+| الحقل (Field) | النوع (Type) | الوصف والدور التقني |
+|---|---|---|
+| `id` | UUID | المعرف الفريد والأساسي للحدث |
+| `event_type` | VARCHAR | تصنيف نوع الحدث (مثل `PAYMENT_FAILED`، `BOOKING_CONFLICT`) |
+| `severity` | ENUM | مستوى الخطورة: `info` (معلوماتي)، `warning` (تحذيري)، `critical` (حرج) |
+| `actor_id` | UUID | معرف الفاعل (مستخدم، وكالة، أو عملية مؤتمتة للنظام) |
+| `entity_type` | VARCHAR | نوع الكيان المعني بالعملية (`booking`، `vehicle`، `agency`) |
+| `entity_id` | UUID | المفتاح الأجنبي المرتبط بالكيان المعني |
+| `correlation_id` | UUID | معرف التتبع الموزع لربط مسارات العمل متعددة المراحل |
+| `message` | TEXT | رسالة وصفية واضحة ومقروءة للحدث |
+| `metadata` | JSONB | السياق التقني للعملية بعد تطهيره من الأسرار والبيانات الحساسة |
+| `created_at` | TIMESTAMPTZ | الطابع الزمني الدقيق للحدث بالتوقيت العالمي UTC |
+
+### ب. خط أنابيب التكامل والنشر المستمر وبوابات الجودة (CI/CD Quality Gates)
+تخضع التحديثات لخط أنابيب مؤتمت وصارم يمر بـ 7 مراحل قبل الإنتاج:
+1. **دفع الكود المصدري (Developer Push):** مزامنة التغييرات مع نظام التحكم في النسخ (Git).
+2. **التحليل الساكن للكود (Static Analysis):** فحص نمط TypeScript الصارم وتدقيق القواعد عبر ESLint.
+3. **الاختبارات الآلية (Automated Testing):** تشغيل حزمة اختبارات Vitest لتغطية سياسات الأعمال، وثوابت الأمان، ومحرك آلة الحالات.
+4. **التحقق من سلامة البناء (Build Verification):** بناء حزمة الإنتاج الخالية من الأخطاء عبر `vite build`.
+5. **التحقق من ترحيلات قاعدة البيانات (Migration Checks):** التأكد من توافق وتكامل مخطط Supabase وعدم تعارض الهجرات.
+6. **النشر في بيئة المعاينة (Staging Deployment):** اختبار الميزات في بيئة معزولة ومطابقة للإنتاج.
+7. **الموافقة النهائية والمراقبة (Production Sign-Off):** النشر الحي مع مراقبة مؤشرات الأداء الحيوية وتدفق السجلات.
+
+### ج. أفضل الممارسات التشغيلية ومعيار كاب (Karya Production Standard - KPS)
+* **النسخ الاحتياطي والاسترداد (Backup & Disaster Recovery):** نسخ احتياطي آلي يومي لقاعدة البيانات مع تدريبات دورية ربع سنوية لاختبار سرعة وجودة الاستعادة.
+* **عزل البيئات التام (Environment Isolation):** فصل كامل بين قواعد البيانات والمفاتيح السرية لبيئات التطوير، والمعاينة، والإنتاج الحي.
+* **خاصية منع تكرار العمليات (Idempotency):** معالجة العمليات المالية وتغييرات الحجز بمفاتيح منع التكرار (`idempotency_keys`) لتفادي ازدواجية الرسوم أو السجلات عند إعادة إرسال الطلبات بالشبكة.
 
 ---
-*End of Technical Reference Document*
+
+## 5. خارطة الطريق المرحلية للتنفيذ (Phased Implementation Roadmap)
+
+* **المرحلة 0 (فورية P0 - الأمان والتحصين):** إغلاق جميع الثغرات في دوال RPC وسياسات RLS، فرض متغيرات البيئة السرية، وتطهير البيانات الحساسة.
+* **المرحلة 1 (المراقبة والقياس عن بعد):** نشر جداول أحداث النظام وسجلات التدقيق الموحدة، وتفعيل لوحة تحكم العمليات المركزية للمديرين.
+* **المرحلة 2 (أتمتة الاختبارات والتكامل المستمر):** إعداد مسارات GitHub Actions لتشغيل الاختبارات الآلية وفحص التوافق عند كل دفع للكود.
+* **المرحلة 3 (التوسع والأداء العالي):** تحسين الفهارس وقواعد البيانات، اعتماد التخزين المؤقت الموزع لمعدل الطلبات، وإجراء اختبارات الضغط والحمولات العالية.
+
+---
+
+## 6. توصيات هندسية وتقنية إضافية معتمدة (Additional Technical Recommendations)
+
+بصفتنا خبراء تقنيين، وانطلاقاً من واقع سوق كراء السيارات بالمغرب والخصوصية التشغيلية للمنصة، نوصي باعتماد الإضافات المعمارية والتقنية التالية:
+
+### 1. نظام العقود الرقمية والتوقيع الإلكتروني المحمول (Digital Rental Contracts & Mobile e-Signature)
+* **المبرر الهندسي والقانوني:** يتطلب قطاع كراء السيارات بالمغرب تحرير عقد قانوني رسمي (Contrat de Location) وفق دفتر تحملات وزارة النقل واللوجستيك.
+* **التنفيذ المقترح:**
+  * توليد عقد PDF رقمي خادمياً فور انتقال الحجز إلى `confirmed`، يتضمن الشروط الثابتة، والبيانات المعتمتة، وسياسة الضمانة المقتطعة.
+  * توفير واجهة توقيع باللمس (Canvas Signature) أو رمز تحقق OTP عبر رسالة نصية/واتساب عند نقطة التسليم في المطار أو مقر الوكالة، لتوثيق التسليم قانونياً وحماية الوكالة والعميل من النزاعات القضائية.
+
+### 2. بروتوكول توثيق حالة السيارة بالصور الموقعة جغرافياً وزمنياً (Geotagged & Timestamped Vehicle Inspection)
+* **المبرر:** النزاع الأكثر شيوعاً في كراء السيارات يرتبط بالخدوش والأضرار ومطالبات الضمانة المالية (0 - 3000 درهم).
+* **التنفيذ المقترح:**
+  * إضافة خطوة فحص رقمية (Check-in / Check-out) عبر بوابة الوكالة تتيح التقاط 4 إلى 8 صور لمحيط السيارة ومستوى الوقود والعداد.
+  * استخراج وتخزين الميتا-داتا (EXIF GPS & Timestamp) مع تطبيق علامة مائية رقمية (Watermarking) لا يمكن تزويرها لقطع دابر أي نزاع عند استرجاع العربون أو تسوية الضمانة.
+
+### 3. ربط قنوات الإشعار عبر WhatsApp Business Cloud API
+* **المبرر:** في المغرب، يتجاوز معدل التفاعل والفتح لرسائل واتساب 90% مقارنة بنسب البريد الإلكتروني الضعيفة.
+* **التنفيذ المقترح:**
+  * دمج خطافات الويب (Webhooks) لـ WhatsApp Business Cloud API لإرسال إشعارات لحظية مؤتمتة:
+    - للعميل: تأكيد الحجز، تفاصيل الحساب البنكي، إشعار قبول الإيصال، وتذكير موعد الاستلام.
+    - للوكالة: إشعار بوجود حجز جديد بانتظار التحضير، وتنبيه موعد إرجاع السيارة.
+
+### 4. إدارة التزامن الموزع ومحدد المعدل المتقدم (Upstash Redis Distributed Rate Limiting & Locking)
+* **المبرر:** عند نشر التطبيق على Vercel Serverless Functions، تعمل كل دالة في بيئة ذاكرة معزولة، مما يعطل فعالية محدد المعدل الحالي المعتمد على `Map` في الذاكرة.
+* **التنفيذ المقترح:**
+  * ربط خدمة **Upstash Redis** (متوافقة مع بيئات Edge/Serverless وخالية من تكاليف الخوادم الدائمة) لتطبيق خوارزمية السلة المتسربة (Leaky Bucket / Sliding Window) لحماية مسارات `/api/*` ونقاط تسجيل الدخول برمز PIN من هجمات التخمين والحرمان من الخدمة (DDoS).
+
+### 5. الكشف التلقائي عن تزوير إيصالات التحويل البنكي (Bank Receipt Fraud Detection via OCR & Perceptual Hash)
+* **المبرر:** حماية المنصة والوكالات من رفع إيصالات بنكية مزورة بالفوتوشوب أو إعادة استخدام نفس صورة الإيصال لأكثر من حجز.
+* **التنفيذ المقترح:**
+  * استخراج رقم المعاملة البنكية وتاريخها والمبلغ تلقائياً عبر تقنية OCR ومقارنتها بقيم الحجز المدخلة.
+  * توليد بصمة تجزئة إدراكية (Perceptual Hash - pHash) أو SHA-256 للملف ومقارنتها في جدول لمنع تكرار استخدام نفس الصورة مطلقاً.
+
+### 6. الربط مع أنظمة التتبع الجغرافي وحماية الأسطول (Fleet Telematics & Dynamic Geofencing API)
+* **المبرر:** تعاني وكالات كراء السيارات من مخاطر خروج السيارات عن النطاق المتفق عليه أو التوجه للمناطق الوعرة وغير المعبدة.
+* **التنفيذ المقترح:**
+  * توفير واجهة برمجية موحدة تتيح للوكالات ربط أجهزة التتبع الخاصة بها (مثل Teltonika أو Concox) لتسجيل الكيلومترات المقطوعة تلقائياً والتنبيه عند تجاوز النطاق الجغرافي المحدد (Geofence Breach).
+
+### 7. أتمتة ملفات التحويلات البنكية الجماعية للوكالات (Automated Payout Batching - CFONB / SEPA)
+* **المبرر:** تسهيل تسوية مستحقات الـ 90% من قبل إدارة المنصة دون الحاجة للتحويل اليدوي الفردي لكل حجز.
+* **التنفيذ المقترح:**
+  * تصدير ملف أوامر تحويل بنكي قياسي معتمد في المنظومة البنكية المغربية (ملف التحويلات المتعددة بصيغة CFONB أو CSV المعياري للبنك) ليتم رفعه مباشرة في بوابة البنك الشريك للمنصة وتنفيذ التحويلات للوكالات دفعة واحدة بنقرة زر.
+
+### 8. سجل الأمان المشترك وتقييم مخاطر السائقين (Privacy-Preserving Driver Risk Registry)
+* **المبرر:** حماية الوكالات الشريكة من المستأجرين السيئين ذوي السوابق في الإضرار بالمركبات أو عدم سداد المستحقات.
+* **التنفيذ المقترح:**
+  * بناء نظام تقييم مخاطر يحفظ خصوصية المعطيات الشخصية امتثالاً لقانون حماية المعطيات الشخصية المغربي (CNDP / القانون 08-09)، بحيث يُحتسب مؤشر الثقة للسائق بناءً على سجل حجوزاته السابقة وإنهائها بنجاح دون إفشاء بياناته الشخصية للملأ.
+
+---
+*نهاية وثيقة المرجع التقني والهندسي*
