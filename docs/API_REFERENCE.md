@@ -49,9 +49,9 @@
 | `/api/admin/logout` | `POST` | CSRF | إنهاء جلسة الإدارة ومسح الـ Cookie. |
 | `/api/admin/dashboard` | `GET` | جلسة الإدارة | جلب بيانات لوحة الإدارة ومؤشرات التشغيل `get_operational_metrics`. |
 | `/api/admin/receipt-url` | `GET` | جلسة الإدارة | إصدار Signed Download URL مؤقت (90 ثانية) لمعاينة وصل دفع من `payment-receipts`. |
-| `/api/admin/action` | `POST` | جلسة الإدارة + CSRF | تنفيذ 11 إجراء إدارياً (`action` + `payload`). |
+| `/api/admin/action` | `POST` | جلسة الإدارة + CSRF | تنفيذ 15 إجراء إدارياً (`action` + `payload`). |
 
 **قائمة `action` في `/api/admin/action`:**
-* الحجوزات والتحويلات: `verify_payment`, `allow_refund`, `mark_payout_sent`, `reassign_booking`.
+* الحجوزات، التحقق، والنزاعات: `verify_payment`, `reject_payment`, `resolve_dispute`, `allow_refund`, `mark_payout_sent`, `reassign_booking`.
 * الوكالات والشكاوى: `verify_agency`, `reset_agency_pin`, `manage_agency_perks`, `handle_complaint`.
-* المنصة والكتالوج: `update_platform_settings`, `upsert_catalog_car`, `delete_catalog_car`.
+* المنصة، البنوك، والكتالوج: `upsert_platform_bank`, `toggle_platform_bank`, `update_platform_settings`, `upsert_catalog_car`, `delete_catalog_car`.

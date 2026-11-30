@@ -13,8 +13,10 @@
    * `0004_public_and_customer_rpcs.sql`
    * `0005_agency_session_and_admin_rpcs.sql`
    * `0006_realtime_and_cron_jobs.sql`
+   * `0007_financial_hardening.sql`
+   * `0008_security_and_rls_verification.sql`
 3. تنفيذ `supabase/seed.sql` لتعبئة المدن، الإعدادات الافتراضية، البنوك، والكتالوج الأساسي.
-4. **مهم جداً قبل استقبال أول تحويل:** تحديث أرقام الحسابات التجريبية (العمود `rib`) في جدول `public.platform_banks` بحسابات الاستقبال الحقيقية لشركة Karya.
+4. **مهم جداً قبل استقبال أول تحويل:** تحديث أرقام الحسابات التجريبية (العمود `rib` / رقم الحساب) في جدول `public.platform_banks` وتفعيل الحسابات الحقيقية من لوحة الإدارة.
 5. إضافة سجل المدير الرئيسي في `public.platform_admins` (البريد الإلكتروني أو `user_id` عند استخدام دخول Supabase).
 
 ---
@@ -33,6 +35,7 @@ SUPABASE_ANON_KEY=<your-anon-key>
 SUPABASE_SERVICE_ROLE_KEY=<your-service-role-key>
 ADMIN_PIN=<strong-admin-pin>
 ADMIN_SESSION_SECRET=<random-64-char-hex-secret>
+AGENCY_SESSION_SECRET=<random-64-char-hex-secret>
 CRON_SECRET=<random-cron-bearer-secret>
 ```
 

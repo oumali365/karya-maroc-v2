@@ -35,8 +35,8 @@
                 └────────────────────┬────────────────────┘
                                      ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ قاعدة البيانات والتخزين — Supabase (migrations/0001..0006 + seed.sql)    │
-│  • 15 جدولاً + 59 دالة/RPC + 29 سياسة RLS + 9 Triggers                  │
+│ قاعدة البيانات والتخزين — Supabase (migrations/0001..0008 + seed.sql)    │
+│  • 15 جدولاً + 65 دالة/RPC + 29 سياسة RLS + 9 Triggers                  │
 │  • قفل ذري FOR UPDATE + قيد EXCLUDE USING gist (btree_gist)             │
 │  • محرك الحالات الموحد transition_booking_status + سجل التدقيق          │
 │  • حاوية payment-receipts خاصة (public = false) + حاوية car-photos     │
@@ -75,6 +75,8 @@
 | `0004_public_and_customer_rpcs.sql` | دوال البحث والحجز الذري (`get_nearby_cars`, `create_booking` مع `FOR UPDATE OF c`، `submit_payment_receipt`, `cancel_pending_booking`, استرجاع الحجوزات بالهاتف أو `customer_access_token`, الشكاوى والتقييمات). |
 | `0005_agency_session_and_admin_rpcs.sql` | مصادقة الوكالة وجلساتها (`agency_sessions`) وجميع دوال `agency_*` و`admin_*` وتدقيق حجب حذف السيارات/الحسابات أثناء الحجوزات أو المسودات النشطة. |
 | `0006_realtime_and_cron_jobs.sql` | بث إشعارات تغير الحالة غير الحاملة لبيانات شخصية، دالة `expire_stale_pending_bookings`، ومؤشرات التشغيل `get_operational_metrics`. |
+| `0007_financial_hardening.sql` | حظر تكرار مراجع التحويل البنكي، معادلة صيانة أموال العمولات والنزاعات، قنوات وبنوك المنصة المتعددة، والإتمام التلقائي للكراء المعار بعد 48 ساعة. |
+| `0008_security_and_rls_verification.sql` | حظر استدعاء الدوال الداخلية من `PUBLIC` وحصرها في `service_role` للتحصين الأمني التام. |
 | `seed.sql` | بيانات التأسيس الأولية للمدن المغربية، البنوك، الإعدادات الافتراضية، والكتالوج الأساسي (15 موديلاً). |
 
 ### ج. الواجهة الأمامية (`src/`)
@@ -89,7 +91,7 @@
   * بوابة الوكالة: `AgencyPortal.tsx`.
   * لوحة الإدارة: `AdminConsole.tsx`, `AdminPinModal.tsx`.
 * **الاختبارات الآلية (`src/lib/__tests__/karyaPolicyAndSecurity.test.ts`):**
-  * 21 اختباراً آلياً للتحقق من سياسات التسعير والأهلية، تسلسل الترحيلات، وجود أقفال التزامن وRLS، وخلو المتصفح من رموز الدخول والروابط القديمة.
+  * 22 اختباراً آلياً للتحقق من سياسات التسعير والأهلية، تسلسل الترحيلات، وجود أقفال التزامن وRLS، وخلو المتصفح من رموز الدخول والروابط القديمة.
 
 ---
 

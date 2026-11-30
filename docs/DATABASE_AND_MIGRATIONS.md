@@ -13,7 +13,8 @@
 5. `supabase/migrations/0005_agency_session_and_admin_rpcs.sql`
 6. `supabase/migrations/0006_realtime_and_cron_jobs.sql`
 7. `supabase/migrations/0007_financial_hardening.sql`
-8. `supabase/seed.sql`
+8. `supabase/migrations/0008_security_and_rls_verification.sql`
+9. `supabase/seed.sql`
 
 > جميع ملفات الترحيل محاطة بكتلة معاملة (`BEGIN; ... COMMIT;`) ومكتوبة بصيغة آمنة لإعادة التطبيق (`IF NOT EXISTS` / `CREATE OR REPLACE`).
 
@@ -35,7 +36,7 @@
 
 ---
 
-## 3. الدوال والمحركات (`0002` + `0004` + `0005` + `0006`)
+## 3. الدوال والمحركات (`0002` + `0004` + `0005` + `0006` + `0007` + `0008`)
 
 * **الحماية والتدقيق (`0002`):**
   * `guard_booking_update()`: يمنع تعديل سجل الحجز خارج السياق الداخلي (`karya.allow_internal_booking_mutation = 'on'`) ويحمي `deposit_policy_snapshot` من التعديل.
@@ -50,11 +51,18 @@
 * **دوال الوكالة والإدارة (`0005`):**
   * جلسات الوكالة: `create_agency_session`, `verify_agency_session_token`, `revoke_agency_session`, `register_agency_by_phone`, `login_agency_by_phone`.
   * إدارة الوكالة (`14` عملية): `agency_get_cars`, `agency_add_catalog_car`, `agency_update_car`, `agency_delete_car`, `agency_update_profile`, `agency_change_pin`, `agency_delete_account`, `agency_get_bookings`, `agency_respond_precheck`, `agency_confirm_booking`, `agency_reject_booking`, `agency_mark_ready_for_pickup`, `agency_report_customer_issue`, `agency_confirm_car_delivery`, `agency_mark_rental_in_progress`, `agency_confirm_car_return`.
-  * لوحة الإدارة (`12` دالة): `admin_get_dashboard_data` و`11` دالة تنفيذية (`verify_payment`, `allow_refund`, `mark_payout_sent`, `verify_agency`, `reset_agency_pin`, `reassign_booking`, `manage_agency_perks`, `handle_complaint`, `update_platform_settings`, `upsert_catalog_car`, `delete_catalog_car`).
+  * لوحة الإدارة: `admin_get_dashboard_data` والدوال التنفيذية (`verify_payment`, `allow_refund`, `mark_payout_sent`, `verify_agency`, `reset_agency_pin`, `reassign_booking`, `manage_agency_perks`, `handle_complaint`, `update_platform_settings`, `upsert_catalog_car`, `delete_catalog_car`).
 * **التزامن والجدولة (`0006`):**
   * `karya_emit_booking_event()`: Trigger يرسل بثاً غير حامل لبيانات شخصية (`karya:booking-events`).
   * `expire_stale_pending_bookings(p_limit)`: يلغي مسودات الدفع المعلقة التي تجاوزت صلاحيتها ويحرر السيارة.
   * `get_operational_metrics()`: يحسب التنبيهات التشغيلية المتأخرة ومؤشرات لوحة الإدارة.
+* **التحصين المالي والمحاسبي (`0007`):**
+  * `admin_reject_payment(...)`: رفض وصل الدفع مع توضيح السبب وتمديد صلاحية الحجز لتصحيح الدفع.
+  * `admin_resolve_dispute(...)`: تسوية النزاعات وفق معادلة الصيانة المحاسبية (`retained + refunded = commission`).
+  * `admin_upsert_platform_bank(...)` و`admin_toggle_platform_bank(...)`: إدارة ديناميكية لحسابات وبنوك المنصة مع دعم رفع الشعارات وتعدد القنوات.
+  * `auto_complete_returned_bookings(...)`: إتمام تلقائي للحجوزات المعادة المستقرة بعد 48 ساعة دون نزاعات مفتوحة.
+* **التحصين الأمني الإلزامي لـ RPCs (`0008`):**
+  * إلغاء الصلاحيات العامة (`REVOKE ALL FROM PUBLIC, anon, authenticated`) على دوال الانتقالات، التسوية، الجدولة، والتحقق وحصر تنفيذها بـ `service_role`.
 
 ---
 
