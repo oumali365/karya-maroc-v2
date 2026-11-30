@@ -30,7 +30,10 @@ interface BankTransferCheckoutProps {
   agencyPayoutAmount: number;
   depositAmount?: number;
   banks: PlatformBank[];
-  selectedBank: PlatformBank;
+  selectedBank: PlatformBank | null;
+  banksLoading?: boolean;
+  banksError?: string | null;
+  onRetryLoadBanks?: () => void;
   onSelectBank: (bank: PlatformBank) => void;
   receiptFile: File | null;
   receiptPreviewUrl: string | null;
@@ -48,6 +51,9 @@ export const BankTransferCheckout: React.FC<BankTransferCheckoutProps> = ({
   depositAmount = 0,
   banks,
   selectedBank,
+  banksLoading = false,
+  banksError = null,
+  onRetryLoadBanks,
   onSelectBank,
   receiptFile,
   receiptPreviewUrl,
@@ -65,6 +71,7 @@ export const BankTransferCheckout: React.FC<BankTransferCheckoutProps> = ({
   };
 
   const handleCopyRib = async () => {
+    if (!selectedBank?.rib) return;
     const cleanRib = selectedBank.rib.replace(/\s+/g, '');
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -196,94 +203,122 @@ export const BankTransferCheckout: React.FC<BankTransferCheckoutProps> = ({
           </h4>
         </div>
 
-        <div
-          role="radiogroup"
-          aria-label="اختر البنك لتحويل مبلغ تأكيد الحجز"
-          className="grid grid-cols-2 sm:grid-cols-3 gap-2"
-        >
-          {banks.map((bank) => {
-            const isSelected = selectedBank.id === bank.id;
-            return (
+        {banksLoading ? (
+          <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-4 text-center text-xs font-bold text-[var(--karya-text-muted)]">
+            جاري تحميل الحسابات البنكية المعتمدة للمنصة...
+          </div>
+        ) : banksError || banks.length === 0 || !selectedBank ? (
+          <div className="rounded-xl border border-red-200 bg-red-50 p-4 space-y-2 text-xs text-red-700">
+            <div className="flex items-start gap-2 font-bold">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                {banksError ||
+                  'تعذر تحميل الحسابات البنكية المعتمدة للمنصة حالياً. يرجى إعادة المحاولة.'}
+              </span>
+            </div>
+            {onRetryLoadBanks && (
               <button
-                key={bank.id}
                 type="button"
-                role="radio"
-                aria-checked={isSelected}
-                onClick={() => handleSelectBank(bank)}
-                className={`relative flex items-center gap-2 rounded-lg p-2.5 border text-right transition-all min-h-[56px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
-                  isSelected
-                    ? 'border-[var(--karya-action)] bg-[var(--karya-action-soft)] ring-1 ring-[var(--karya-action)]/25'
-                    : 'border-[var(--karya-border)] bg-white hover:border-[var(--karya-action)]/45'
+                onClick={onRetryLoadBanks}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white px-3 py-1.5 font-bold transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>إعادة تحميل الحسابات البنكية</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <div
+              role="radiogroup"
+              aria-label="اختر البنك لتحويل مبلغ تأكيد الحجز"
+              className="grid grid-cols-2 sm:grid-cols-3 gap-2"
+            >
+              {banks.map((bank) => {
+                const isSelected = selectedBank.id === bank.id;
+                return (
+                  <button
+                    key={bank.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    onClick={() => handleSelectBank(bank)}
+                    className={`relative flex items-center gap-2 rounded-lg p-2.5 border text-right transition-all min-h-[56px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                      isSelected
+                        ? 'border-[var(--karya-action)] bg-[var(--karya-action-soft)] ring-1 ring-[var(--karya-action)]/25'
+                        : 'border-[var(--karya-border)] bg-white hover:border-[var(--karya-action)]/45'
+                    }`}
+                  >
+                    <span
+                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                        isSelected
+                          ? 'border-[var(--karya-action)] bg-[var(--karya-action)] text-white'
+                          : 'border-slate-300 bg-white'
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {isSelected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                    </span>
+
+                    <BankLogo code={bank.code} className="w-7 h-7 shrink-0" />
+
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold tracking-tight text-[var(--karya-primary)] truncate">
+                        {bank.short_name}
+                      </div>
+                      <div className="text-[11px] text-[var(--karya-text-muted)] truncate">
+                        {bank.display_name_ar}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Selected Bank RIB Card */}
+            <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3.5 sm:p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-[var(--karya-text-muted)]">اسم المستفيد</span>
+                <span className="font-bold text-[var(--karya-primary)]">
+                  {selectedBank.account_holder_name}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-0.5">
+                <span className="text-xs text-[var(--karya-text-muted)]">رقم RIB</span>
+                <button
+                  type="button"
+                  onClick={handleCopyRib}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
+                    copiedRib
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-[var(--karya-primary)] hover:bg-[var(--karya-primary-hover)] text-white'
+                  }`}
+                >
+                  {copiedRib ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedRib ? 'تم النسخ' : 'نسخ RIB'}</span>
+                </button>
+              </div>
+
+              <div
+                dir="ltr"
+                className={`rounded-lg border px-3 py-2.5 text-center font-mono-tabular text-xs sm:text-sm font-bold tracking-wider select-all transition-colors ${
+                  copiedRib
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                    : 'border-[var(--karya-border)] bg-white text-[var(--karya-primary)]'
                 }`}
               >
-                <span
-                  className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
-                    isSelected
-                      ? 'border-[var(--karya-action)] bg-[var(--karya-action)] text-white'
-                      : 'border-slate-300 bg-white'
-                  }`}
-                  aria-hidden="true"
-                >
-                  {isSelected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                </span>
+                {selectedBank.rib}
+              </div>
 
-                <BankLogo code={bank.code} className="w-7 h-7 shrink-0" />
-
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-bold tracking-tight text-[var(--karya-primary)] truncate">
-                    {bank.short_name}
-                  </div>
-                  <div className="text-[11px] text-[var(--karya-text-muted)] truncate">
-                    {bank.display_name_ar}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Selected Bank RIB Card */}
-        <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3.5 sm:p-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="text-[var(--karya-text-muted)]">اسم المستفيد</span>
-            <span className="font-bold text-[var(--karya-primary)]">
-              {selectedBank.account_holder_name}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between gap-3 pt-0.5">
-            <span className="text-xs text-[var(--karya-text-muted)]">رقم RIB</span>
-            <button
-              type="button"
-              onClick={handleCopyRib}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
-                copiedRib
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-[var(--karya-primary)] hover:bg-[var(--karya-primary-hover)] text-white'
-              }`}
-            >
-              {copiedRib ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedRib ? 'تم النسخ' : 'نسخ RIB'}</span>
-            </button>
-          </div>
-
-          <div
-            dir="ltr"
-            className={`rounded-lg border px-3 py-2.5 text-center font-mono-tabular text-xs sm:text-sm font-bold tracking-wider select-all transition-colors ${
-              copiedRib
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                : 'border-[var(--karya-border)] bg-white text-[var(--karya-primary)]'
-            }`}
-          >
-            {selectedBank.rib}
-          </div>
-
-          {copiedRib && (
-            <p className="text-[11px] font-bold text-emerald-700 text-center">
-              تم نسخ رقم الحساب البنكي RIB بنجاح
-            </p>
-          )}
-        </div>
+              {copiedRib && (
+                <p className="text-[11px] font-bold text-emerald-700 text-center">
+                  تم نسخ رقم الحساب البنكي RIB بنجاح
+                </p>
+              )}
+            </div>
+          </>
+        )}
       </div>
 
       {/* Receipt Upload */}

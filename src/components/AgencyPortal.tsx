@@ -121,7 +121,9 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [cars, setCars] = useState<CarOffer[]>([]);
-  const [marketPool, setMarketPool] = useState<CarOffer[]>(STARTER_CARS);
+  const [marketPool, setMarketPool] = useState<CarOffer[]>(
+    !isSupabaseConfigured && !import.meta.env.PROD ? STARTER_CARS : [],
+  );
   const [bookings, setBookings] = useState<AgencyBookingRecord[]>([]);
   const [catalog, setCatalog] = useState<CatalogCar[]>(STARTER_CATALOG);
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(() =>

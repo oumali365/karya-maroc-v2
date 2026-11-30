@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import {
   supabase,
+  isSupabaseConfigured,
   formatDH,
   getCityLabelAr,
   findNearestMoroccanCity,
@@ -212,8 +213,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [driverPledgeAccepted, setDriverPledgeAccepted] = useState(false);
 
   // Step 2 state: banks & receipt upload (persisted across back/forward navigation)
-  const [banks, setBanks] = useState<PlatformBank[]>(STARTER_BANKS);
-  const [selectedBank, setSelectedBank] = useState<PlatformBank>(STARTER_BANKS[0]);
+  const allowDevBankFallback = !isSupabaseConfigured && !import.meta.env.PROD;
+  const [banks, setBanks] = useState<PlatformBank[]>(allowDevBankFallback ? STARTER_BANKS : []);
+  const [selectedBank, setSelectedBank] = useState<PlatformBank | null>(
+    allowDevBankFallback ? STARTER_BANKS[0] : null,
+  );
+  const [banksLoading, setBanksLoading] = useState<boolean>(!allowDevBankFallback);
+  const [banksError, setBanksError] = useState<string | null>(null);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -241,27 +247,52 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     };
   }, []);
 
+  const loadActiveBanks = async (isMounted?: () => boolean) => {
+    if (!isSupabaseConfigured && !import.meta.env.PROD) {
+      setBanks(STARTER_BANKS);
+      setSelectedBank((prev) => prev || STARTER_BANKS[0]);
+      setBanksLoading(false);
+      setBanksError(null);
+      return;
+    }
+
+    setBanksLoading(true);
+    setBanksError(null);
+    try {
+      const { data, error } = await supabase
+        .from('platform_banks')
+        .select('*')
+        .eq('is_active', true)
+        .order('sort_order', { ascending: true });
+
+      if (isMounted && !isMounted()) return;
+
+      if (error || !Array.isArray(data) || data.length === 0) {
+        setBanks([]);
+        setSelectedBank(null);
+        setBanksError('تعذر تحميل الحسابات البنكية المعتمدة للمنصة. يرجى المحاولة مرة أخرى.');
+      } else {
+        const list = data as PlatformBank[];
+        setBanks(list);
+        setSelectedBank((prev) => (prev && list.find((b) => b.id === prev.id)) || list[0]);
+        setBanksError(null);
+      }
+    } catch {
+      if (isMounted && !isMounted()) return;
+      setBanks([]);
+      setSelectedBank(null);
+      setBanksError('تعذر الاتصال بخادم الحسابات البنكية المعتمدة. يرجى المحاولة مرة أخرى.');
+    } finally {
+      if (!isMounted || isMounted()) {
+        setBanksLoading(false);
+      }
+    }
+  };
+
   // Load active platform banks and latest policy settings once
   useEffect(() => {
     let mounted = true;
-    const loadBanks = async () => {
-      try {
-        const { data, error } = await supabase
-          .from('platform_banks')
-          .select('*')
-          .eq('is_active', true)
-          .order('sort_order', { ascending: true });
-
-        if (!error && data && data.length > 0 && mounted) {
-          const list = data as PlatformBank[];
-          setBanks(list);
-          setSelectedBank((prev) => list.find((b) => b.id === prev.id) || list[0]);
-        }
-      } catch {
-        // Fallback smoothly to STARTER_BANKS
-      }
-    };
-    loadBanks();
+    void loadActiveBanks(() => mounted);
     if (!propSettings) {
       fetchPlatformSettings().then((s) => {
         if (mounted) setPlatformSettings(s);
@@ -462,6 +493,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     setErrorMsg(null);
     setFileError(null);
 
+    if (!selectedBank) {
+      setErrorMsg('يرجى انتظار تحميل الحسابات البنكية المعتمدة للمنصة أو إعادة المحاولة.');
+      return;
+    }
+
     if (!receiptFile) {
       setFileError(
         'يرجى إرفاق وصل التحويل البنكي بصيغة JPG أو PNG أو PDF (الحد الأقصى 5MB) قبل المتابعة.',
@@ -478,6 +514,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   // Step 3 final submission: create booking (idempotent on retry) -> upload receipt -> submit receipt
   const handleFinalSubmitBooking = async () => {
     if (submittingRef.current || submitting || submittedSuccess) return;
+
+    if (!selectedBank) {
+      setErrorMsg('تعذر تحديد الحساب البنكي المعتمد. يرجى العودة وتحديث قائمة البنوك.');
+      return;
+    }
 
     if (!receiptFile) {
       setErrorMsg('وصل التحويل البنكي مفقود. يرجى العودة وإرفاق الوصل.');
@@ -1219,6 +1260,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               depositAmount={carDepositAmount}
               banks={banks}
               selectedBank={selectedBank}
+              banksLoading={banksLoading}
+              banksError={banksError}
+              onRetryLoadBanks={() => void loadActiveBanks()}
               onSelectBank={setSelectedBank}
               receiptFile={receiptFile}
               receiptPreviewUrl={receiptPreviewUrl}
@@ -1319,7 +1363,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700 text-xs max-w-[60%] truncate">
                     <FileCheck2 className="w-4 h-4 shrink-0" />
                     <span className="truncate">
-                      {receiptFile ? `${receiptFile.name} (${selectedBank.short_name})` : 'غير مرفق'}
+                      {receiptFile
+                        ? `${receiptFile.name}${selectedBank ? ` (${selectedBank.short_name})` : ''}`
+                        : 'غير مرفق'}
                     </span>
                   </span>
                 </div>

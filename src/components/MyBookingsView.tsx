@@ -489,6 +489,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
               status: row.status,
               agency_ack_status: row.agency_ack_status ?? 'pending',
               dispute_flag: row.dispute_flag ?? null,
+              rejected_reason: row.rejected_reason ?? null,
               refund_allowed_by_admin: Boolean(row.refund_allowed_by_admin),
               delivery_checklist: row.delivery_checklist ?? null,
               return_checklist: row.return_checklist ?? null,
