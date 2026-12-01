@@ -184,27 +184,28 @@ export function App() {
       className="min-h-screen flex flex-col bg-[var(--karya-bg)] text-[var(--karya-text)] pb-[calc(76px+env(safe-area-inset-bottom,0px))] md:pb-0"
       dir="rtl"
     >
-      {/* Clean 3-Zone Top Bar */}
-      <header className="bg-[var(--karya-surface)]/95 backdrop-blur-md border-b border-[var(--karya-border)] sticky top-0 z-30">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-8">
+      {/* Enhanced 3-Zone Top Bar - Karya Design System */}
+      <header className="bg-[var(--karya-surface)]/95 backdrop-blur-md border-b border-[var(--karya-border)] sticky top-0 z-30 shadow-[0_2px_12px_rgba(23,59,87,0.04)]">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 md:h-16 flex items-center justify-between gap-6 md:gap-8">
           {/* Zone 1: Single-line Brand Wordmark */}
           <button
             type="button"
             onClick={() => navigate('discover')}
             dir="ltr"
-            aria-label="Karya الرئيسية"
-            className="font-['Plus_Jakarta_Sans',sans-serif] text-[22px] font-extrabold tracking-[-0.025em] leading-tight text-[var(--karya-primary)] whitespace-nowrap shrink-0 inline-flex items-baseline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] rounded-md px-1.5 py-1 -mx-1.5"
+            aria-label="Karya الصفحة الرئيسية"
+            className="font-['Plus_Jakarta_Sans',sans-serif] text-[22px] md:text-[24px] font-extrabold tracking-[-0.025em] leading-tight text-[var(--karya-primary)] whitespace-nowrap shrink-0 inline-flex items-baseline transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] rounded-lg px-1.5 py-1 -mx-1.5"
           >
             <span>Karya</span>
             <span className="text-[var(--karya-accent)] font-black ms-[1.5px]" aria-hidden="true">.</span>
           </button>
 
           {/* Zone 2: Concise single-line desktop navigation links */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-semibold text-[var(--karya-text-muted)]">
+          <nav aria-label="التنقل الرئيسي" className="hidden md:flex items-center gap-7 text-sm font-semibold text-[var(--karya-text-muted)]">
             <button
               type="button"
               onClick={() => navigate('discover')}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-[var(--karya-primary)] py-1 ${
+              aria-current={route === 'discover' ? 'page' : undefined}
+              className={`whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 ${
                 route === 'discover'
                   ? 'text-[var(--karya-primary)] font-bold underline underline-offset-8 decoration-2 decoration-[var(--karya-action)]'
                   : ''
@@ -215,7 +216,8 @@ export function App() {
             <button
               type="button"
               onClick={() => navigate('bookings')}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-[var(--karya-primary)] py-1 ${
+              aria-current={route === 'bookings' ? 'page' : undefined}
+              className={`whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 ${
                 route === 'bookings'
                   ? 'text-[var(--karya-primary)] font-bold underline underline-offset-8 decoration-2 decoration-[var(--karya-action)]'
                   : ''
@@ -227,7 +229,8 @@ export function App() {
               <button
                 type="button"
                 onClick={() => navigate('admin')}
-                className={`whitespace-nowrap shrink-0 transition-colors hover:text-[var(--karya-primary)] py-1 ${
+                aria-current={route === 'admin' ? 'page' : undefined}
+                className={`whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 ${
                   route === 'admin'
                     ? 'text-[var(--karya-primary)] font-bold underline underline-offset-8 decoration-2 decoration-[var(--karya-action)]'
                     : ''
@@ -243,7 +246,8 @@ export function App() {
             <button
               type="button"
               onClick={() => navigate(route === 'agency' ? 'discover' : 'agency')}
-              className="rounded-lg bg-[var(--karya-primary)] hover:bg-[var(--karya-primary-hover)] text-white px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] focus-visible:ring-offset-2"
+              aria-label={route === 'agency' ? 'الانتقال إلى تصفح السيارات' : 'الانتقال إلى بوابة الوكالات'}
+              className="rounded-lg bg-[var(--karya-primary)] hover:bg-[var(--karya-primary-hover)] text-white px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-bold transition-all duration-200 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] focus-visible:ring-offset-2 shadow-xs hover:shadow-sm"
             >
               {route === 'agency' ? 'تصفح السيارات' : 'بوابة الوكالات'}
             </button>

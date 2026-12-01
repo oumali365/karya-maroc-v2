@@ -91,8 +91,20 @@
   margin-inline: auto;
 }
 
+.karya-hero-glow {
+  background-image:
+    radial-gradient(circle at 82% 24%, rgba(37, 106, 154, 0.24) 0%, transparent 45%),
+    radial-gradient(circle at 16% 68%, rgba(212, 154, 66, 0.14) 0%, transparent 42%);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+
+  .karya-hero-transition,
+  .karya-section-transition {
+    transition: none !important;
+    animation: none !important;
   }
 }

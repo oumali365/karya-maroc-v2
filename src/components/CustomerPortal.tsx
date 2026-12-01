@@ -3,7 +3,7 @@
  * مرجع القالب التجريبي: مستوحى من شريط شارات الأمان والثقة (Trust Badges Row) والبطاقات الزجاجية
  * المدمجة ضمن الهوية البصرية الرسمية لمنصة Karya.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   MapPin,
   Search,
@@ -13,7 +13,8 @@ import {
   ShieldCheck,
   ChevronDown,
   Building2,
-  ArrowLeft,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import {
   supabase,
@@ -40,12 +41,16 @@ import {
   formatDaysAr,
   formatLicenseYearsLabelAr,
   getCachedPlatformSettings,
+  getEffectiveCommissionRate,
   type PriceBenchmarkResult,
 } from '../lib/bookingPolicy';
 import { BookingModal } from './BookingModal';
 import { CarOfferCard } from './CarOfferCard';
 import { CitySelector } from './CitySelector';
 import { FaqSection } from './FaqSection';
+import { HowItWorksSection } from './HowItWorksSection';
+import { TrustSafetySection } from './TrustSafetySection';
+import { PartnerAgenciesSection } from './PartnerAgenciesSection';
 import type {
   CarOffer,
   CreatedBooking,
@@ -113,9 +118,14 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(() =>
     getCachedPlatformSettings(),
   );
+  const commissionPercent = Math.round(getEffectiveCommissionRate(platformSettings) * 100);
+  const agencyPayoutPercent = 100 - commissionPercent;
   const [selectedCity, setSelectedCity] = useState<string>('Casablanca');
   const [searchPickupDate, setSearchPickupDate] = useState<string>(getDefaultPickupDate);
   const [searchDays, setSearchDays] = useState<number>(3);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const pickupDateInputRef = useRef<HTMLInputElement | null>(null);
+  const daysSelectRef = useRef<HTMLSelectElement | null>(null);
 
   const [cars, setCars] = useState<CarOffer[]>([]);
   const [loadingCars, setLoadingCars] = useState(true);
@@ -248,15 +258,41 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     onSync: () => loadCars(selectedCity, searchPickupDate, searchDays, true),
   });
 
+  const scrollToFleetOffers = () => {
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById('fleet-offers')?.scrollIntoView({
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      block: 'start',
+    });
+  };
+
   const handleDiscoverClick = (e: React.FormEvent) => {
     e.preventDefault();
+
+    const todayStr = getTodayLocalDate();
+    if (!searchPickupDate || searchPickupDate < todayStr) {
+      setSearchError('يرجى اختيار تاريخ استلام صالح ابتداءً من اليوم.');
+      pickupDateInputRef.current?.focus();
+      return;
+    }
+
+    if (!Number.isFinite(searchDays) || searchDays < 3) {
+      setSearchError('الحد الأدنى لمدة الكراء المعتمدة في المنصة هو 3 أيام.');
+      daysSelectRef.current?.focus();
+      return;
+    }
+
+    setSearchError(null);
     loadCars(selectedCity, searchPickupDate, searchDays);
-    document.getElementById('fleet-offers')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    scrollToFleetOffers();
   };
 
   const handleSelectQuickCity = (cityFr: string) => {
+    setSearchError(null);
     setSelectedCity(cityFr);
-    document.getElementById('fleet-offers')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    scrollToFleetOffers();
   };
 
   const availableBrands = useMemo(() => {
@@ -306,65 +342,141 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   }, [cars, platformSettings]);
 
   const fieldClasses =
-    'w-full min-h-[50px] rounded-lg bg-[var(--karya-bg)] border border-[var(--karya-border)] px-3.5 py-2.5 text-sm font-bold text-[var(--karya-text)] transition-colors focus:bg-white focus:border-[var(--karya-action)] focus:outline-none focus:ring-2 focus:ring-[var(--karya-action)]/15';
+    'w-full min-h-[50px] rounded-xl bg-[var(--karya-bg)] border border-[var(--karya-border)] px-3.5 py-2.5 text-sm font-bold text-[var(--karya-text)] karya-hero-transition transition-colors hover:bg-white hover:border-[var(--karya-action)]/45 focus:bg-white focus:border-[var(--karya-action)] focus:outline-none focus:ring-3 focus:ring-[var(--karya-action)]/15';
 
   return (
     <div dir="rtl" className="bg-[var(--karya-bg)] min-h-screen">
       {/* ===================== SCREEN 1: HERO ===================== */}
-      <section className="relative w-full overflow-hidden bg-[var(--karya-primary)] min-h-[350px] sm:min-h-[420px] flex flex-col justify-end pb-24 sm:pb-28">
+      <section
+        aria-label="المقدمة والبحث في Karya"
+        className="relative w-full overflow-hidden bg-gradient-to-br from-[#173B57] via-[#1B4A6D] to-[#102B40] min-h-[380px] sm:min-h-[430px] lg:min-h-[460px] flex flex-col justify-end pt-10 sm:pt-14 pb-24 sm:pb-28 lg:pb-32"
+      >
         <img
           src={HERO_IMAGE_URL}
           alt="سيارة كراء في الطريق الساحلي المغربي"
+          width={1600}
+          height={900}
+          decoding="async"
+          fetchPriority="high"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover"
+          className="absolute inset-0 w-full h-full object-cover object-center"
+        />
+
+        {/* Atlantic directional + bottom contrast scrim */}
+        <div
+          className="absolute inset-0 bg-gradient-to-l from-[#173B57]/95 via-[#173B57]/78 to-[#173B57]/35"
+          aria-hidden="true"
         />
         <div
-          className="absolute inset-0 bg-gradient-to-t from-[#173B57]/95 via-[#173B57]/60 to-[#173B57]/20"
+          className="absolute inset-0 bg-gradient-to-t from-[#173B57]/95 via-[#173B57]/40 to-[#173B57]/25"
+          aria-hidden="true"
+        />
+        {/* Subtle static Atlantic & Amber atmospheric touch */}
+        <div
+          className="absolute inset-0 pointer-events-none karya-hero-glow"
           aria-hidden="true"
         />
 
-        <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-10 space-y-3">
-          <div className="max-w-2xl space-y-2.5">
-            <h1 className="text-2xl sm:text-4xl font-extrabold text-white leading-[1.28] [text-wrap:balance]">
-              اكري سيارتك في المغرب بأسعار وشروط واضحة، مع خيارات بدون ضمانة مالية.
-            </h1>
-            <p className="text-slate-100/90 text-sm sm:text-base leading-relaxed font-normal">
-              اختر من وكالات موثقة بأسعار شفافة وضمانة مالية محددة مسبقاً. ادفع{' '}
-              <span className="font-bold text-white">10% فقط لتأكيد الحجز</span>، والباقي عند استلام السيارة.
-            </p>
-          </div>
+        <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6">
+          <div className="max-w-2xl space-y-4">
+            {/* Brand signature kicker (unboxed, clean typography) */}
+            <div className="inline-flex flex-wrap items-center gap-2.5 text-xs sm:text-sm font-bold text-slate-100">
+              <span
+                dir="ltr"
+                className="font-['Plus_Jakarta_Sans',sans-serif] text-base sm:text-lg font-bold tracking-[-0.025em] text-white inline-flex items-baseline"
+              >
+                <span>Karya</span>
+                <span className="text-[var(--karya-accent)] font-bold ms-[1.5px]" aria-hidden="true">
+                  .
+                </span>
+              </span>
+              <span className="w-px h-3.5 bg-white/30" aria-hidden="true" />
+              <span className="text-slate-100/95">منصة كراء السيارات في المغرب</span>
+            </div>
 
-          <p className="flex items-center gap-2 text-xs text-slate-100">
-            <ShieldCheck className="w-4 h-4 text-[var(--karya-accent)] shrink-0" aria-hidden="true" />
-            <span>
-              رخصة سياقة منذ {formatLicenseYearsLabelAr(platformSettings.min_license_years)} على الأقل · كراء ابتداءً من 3 أيام · بدون شيك ضمان
-            </span>
-          </p>
+            <div className="space-y-3">
+              <h1 className="text-[26px] sm:text-4xl lg:text-[42px] font-extrabold text-white leading-[1.3] [text-wrap:balance]">
+                اكري سيارتك في المغرب بأسعار وشروط واضحة،{' '}
+                <span className="text-[var(--karya-accent)]">
+                  مع خيارات بدون ضمانة مالية.
+                </span>
+              </h1>
+
+              <p className="text-slate-100/95 text-sm sm:text-base lg:text-[17px] leading-relaxed font-medium max-w-xl">
+                قارن عروض وكالات موثقة بأسعار شفافة وضمانة مالية محددة مسبقاً. ادفع{' '}
+                <strong className="font-extrabold text-white">10% لتأكيد الحجز</strong>، و
+                <strong className="font-extrabold text-white">90% عند استلام السيارة</strong>.
+              </p>
+            </div>
+
+            {/* Eligibility & Policy Strip (unboxed, crisp icons + typographic separation) */}
+            <ul
+              aria-label="شروط الأهلية ونظام الأداء المعتمد"
+              className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-xs sm:text-[13px] font-semibold text-slate-100"
+            >
+              <li className="inline-flex items-center gap-1.5">
+                <ShieldCheck
+                  className="w-4 h-4 text-[var(--karya-accent)] shrink-0"
+                  aria-hidden="true"
+                />
+                <span>
+                  رخصة سياقة منذ {formatLicenseYearsLabelAr(platformSettings.min_license_years)} على الأقل
+                </span>
+              </li>
+              <li className="hidden sm:inline text-white/35" aria-hidden="true">
+                ·
+              </li>
+              <li className="inline-flex items-center gap-1.5">
+                <CheckCircle2
+                  className="w-4 h-4 text-[var(--karya-accent)] shrink-0"
+                  aria-hidden="true"
+                />
+                <span>كراء ابتداءً من 3 أيام</span>
+              </li>
+              <li className="hidden sm:inline text-white/35" aria-hidden="true">
+                ·
+              </li>
+              <li className="inline-flex items-center gap-1.5">
+                <CheckCircle2
+                  className="w-4 h-4 text-[var(--karya-accent)] shrink-0"
+                  aria-hidden="true"
+                />
+                <span>بدون شيك ضمان</span>
+              </li>
+            </ul>
+          </div>
         </div>
       </section>
 
       {/* ===================== OVERLAPPING SEARCH CARD ===================== */}
-      <div className="relative z-20 max-w-5xl mx-auto px-4 sm:px-6 -mt-16 sm:-mt-20">
+      <div className="relative z-20 max-w-5xl mx-auto px-4 sm:px-6 -mt-14 sm:-mt-20">
         <form
           onSubmit={handleDiscoverClick}
-          className="bg-[var(--karya-surface)] rounded-xl shadow-[0_12px_32px_-8px_rgba(23,59,87,0.14)] border border-[var(--karya-border)] p-4 sm:p-6 space-y-4"
+          noValidate
+          className="bg-[var(--karya-surface)] rounded-2xl shadow-[0_14px_36px_-10px_rgba(23,59,87,0.16)] border border-[var(--karya-border)] p-4 sm:p-5 lg:p-6 space-y-3.5"
           aria-label="بحث عن سيارة للإيجار"
         >
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1.25fr_1fr_0.95fr_auto] gap-3 sm:gap-3.5 items-end">
+            <div className="min-w-0">
               <label
                 htmlFor="hero-city-select"
-                className="block text-xs font-bold text-[var(--karya-primary)] mb-1.5"
+                className="block text-xs font-extrabold text-[var(--karya-primary)] mb-1.5"
               >
                 مدينة استلام السيارة
               </label>
-              <div className="relative">
-                <MapPin className="w-4 h-4 text-[var(--karya-action)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <div className="group relative">
+                <MapPin
+                  className="w-4 h-4 text-[var(--karya-action)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
                 <select
                   id="hero-city-select"
                   value={selectedCity}
-                  onChange={(e) => setSelectedCity(e.target.value)}
-                  className={`${fieldClasses} appearance-none pr-10 pl-8`}
+                  onChange={(e) => {
+                    setSearchError(null);
+                    setSelectedCity(e.target.value);
+                  }}
+                  className={`${fieldClasses} appearance-none pr-10 pl-8 cursor-pointer`}
                 >
                   {MOROCCAN_CITIES.map((city) => (
                     <option key={city.slug} value={city.nameFr}>
@@ -372,44 +484,67 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                     </option>
                   ))}
                 </select>
-                <ChevronDown className="w-4 h-4 text-[var(--karya-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor="hero-pickup-date"
-                className="block text-xs font-bold text-[var(--karya-primary)] mb-1.5"
-              >
-                تاريخ استلام السيارة
-              </label>
-              <div className="relative">
-                <Calendar className="w-4 h-4 text-[var(--karya-text-muted)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  id="hero-pickup-date"
-                  type="date"
-                  value={searchPickupDate}
-                  min={getTodayLocalDate()}
-                  onChange={(e) => setSearchPickupDate(e.target.value)}
-                  className={`${fieldClasses} font-mono-tabular pr-10`}
+                <ChevronDown
+                  className="w-4 h-4 text-[var(--karya-text-muted)] group-focus-within:text-[var(--karya-action)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none karya-hero-transition transition-colors"
+                  aria-hidden="true"
                 />
               </div>
             </div>
 
-            <div>
+            <div className="min-w-0">
+              <label
+                htmlFor="hero-pickup-date"
+                className="block text-xs font-extrabold text-[var(--karya-primary)] mb-1.5"
+              >
+                تاريخ استلام السيارة
+              </label>
+              <div className="group relative">
+                <Calendar
+                  className="w-4 h-4 text-[var(--karya-text-muted)] group-focus-within:text-[var(--karya-action)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none karya-hero-transition transition-colors"
+                  aria-hidden="true"
+                />
+                <input
+                  ref={pickupDateInputRef}
+                  id="hero-pickup-date"
+                  type="date"
+                  value={searchPickupDate}
+                  min={getTodayLocalDate()}
+                  aria-invalid={searchError ? true : undefined}
+                  aria-describedby={searchError ? 'hero-search-error' : undefined}
+                  onChange={(e) => {
+                    setSearchError(null);
+                    setSearchPickupDate(e.target.value);
+                  }}
+                  className={`${fieldClasses} font-mono-tabular pr-10 pl-3 ${
+                    searchError && (!searchPickupDate || searchPickupDate < getTodayLocalDate())
+                      ? 'border-[var(--karya-danger)] focus:border-[var(--karya-danger)] focus:ring-[var(--karya-danger)]/15'
+                      : ''
+                  }`}
+                />
+              </div>
+            </div>
+
+            <div className="min-w-0">
               <label
                 htmlFor="hero-days"
-                className="block text-xs font-bold text-[var(--karya-primary)] mb-1.5"
+                className="block text-xs font-extrabold text-[var(--karya-primary)] mb-1.5"
               >
                 مدة الكراء
               </label>
-              <div className="relative">
-                <Clock className="w-4 h-4 text-[var(--karya-text-muted)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <div className="group relative">
+                <Clock
+                  className="w-4 h-4 text-[var(--karya-text-muted)] group-focus-within:text-[var(--karya-action)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none karya-hero-transition transition-colors"
+                  aria-hidden="true"
+                />
                 <select
+                  ref={daysSelectRef}
                   id="hero-days"
                   value={searchDays}
-                  onChange={(e) => setSearchDays(Number(e.target.value))}
-                  className={`${fieldClasses} appearance-none pr-10 pl-8`}
+                  onChange={(e) => {
+                    setSearchError(null);
+                    setSearchDays(Number(e.target.value));
+                  }}
+                  className={`${fieldClasses} appearance-none pr-10 pl-8 cursor-pointer`}
                 >
                   {[3, 4, 5, 7, 10, 14, 30].map((d) => (
                     <option key={d} value={d}>
@@ -417,22 +552,47 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                     </option>
                   ))}
                 </select>
-                <ChevronDown className="w-4 h-4 text-[var(--karya-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <ChevronDown
+                  className="w-4 h-4 text-[var(--karya-text-muted)] group-focus-within:text-[var(--karya-action)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none karya-hero-transition transition-colors"
+                  aria-hidden="true"
+                />
               </div>
             </div>
+
+            <button
+              type="submit"
+              className="w-full lg:w-auto lg:min-w-[176px] min-h-[50px] rounded-xl bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] active:scale-[0.99] text-white px-6 py-3 font-extrabold text-sm sm:text-base shadow-sm hover:shadow-md karya-hero-transition transition-all duration-150 flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] focus-visible:ring-offset-2"
+            >
+              <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>ابحث عن سيارة</span>
+            </button>
           </div>
 
-          <button
-            type="submit"
-            className="w-full min-h-[50px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] active:scale-[0.99] text-white px-6 py-3 font-extrabold text-sm sm:text-base shadow-sm transition-all flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] focus-visible:ring-offset-2"
-          >
-            <Search className="w-4 h-4" aria-hidden="true" />
-            <span>ابحث عن سيارة</span>
-          </button>
+          {searchError && (
+            <p
+              id="hero-search-error"
+              role="alert"
+              className="flex items-center gap-1.5 text-xs font-bold text-[var(--karya-danger)] bg-[var(--karya-danger-soft)] border border-[var(--karya-danger-border)] rounded-lg px-3 py-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{searchError}</span>
+            </p>
+          )}
 
-          <p className="text-[11px] sm:text-xs text-[var(--karya-text-muted)] text-center leading-relaxed">
-            تظهر قيمة الضمانة المالية وشروط الكراء بوضوح في كل عرض، مع توفر خيار الكراء بدون ضمانة مالية لدى الوكالات المفعلة له.
-          </p>
+          <div className="pt-2.5 border-t border-[var(--karya-border)]/75 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11.5px] sm:text-xs text-[var(--karya-text-muted)] leading-relaxed">
+            <p className="flex items-start sm:items-center gap-1.5">
+              <ShieldCheck
+                className="w-3.5 h-3.5 text-[var(--karya-action)] shrink-0 mt-0.5 sm:mt-0"
+                aria-hidden="true"
+              />
+              <span>
+                تظهر قيمة الضمانة المالية وشروط الكراء بوضوح في كل عرض، مع توفر خيار بدون ضمانة مالية لدى الوكالات المفعلة له.
+              </span>
+            </p>
+            <span className="font-bold text-[var(--karya-primary)] whitespace-nowrap shrink-0">
+              10% للتأكيد · 90% عند الاستلام
+            </span>
+          </div>
         </form>
       </div>
 
@@ -807,39 +967,41 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         )}
       </section>
 
+      {/* ===================== HOW IT WORKS SECTION ===================== */}
+      <HowItWorksSection
+        minLicenseYears={platformSettings.min_license_years}
+        maxDepositAmount={platformSettings.max_deposit_amount}
+        allowZeroDeposit={platformSettings.allow_zero_deposit}
+        onScrollToOffers={scrollToFleetOffers}
+      />
+
+      {/* ===================== TRUST & SAFETY SECTION ===================== */}
+      <TrustSafetySection
+        minLicenseYears={platformSettings.min_license_years}
+        maxDepositAmount={platformSettings.max_deposit_amount}
+        allowZeroDeposit={platformSettings.allow_zero_deposit}
+        onScrollToOffers={scrollToFleetOffers}
+      />
+
+      {/* ===================== PARTNER AGENCIES SECTION ===================== */}
+      <PartnerAgenciesSection
+        maxDepositAmount={platformSettings.max_deposit_amount}
+        allowZeroDeposit={platformSettings.allow_zero_deposit}
+        minLicenseYears={platformSettings.min_license_years}
+        commissionPercent={commissionPercent}
+        agencyPayoutPercent={agencyPayoutPercent}
+        onGoToAgency={onGoToAgency}
+      />
+
       {/* ===================== CUSTOMER CARE FAQ SECTION ===================== */}
       <FaqSection
+        id="faq"
         title="الأسئلة الشائعة – الزبائن"
         subtitle="كل ما تحتاج معرفته حول الأسعار، الضمانة المالية، وشروط الحجز عبر Karya"
         ariaLabel="أسئلة شائعة تهمّ عملاء Karya"
         items={CUSTOMER_FAQS}
-        className="max-w-6xl mx-auto px-4 sm:px-6 pb-8 pt-2"
+        className="max-w-6xl mx-auto px-4 sm:px-6 pb-12 pt-4 scroll-mt-16"
       />
-
-      {/* ===================== PARTNER AGENCY CTA ===================== */}
-      <section
-        aria-label="انضمام الوكالات الشريكة"
-        className="max-w-6xl mx-auto px-4 sm:px-6 pb-12"
-      >
-        <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-primary-soft)] p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start sm:items-center gap-3 text-xs sm:text-sm text-[var(--karya-text)]">
-            <span className="w-8 h-8 rounded-lg bg-[var(--karya-primary)] text-[var(--karya-accent)] flex items-center justify-center shrink-0">
-              <Building2 className="w-4 h-4" aria-hidden="true" />
-            </span>
-            <span>
-              <strong className="text-[var(--karya-primary)]">هل تملك وكالة لكراء السيارات؟</strong> انضم إلى شبكة Karya، واعرض سياراتك لزبائن في مدن المغرب، مع نظام واضح لتأكيد الحجز وحفظ حقوق الطرفين.
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={onGoToAgency}
-            className="self-start sm:self-auto shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-[var(--karya-primary)] hover:bg-[var(--karya-primary-hover)] text-white px-4 py-2.5 min-h-[42px] text-xs font-extrabold transition-colors"
-          >
-            <span>سجّل وكالتك الآن</span>
-            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-        </div>
-      </section>
 
       {selectedCar && (
         <BookingModal
