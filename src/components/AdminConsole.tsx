@@ -47,6 +47,7 @@ import {
   STARTER_CATALOG,
   mapCatalogRow,
 } from '../data/starterData';
+import { useModalAccessibility } from '../lib/useModalAccessibility';
 import type {
   AdminReassignCarOption,
   AgencyBookingRecord,
@@ -127,6 +128,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
     url: string;
     isPdf: boolean;
   } | null>(null);
+  const receiptDialogRef = useRef<HTMLDivElement | null>(null);
+  const receiptCloseRef = useRef<HTMLButtonElement | null>(null);
 
   const loadAdminData = async (silent = false) => {
     if (silent) {
@@ -194,6 +197,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
   useKaryaRealtimeSync({
     enabled: authorized && isSupabaseConfigured,
     onSync: () => loadAdminData(true),
+  });
+
+  useModalAccessibility({
+    isOpen: Boolean(receiptPreview),
+    onClose: () => setReceiptPreview(null),
+    containerRef: receiptDialogRef,
+    initialFocusRef: receiptCloseRef,
   });
 
   const handleVerifyPayment = async (bookingId: string) => {
@@ -1582,7 +1592,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                           </button>
                         </div>
                         {resetError && (
-                          <div className="text-xs text-red-700">{resetError}</div>
+                          <div role="alert" className="text-xs text-red-700">{resetError}</div>
                         )}
                       </form>
                     )}
@@ -1985,15 +1995,17 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
           dir="rtl"
           role="dialog"
           aria-modal="true"
+          aria-labelledby="receipt-preview-title"
           onClick={() => setReceiptPreview(null)}
         >
           <div
+            ref={receiptDialogRef}
             className="bg-[var(--karya-surface)] rounded-xl max-w-2xl w-full overflow-hidden shadow-2xl border border-[var(--karya-border)]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--karya-border)]">
               <div className="space-y-0.5 min-w-0">
-                <div className="font-extrabold text-sm text-[var(--karya-primary)] truncate">
+                <div id="receipt-preview-title" className="font-extrabold text-sm text-[var(--karya-primary)] truncate">
                   وصل التحويل البنكي — <span className="font-mono-tabular">{receiptPreview.bookingCode}</span>
                 </div>
                 <div className="text-xs text-[var(--karya-text-muted)] flex flex-wrap items-center gap-2">
@@ -2007,10 +2019,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                 </div>
               </div>
               <button
+                ref={receiptCloseRef}
                 type="button"
                 onClick={() => setReceiptPreview(null)}
                 aria-label="إغلاق المعاينة"
-                className="p-1.5 rounded-lg text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)] hover:text-[var(--karya-primary)] shrink-0"
+                className="p-1.5 rounded-lg text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)] hover:text-[var(--karya-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2098,6 +2111,8 @@ const AdminCatalogManager: React.FC<{
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const catalogModalRef = useRef<HTMLDivElement | null>(null);
+  const catalogCloseRef = useRef<HTMLButtonElement | null>(null);
 
   const brands = useMemo(
     () => Array.from(new Set(catalog.map((c) => c.brand))).sort(),
@@ -2231,6 +2246,19 @@ const AdminCatalogManager: React.FC<{
     }
   };
 
+  useModalAccessibility({
+    isOpen: showAddModal,
+    onClose: () => {
+      if (!saving) {
+        setShowAddModal(false);
+        setErrorMsg(null);
+      }
+    },
+    containerRef: catalogModalRef,
+    initialFocusRef: catalogCloseRef,
+    canClose: !saving,
+  });
+
   const previewImageSrc = imagePreview || imageUrlInput.trim() || null;
 
   return (
@@ -2264,7 +2292,7 @@ const AdminCatalogManager: React.FC<{
 
       {/* Feedback / Error Banner outside modal */}
       {!showAddModal && errorMsg && (
-        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs text-red-700 flex items-center justify-between gap-2">
+        <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs text-red-700 flex items-center justify-between gap-2">
           <span>{errorMsg}</span>
           <button
             type="button"
@@ -2385,15 +2413,17 @@ const AdminCatalogManager: React.FC<{
           dir="rtl"
           role="dialog"
           aria-modal="true"
+          aria-labelledby="admin-catalog-modal-title"
           onClick={closeAddModal}
         >
           <div
+            ref={catalogModalRef}
             className="bg-[var(--karya-surface)] w-full sm:max-w-2xl rounded-t-2xl sm:rounded-2xl border border-[var(--karya-border)] shadow-2xl max-h-[92vh] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--karya-border)]">
               <div>
-                <h3 className="text-base font-extrabold text-[var(--karya-primary)]">
+                <h3 id="admin-catalog-modal-title" className="text-base font-extrabold text-[var(--karya-primary)]">
                   إضافة سيارة اقتصادية للكتالوج المركزي
                 </h3>
                 <p className="text-xs text-[var(--karya-text-muted)] mt-0.5">
@@ -2401,10 +2431,12 @@ const AdminCatalogManager: React.FC<{
                 </p>
               </div>
               <button
+                ref={catalogCloseRef}
                 type="button"
+                disabled={saving}
                 onClick={closeAddModal}
                 aria-label="إغلاق النافذة"
-                className="p-1.5 rounded-lg text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)] hover:text-[var(--karya-primary)]"
+                className="p-1.5 rounded-lg text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)] hover:text-[var(--karya-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2541,7 +2573,7 @@ const AdminCatalogManager: React.FC<{
               </div>
 
               {errorMsg && (
-                <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+                <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
                   {errorMsg}
                 </div>
               )}

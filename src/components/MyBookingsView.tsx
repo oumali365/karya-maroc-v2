@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Search,
   RotateCcw,
@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured, formatDH, getCityLabelAr } from '../lib/supabase';
 import { useKaryaRealtimeSync } from '../lib/useKaryaRealtimeSync';
+import { useModalAccessibility } from '../lib/useModalAccessibility';
 import {
   canCustomerReviewBooking,
   fetchPlatformSettings,
@@ -327,7 +328,15 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   const [complaintError, setComplaintError] = useState<string | null>(null);
   const [complaintFeedback, setComplaintFeedback] = useState<string | null>(null);
 
+  const checklistPanelRef = useRef<HTMLDivElement | null>(null);
+  const checklistCloseRef = useRef<HTMLButtonElement | null>(null);
+  const reviewPanelRef = useRef<HTMLFormElement | null>(null);
+  const reviewCloseRef = useRef<HTMLButtonElement | null>(null);
+  const complaintPanelRef = useRef<HTMLFormElement | null>(null);
+  const complaintCloseRef = useRef<HTMLButtonElement | null>(null);
+
   const syncAllBookings = async () => {
+    if (!isSupabaseConfigured) return;
     const tokenParam =
       typeof window !== 'undefined'
         ? new URLSearchParams(window.location.search).get('track')?.trim()
@@ -452,6 +461,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
     });
 
     const loadAuthenticatedCustomerBookings = async () => {
+      if (!isSupabaseConfigured) return;
       try {
         const {
           data: { session },
@@ -520,6 +530,11 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
 
     if (!trackCode.trim() || !trackPhone.trim()) {
       setLookupError('أدخل رمز الحجز ورقم الهاتف المرتبط بالحجز.');
+      return;
+    }
+
+    if (!isSupabaseConfigured) {
+      setLookupError('خدمة تتبع الحجوزات السحابية غير مفعّلة في بيئة العرض المحلية.');
       return;
     }
 
@@ -815,6 +830,33 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
     }
   };
 
+  useModalAccessibility({
+    isOpen: Boolean(checklistTarget),
+    onClose: () => setChecklistTarget(null),
+    containerRef: checklistPanelRef,
+    initialFocusRef: checklistCloseRef,
+  });
+
+  useModalAccessibility({
+    isOpen: Boolean(reviewTarget),
+    onClose: () => {
+      if (!reviewSubmitting) setReviewTarget(null);
+    },
+    containerRef: reviewPanelRef,
+    initialFocusRef: reviewCloseRef,
+    canClose: !reviewSubmitting,
+  });
+
+  useModalAccessibility({
+    isOpen: Boolean(complaintTarget),
+    onClose: () => {
+      if (!complaintSubmitting) setComplaintTarget(null);
+    },
+    containerRef: complaintPanelRef,
+    initialFocusRef: complaintCloseRef,
+    canClose: !complaintSubmitting,
+  });
+
   return (
     <section className="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-6" dir="rtl">
       {/* Page Title */}
@@ -876,7 +918,11 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
             <span>عرض الحجز</span>
           </button>
         </div>
-        {lookupError && <div className="text-xs font-semibold text-red-600">{lookupError}</div>}
+        {lookupError && (
+          <div role="alert" className="text-xs font-semibold text-red-600">
+            {lookupError}
+          </div>
+        )}
       </form>
 
       {refundFeedback && (
@@ -1236,7 +1282,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           </div>
 
           {refundError && (
-            <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-2.5 text-xs sm:text-sm text-red-700">
+            <div role="alert" className="rounded-lg bg-red-50 border border-red-200 px-4 py-2.5 text-xs sm:text-sm text-red-700">
               {refundError}
             </div>
           )}
@@ -1263,6 +1309,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           onClick={() => setChecklistTarget(null)}
         >
           <div
+            ref={checklistPanelRef}
             className="bg-[var(--karya-surface)] w-full sm:max-w-xl h-[92dvh] sm:h-auto sm:max-h-[90vh] rounded-t-2xl sm:rounded-xl shadow-2xl border border-[var(--karya-border)] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1281,10 +1328,11 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                 </p>
               </div>
               <button
+                ref={checklistCloseRef}
                 type="button"
                 onClick={() => setChecklistTarget(null)}
                 aria-label="إغلاق قائمة التحقق"
-                className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)] hover:bg-[var(--karya-bg)] shrink-0"
+                className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)] hover:bg-[var(--karya-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1494,16 +1542,18 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           dir="rtl"
           role="dialog"
           aria-modal="true"
-          onClick={() => setReviewTarget(null)}
+          aria-labelledby="review-modal-title"
+          onClick={() => !reviewSubmitting && setReviewTarget(null)}
         >
           <form
+            ref={reviewPanelRef}
             onSubmit={handleSubmitReview}
             onClick={(e) => e.stopPropagation()}
             className="bg-[var(--karya-surface)] w-full sm:max-w-md rounded-t-2xl sm:rounded-xl shadow-2xl border border-[var(--karya-border)] p-5 space-y-4"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-base font-extrabold text-[var(--karya-primary)]">
+                <h2 id="review-modal-title" className="text-base font-extrabold text-[var(--karya-primary)]">
                   تقييم تجربة الكراء مع {reviewTarget.agency_name}
                 </h2>
                 <p className="text-xs text-[var(--karya-text-muted)] mt-0.5">
@@ -1511,9 +1561,12 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                 </p>
               </div>
               <button
+                ref={reviewCloseRef}
                 type="button"
+                disabled={reviewSubmitting}
                 onClick={() => setReviewTarget(null)}
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)]"
+                aria-label="إغلاق نافذة التقييم"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1571,7 +1624,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
             </div>
 
             {reviewError && (
-              <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-semibold">
+              <div role="alert" className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-semibold">
                 {reviewError}
               </div>
             )}
@@ -1595,16 +1648,18 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           dir="rtl"
           role="dialog"
           aria-modal="true"
-          onClick={() => setComplaintTarget(null)}
+          aria-labelledby="complaint-modal-title"
+          onClick={() => !complaintSubmitting && setComplaintTarget(null)}
         >
           <form
+            ref={complaintPanelRef}
             onSubmit={handleSubmitComplaint}
             onClick={(e) => e.stopPropagation()}
             className="bg-[var(--karya-surface)] w-full sm:max-w-md rounded-t-2xl sm:rounded-xl shadow-2xl border border-[var(--karya-border)] p-5 space-y-4"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-base font-extrabold text-[var(--karya-primary)] flex items-center gap-1.5">
+                <h2 id="complaint-modal-title" className="text-base font-extrabold text-[var(--karya-primary)] flex items-center gap-1.5">
                   <AlertTriangle className="w-4 h-4 text-red-600" />
                   <span>الإبلاغ عن مخالفة ({complaintTarget.booking_code})</span>
                 </h2>
@@ -1613,9 +1668,12 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                 </p>
               </div>
               <button
+                ref={complaintCloseRef}
                 type="button"
+                disabled={complaintSubmitting}
                 onClick={() => setComplaintTarget(null)}
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)]"
+                aria-label="إغلاق نافذة الإبلاغ عن مخالفة"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1672,7 +1730,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
             </div>
 
             {complaintError && (
-              <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-semibold">
+              <div role="alert" className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-semibold">
                 {complaintError}
               </div>
             )}

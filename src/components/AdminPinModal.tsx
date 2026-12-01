@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Lock, X, Loader2, AlertCircle, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { verifyAdminAccess, verifyAdminPin } from '../lib/adminAuth';
+import { useModalAccessibility } from '../lib/useModalAccessibility';
 import { supabase } from '../lib/supabase';
 
 interface AdminPinModalProps {
@@ -21,22 +22,21 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({ onClose, onSuccess
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const pinInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogPanelRef = useRef<HTMLDivElement | null>(null);
+
+  useModalAccessibility({
+    isOpen: true,
+    onClose,
+    containerRef: dialogPanelRef,
+    initialFocusRef: pinInputRef,
+    canClose: !loading,
+  });
 
   useEffect(() => {
     if (authMode === 'pin') {
       window.setTimeout(() => pinInputRef.current?.focus(), 60);
     }
   }, [authMode]);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
 
   const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,7 +99,10 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({ onClose, onSuccess
       aria-modal="true"
       aria-labelledby="admin-pin-modal-title"
     >
-      <div className="bg-[var(--karya-surface)] rounded-xl w-full max-w-sm shadow-xl border border-[var(--karya-border)] overflow-hidden">
+      <div
+        ref={dialogPanelRef}
+        className="bg-[var(--karya-surface)] rounded-xl w-full max-w-sm shadow-xl border border-[var(--karya-border)] overflow-hidden"
+      >
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--karya-border)] bg-[var(--karya-surface-muted)]">
           <div className="flex items-center gap-2.5">
             <span className="w-8 h-8 rounded-lg bg-[var(--karya-primary-soft)] text-[var(--karya-primary)] flex items-center justify-center">

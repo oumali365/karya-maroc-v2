@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { isSupabaseConfigured, supabase } from './supabase';
 import type {
   ActorRole,
   AgencyBookingRecord,
@@ -118,6 +118,10 @@ export function mergePlatformSettings(partial?: Partial<PlatformSettings> | null
 }
 
 export async function fetchPlatformSettings(): Promise<PlatformSettings> {
+  if (!isSupabaseConfigured) {
+    return getCachedPlatformSettings();
+  }
+
   try {
     const { data, error } = await supabase.rpc('get_platform_settings');
     if (!error && data && typeof data === 'object') {

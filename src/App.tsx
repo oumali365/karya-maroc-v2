@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import { verifyAdminAccess } from './lib/adminAuth';
+import { useModalAccessibility } from './lib/useModalAccessibility';
 import { CustomerPortal } from './components/CustomerPortal';
 import { MyBookingsView } from './components/MyBookingsView';
 import { AgencyPortal } from './components/AgencyPortal';
@@ -82,6 +83,15 @@ export function App() {
   const [showMobileHelpSheet, setShowMobileHelpSheet] = useState(false);
   const copyrightClickTimestamps = useRef<number[]>([]);
   const pendingSectionRef = useRef<string | null>(null);
+  const helpSheetPanelRef = useRef<HTMLDivElement | null>(null);
+  const helpSheetCloseRef = useRef<HTMLButtonElement | null>(null);
+
+  useModalAccessibility({
+    isOpen: showMobileHelpSheet,
+    onClose: () => setShowMobileHelpSheet(false),
+    containerRef: helpSheetPanelRef,
+    initialFocusRef: helpSheetCloseRef,
+  });
 
   const getScrollBehavior = (): ScrollBehavior =>
     typeof window !== 'undefined' &&
@@ -190,10 +200,10 @@ export function App() {
       alignTarget();
       settleTimer = window.setTimeout(() => {
         const target = document.getElementById(sectionId);
-        if (target && Math.abs(target.getBoundingClientRect().top - 64) > 140) {
-          alignTarget();
+        if (target && Math.abs(target.getBoundingClientRect().top - 64) > 24) {
+          target.scrollIntoView({ behavior: 'auto', block: 'start' });
         }
-      }, 320);
+      }, 460);
     });
 
     return () => {
@@ -270,19 +280,19 @@ export function App() {
             onClick={() => navigate('discover')}
             dir="ltr"
             aria-label="Karya الصفحة الرئيسية"
-            className="font-['Plus_Jakarta_Sans',sans-serif] text-[22px] md:text-[24px] font-extrabold tracking-[-0.025em] leading-tight text-[var(--karya-primary)] whitespace-nowrap shrink-0 inline-flex items-baseline transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] rounded-lg px-1.5 py-1 -mx-1.5"
+            className="font-['Plus_Jakarta_Sans',sans-serif] text-[22px] md:text-[24px] font-bold tracking-[-0.025em] leading-tight text-[var(--karya-primary)] whitespace-nowrap shrink-0 inline-flex items-baseline transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] rounded-lg px-1.5 py-1 -mx-1.5"
           >
             <span>Karya</span>
-            <span className="text-[var(--karya-accent)] font-black ms-[1.5px]" aria-hidden="true">.</span>
+            <span className="text-[var(--karya-accent)] font-bold ms-[1.5px]" aria-hidden="true">.</span>
           </button>
 
           {/* Zone 2: Concise single-line desktop navigation links */}
-          <nav aria-label="التنقل الرئيسي" className="hidden md:flex items-center gap-7 text-sm font-semibold text-[var(--karya-text-muted)]">
+          <nav aria-label="التنقل الرئيسي" className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-semibold text-[var(--karya-text-muted)]">
             <button
               type="button"
               onClick={() => navigate('discover')}
               aria-current={route === 'discover' ? 'page' : undefined}
-              className={`whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 ${
+              className={`whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
                 route === 'discover'
                   ? 'text-[var(--karya-primary)] font-bold underline underline-offset-8 decoration-2 decoration-[var(--karya-action)]'
                   : ''
@@ -294,7 +304,7 @@ export function App() {
               type="button"
               onClick={() => navigate('bookings')}
               aria-current={route === 'bookings' ? 'page' : undefined}
-              className={`whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 ${
+              className={`whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
                 route === 'bookings'
                   ? 'text-[var(--karya-primary)] font-bold underline underline-offset-8 decoration-2 decoration-[var(--karya-action)]'
                   : ''
@@ -302,12 +312,33 @@ export function App() {
             >
               حجوزاتي
             </button>
+            <button
+              type="button"
+              onClick={() => navigateToSection('how-it-works')}
+              className="hidden lg:inline-flex whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)]"
+            >
+              كيف تعمل
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToSection('trust-safety')}
+              className="hidden lg:inline-flex whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)]"
+            >
+              الثقة والأمان
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToSection('faq')}
+              className="hidden lg:inline-flex whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)]"
+            >
+              الأسئلة الشائعة
+            </button>
             {isAdmin && (
               <button
                 type="button"
                 onClick={() => navigate('admin')}
                 aria-current={route === 'admin' ? 'page' : undefined}
-                className={`whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 ${
+                className={`whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
                   route === 'admin'
                     ? 'text-[var(--karya-primary)] font-bold underline underline-offset-8 decoration-2 decoration-[var(--karya-action)]'
                     : ''
@@ -448,6 +479,8 @@ export function App() {
 
         <button
           type="button"
+          aria-expanded={showMobileHelpSheet}
+          aria-controls="mobile-help-sheet"
           onClick={() => setShowMobileHelpSheet((v) => !v)}
           className={`relative h-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
             showMobileHelpSheet
@@ -463,6 +496,7 @@ export function App() {
           )}
           <HelpCircle
             className="w-5 h-5"
+            aria-hidden="true"
             strokeWidth={showMobileHelpSheet ? 2.25 : 1.75}
           />
           <span className="text-[11px] whitespace-nowrap">مساعدة</span>
@@ -472,27 +506,36 @@ export function App() {
       {/* Mobile Help Bottom Sheet */}
       {showMobileHelpSheet && (
         <div
+          id="mobile-help-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mobile-help-sheet-title"
           className="md:hidden fixed inset-0 z-50 bg-[#173B57]/55 backdrop-blur-xs flex items-end justify-center"
           onClick={() => setShowMobileHelpSheet(false)}
           dir="rtl"
         >
           <div
+            ref={helpSheetPanelRef}
             className="w-full rounded-t-2xl bg-[var(--karya-surface)] p-5 pb-8 space-y-4 shadow-xl border-t border-[var(--karya-border)]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-10 h-1 rounded-full bg-slate-300 mx-auto" aria-hidden="true" />
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 font-extrabold text-base text-[var(--karya-primary)]">
-                <ShieldCheck className="w-5 h-5 text-[var(--karya-action)]" />
+              <h2
+                id="mobile-help-sheet-title"
+                className="flex items-center gap-2 font-extrabold text-base text-[var(--karya-primary)]"
+              >
+                <ShieldCheck className="w-5 h-5 text-[var(--karya-action)]" aria-hidden="true" />
                 <span>المساعدة وقواعد Karya</span>
-              </div>
+              </h2>
               <button
+                ref={helpSheetCloseRef}
                 type="button"
                 onClick={() => setShowMobileHelpSheet(false)}
-                aria-label="إغلاق"
-                className="min-h-[44px] min-w-[44px] rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)]"
+                aria-label="إغلاق نافذة المساعدة"
+                className="min-h-[44px] min-w-[44px] rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)]"
               >
-                <X className="w-5 h-5" />
+                <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
 

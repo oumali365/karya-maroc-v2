@@ -69,6 +69,7 @@ import {
 } from '../data/starterData';
 import { FaqSection } from './FaqSection';
 import { CarImage } from './CarImage';
+import { useModalAccessibility } from '../lib/useModalAccessibility';
 import type {
   AgencyBookingRecord,
   AgencyProfile,
@@ -121,6 +122,8 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
   const [refreshing, setRefreshing] = useState(false);
   const [view, setView] = useState<'dashboard' | 'cars' | 'bookings' | 'profile'>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuAsideRef = useRef<HTMLElement | null>(null);
+  const mobileMenuCloseRef = useRef<HTMLButtonElement | null>(null);
 
   const [cars, setCars] = useState<CarOffer[]>([]);
   const [marketPool, setMarketPool] = useState<CarOffer[]>(
@@ -376,6 +379,13 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
     setView('dashboard');
   };
 
+  useModalAccessibility({
+    isOpen: Boolean(agency && mobileMenuOpen),
+    onClose: () => setMobileMenuOpen(false),
+    containerRef: mobileMenuAsideRef,
+    initialFocusRef: mobileMenuCloseRef,
+  });
+
   if (loading) {
     return (
       <div className="min-h-[65vh] flex items-center justify-center">
@@ -567,6 +577,8 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
             type="button"
             onClick={() => setMobileMenuOpen(true)}
             aria-label="فتح قائمة الوكالة"
+            aria-expanded={mobileMenuOpen}
+            aria-controls="agency-nav-drawer"
             className="min-h-[44px] min-w-[44px] rounded-lg bg-[var(--karya-primary)] text-white flex items-center justify-center shrink-0 hover:bg-[var(--karya-primary-hover)] transition-colors"
           >
             <Menu className="w-5 h-5" />
@@ -611,21 +623,29 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
 
       {mobileMenuOpen && (
         <div
+          id="agency-nav-drawer"
           className="fixed inset-0 z-50 bg-[#173B57]/55 backdrop-blur-xs flex"
           onClick={() => setMobileMenuOpen(false)}
           dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="agency-menu-title"
         >
           <aside
+            ref={mobileMenuAsideRef}
             className="w-76 max-w-[85vw] h-full bg-[var(--karya-surface)] shadow-xl p-5 flex flex-col gap-5 overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[var(--karya-text-muted)]">قائمة إدارة الوكالة</span>
+              <span id="agency-menu-title" className="text-xs font-bold text-[var(--karya-text-muted)]">
+                قائمة إدارة الوكالة
+              </span>
               <button
+                ref={mobileMenuCloseRef}
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="إغلاق القائمة"
-                className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:bg-[var(--karya-surface-muted)] hover:text-[var(--karya-primary)]"
+                className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:bg-[var(--karya-surface-muted)] hover:text-[var(--karya-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)]"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -997,7 +1017,7 @@ const AgencyPhoneAuthView: React.FC<{
         </div>
 
         {error && (
-          <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs sm:text-sm text-red-700">
+          <div role="alert" className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs sm:text-sm text-red-700">
             {error}
           </div>
         )}
@@ -1212,6 +1232,8 @@ const AgencyFleetManager: React.FC<{
   const [catalogSearch, setCatalogSearch] = useState('');
   const [fleetFilter, setFleetFilter] = useState<'all' | 'available' | 'booked' | 'unavailable'>('all');
   const modalBodyRef = useRef<HTMLDivElement | null>(null);
+  const addModalFormRef = useRef<HTMLFormElement | null>(null);
+  const addModalCloseRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (showAddModal && modalBodyRef.current) {
@@ -1490,6 +1512,16 @@ const AgencyFleetManager: React.FC<{
   ).length;
   const unavailableCount = cars.filter((c) => c.status === 'unavailable').length;
 
+  useModalAccessibility({
+    isOpen: showAddModal,
+    onClose: () => {
+      if (!saving) setShowAddModal(false);
+    },
+    containerRef: addModalFormRef,
+    initialFocusRef: addModalCloseRef,
+    canClose: !saving,
+  });
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1536,7 +1568,7 @@ const AgencyFleetManager: React.FC<{
       )}
 
       {actionError && (
-        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs sm:text-sm text-red-700">
+        <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs sm:text-sm text-red-700">
           {actionError}
         </div>
       )}
@@ -1867,6 +1899,7 @@ const AgencyFleetManager: React.FC<{
           onClick={() => !saving && setShowAddModal(false)}
         >
           <form
+            ref={addModalFormRef}
             noValidate
             onSubmit={handleAddCar}
             onClick={(e) => e.stopPropagation()}
@@ -1893,11 +1926,12 @@ const AgencyFleetManager: React.FC<{
                 </p>
               </div>
               <button
+                ref={addModalCloseRef}
                 type="button"
                 disabled={saving}
                 onClick={() => setShowAddModal(false)}
                 aria-label="إغلاق نافذة إضافة سيارة"
-                className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)] hover:bg-[var(--karya-bg)] shrink-0"
+                className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)] hover:bg-[var(--karya-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2281,7 +2315,7 @@ const AgencyFleetManager: React.FC<{
                     </div>
 
                     {errMsg && (
-                      <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700 font-semibold">
+                      <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700 font-semibold">
                         {errMsg}
                       </div>
                     )}
@@ -2380,6 +2414,8 @@ const AgencyBookingsManager: React.FC<{
   const [odometerKm, setOdometerKm] = useState('');
   const [fuelLevel, setFuelLevel] = useState<'1/4' | '1/2' | '3/4' | '4/4'>('4/4');
   const [checklistNotes, setChecklistNotes] = useState('');
+  const handoverFormRef = useRef<HTMLFormElement | null>(null);
+  const handoverCloseRef = useRef<HTMLButtonElement | null>(null);
 
   const minLicenseLabel = formatLicenseYearsLabelAr(settings.min_license_years);
 
@@ -2567,6 +2603,18 @@ const AgencyBookingsManager: React.FC<{
     }
   };
 
+  useModalAccessibility({
+    isOpen: Boolean(handoverModal),
+    onClose: () => {
+      if (!handoverModal || busyId !== handoverModal.booking.id) {
+        setHandoverModal(null);
+      }
+    },
+    containerRef: handoverFormRef,
+    initialFocusRef: handoverCloseRef,
+    canClose: !handoverModal || busyId !== handoverModal.booking.id,
+  });
+
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2614,7 +2662,7 @@ const AgencyBookingsManager: React.FC<{
       )}
 
       {actionErr && (
-        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs sm:text-sm text-red-700">
+        <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs sm:text-sm text-red-700">
           {actionErr}
         </div>
       )}
@@ -2988,16 +3036,18 @@ const AgencyBookingsManager: React.FC<{
           dir="rtl"
           role="dialog"
           aria-modal="true"
+          aria-labelledby="handover-modal-title"
           onClick={() => busyId !== handoverModal.booking.id && setHandoverModal(null)}
         >
           <form
+            ref={handoverFormRef}
             onSubmit={handleSubmitHandoverModal}
             onClick={(e) => e.stopPropagation()}
             className="bg-[var(--karya-surface)] w-full sm:max-w-lg rounded-t-2xl sm:rounded-xl border border-[var(--karya-border)] shadow-2xl p-5 space-y-4"
           >
             <div className="flex items-center justify-between gap-2 border-b border-[var(--karya-border)] pb-3">
               <div>
-                <h3 className="text-base font-extrabold text-[var(--karya-primary)]">
+                <h3 id="handover-modal-title" className="text-base font-extrabold text-[var(--karya-primary)]">
                   {handoverModal.mode === 'deliver'
                     ? 'توثيق تسليم السيارة للعميل'
                     : 'توثيق إرجاع السيارة وإغلاق الحجز'}
@@ -3008,10 +3058,12 @@ const AgencyBookingsManager: React.FC<{
                 </p>
               </div>
               <button
+                ref={handoverCloseRef}
                 type="button"
+                disabled={busyId === handoverModal.booking.id}
                 onClick={() => setHandoverModal(null)}
                 aria-label="إغلاق"
-                className="p-1.5 rounded-lg text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)]"
+                className="p-1.5 rounded-lg text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3344,7 +3396,7 @@ const AgencyProfileSettings: React.FC<{
         </div>
 
         {errMsg && (
-          <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2 text-xs text-red-700">
+          <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2 text-xs text-red-700">
             {errMsg}
           </div>
         )}
@@ -3428,7 +3480,7 @@ const AgencyProfileSettings: React.FC<{
         </div>
 
         {pinErrMsg && (
-          <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2 text-xs text-red-700">
+          <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2 text-xs text-red-700">
             {pinErrMsg}
           </div>
         )}
@@ -3486,7 +3538,7 @@ const AgencyProfileSettings: React.FC<{
               />
             </div>
             {deleteErr && (
-              <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+              <div role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
                 {deleteErr}
               </div>
             )}

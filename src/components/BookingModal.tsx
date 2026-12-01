@@ -43,6 +43,7 @@ import {
 import { STARTER_BANKS } from '../data/starterData';
 import { BankTransferCheckout } from './BankTransferCheckout';
 import { CarImage } from './CarImage';
+import { useModalAccessibility } from '../lib/useModalAccessibility';
 import type { CarOffer, CreatedBooking, PlatformBank, PlatformSettings } from '../types/karya';
 
 interface BookingModalProps {
@@ -224,6 +225,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [copiedCode, setCopiedCode] = useState(false);
 
   const modalBodyRef = useRef<HTMLDivElement | null>(null);
+  const dialogPanelRef = useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
   // Lock background scroll cleanly while modal is mounted
   useEffect(() => {
@@ -777,6 +780,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     onClose();
   };
 
+  useModalAccessibility({
+    isOpen: true,
+    onClose: handleCloseModal,
+    containerRef: dialogPanelRef,
+    initialFocusRef: closeButtonRef,
+    canClose: !submitting,
+  });
+
   return (
     <div
       className="fixed inset-0 z-[70] bg-[#0F283D]/90 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-5 overflow-hidden overscroll-none"
@@ -785,7 +796,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       aria-modal="true"
       aria-labelledby="booking-modal-title"
     >
-      <div className="bg-[var(--karya-surface)] w-full max-w-xl h-[100dvh] sm:h-auto sm:max-h-[90dvh] rounded-none sm:rounded-2xl shadow-2xl border-0 sm:border sm:border-[var(--karya-border)] overflow-hidden flex flex-col">
+      <div
+        ref={dialogPanelRef}
+        className="bg-[var(--karya-surface)] w-full max-w-xl h-[100dvh] sm:h-auto sm:max-h-[90dvh] rounded-none sm:rounded-2xl shadow-2xl border-0 sm:border sm:border-[var(--karya-border)] overflow-hidden flex flex-col"
+      >
         {/* Sticky Modal Header */}
         <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-[var(--karya-border)] bg-white shrink-0">
           <div className="min-w-0">
@@ -803,11 +817,12 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             </h3>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             disabled={submitting}
             onClick={handleCloseModal}
             aria-label="إغلاق نافذة الحجز"
-            className="min-h-[42px] min-w-[42px] rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)] hover:bg-[var(--karya-bg)] disabled:opacity-50 transition-colors shrink-0"
+            className="min-h-[42px] min-w-[42px] rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)] hover:bg-[var(--karya-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] disabled:opacity-50 transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -844,7 +859,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                           ? 'bg-[var(--karya-action)] text-white shadow-xs'
                           : isActive
                             ? 'bg-[var(--karya-primary)] text-white ring-4 ring-[#173B57]/15 shadow-xs'
-                            : 'bg-white border-2 border-slate-300 text-slate-400'
+                            : 'bg-white border-2 border-slate-300 text-[var(--karya-text-muted)]'
                       }`}
                     >
                       {isCompleted ? (
@@ -859,7 +874,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                           ? 'text-[var(--karya-action)]'
                           : isActive
                             ? 'text-[var(--karya-primary)]'
-                            : 'text-slate-400'
+                            : 'text-[var(--karya-text-muted)]'
                       }`}
                     >
                       {s.label}
