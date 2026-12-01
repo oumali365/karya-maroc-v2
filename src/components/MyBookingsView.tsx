@@ -601,7 +601,12 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
     setRefundError(null);
     setRefundFeedback(null);
     window.setTimeout(() => {
-      document.getElementById('refund-request-panel')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      document
+        .getElementById('refund-request-panel')
+        ?.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'center' });
     }, 80);
   };
 
@@ -1054,7 +1059,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                       <div className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
                         التسبيق لتأكيد الحجز (10%)
                       </div>
-                      <div className="text-base sm:text-lg font-extrabold text-[var(--karya-action)] font-mono-tabular mt-0.5">
+                      <div className="text-base sm:text-lg font-bold text-[var(--karya-action)] font-mono-tabular mt-0.5">
                         {formatDH(booking.commission_amount)}
                       </div>
                     </div>
@@ -1063,7 +1068,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                       <div className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
                         المبلغ المتبقي عند الاستلام (90%)
                       </div>
-                      <div className="text-base sm:text-lg font-extrabold text-[var(--karya-primary)] font-mono-tabular mt-0.5">
+                      <div className="text-base sm:text-lg font-bold text-[var(--karya-primary)] font-mono-tabular mt-0.5">
                         {formatDH(booking.agency_payout_amount)}
                       </div>
                     </div>
@@ -1346,7 +1351,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                   <span className="font-bold text-[var(--karya-primary)]">
                     تقدم فحص السيارة وتوثيق الحالة
                   </span>
-                  <span className="font-mono-tabular font-extrabold text-[var(--karya-action)]">
+                  <span className="font-mono-tabular font-bold text-[var(--karya-action)]">
                     {draftCheckedIds.length} / {PICKUP_CHECKLIST_ITEMS.length}
                   </span>
                 </div>

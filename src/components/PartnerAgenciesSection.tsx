@@ -118,7 +118,7 @@ export const PartnerAgenciesSection: React.FC<PartnerAgenciesSectionProps> = ({
                     >
                       <IconComponent className="w-4.5 h-4.5" />
                     </span>
-                    <span className="font-mono-tabular text-xs font-extrabold text-[var(--karya-text-muted)]">
+                    <span className="font-mono-tabular text-xs font-bold text-[var(--karya-text-muted)]">
                       {item.number}
                     </span>
                   </div>

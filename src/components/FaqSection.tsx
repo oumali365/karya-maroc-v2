@@ -1,5 +1,5 @@
 /**
- * @reference docs/general-tech-references/PROTOTYPE_TEMPLATE_REFERENCE.md
+ * @reference docs/karya-technical-references/10_PROTOTYPE_TEMPLATE_REFERENCE.md
  * مرجع القالب التجريبي: مستوحى من نمط أكورديون الأسئلة الشائعة فائق الخفة (Zero-Dependency Accordion)
  * مع الالتزام التام بالهوية البصرية واللوحة اللونية لمنصة Karya (الأزرق الأطلسي والنيلي وخط Cairo).
  */
@@ -109,7 +109,7 @@ export const FaqSection: React.FC<FaqSectionProps> = ({
                   >
                     <div className="flex items-start gap-3 min-w-0">
                       <span
-                        className={`w-8 h-8 rounded-lg font-mono-tabular text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5 transition-colors ${
+                        className={`w-8 h-8 rounded-lg font-mono-tabular text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 transition-colors ${
                           isOpen
                             ? 'bg-[var(--karya-action)] text-white'
                             : 'bg-[var(--karya-bg)] text-[var(--karya-primary)] border border-[var(--karya-border)]'

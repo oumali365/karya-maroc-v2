@@ -92,7 +92,7 @@ export const HowItWorksSection: React.FC<HowItWorksSectionProps> = ({
             >
               <div className="space-y-3.5">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="font-mono-tabular text-xs font-extrabold text-[var(--karya-action)] bg-[var(--karya-action-soft)] border border-[var(--karya-action)]/15 rounded-lg px-2.5 py-1">
+                  <span className="font-mono-tabular text-xs font-bold text-[var(--karya-action)] bg-[var(--karya-action-soft)] border border-[var(--karya-action)]/15 rounded-lg px-2.5 py-1">
                     {step.number}
                   </span>
                   <span

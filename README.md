@@ -15,16 +15,20 @@
 
 | الوثيقة | المسار | الوصف والدور |
 |---|---|---|
-| **المرجع التقني الهندسي** | [`docs/TECHNICAL_REFERENCE.md`](./docs/TECHNICAL_REFERENCE.md) | معايير الإنتاج، المعمارية متعددة الطبقات، آلة الحالات، التوصيات الهندسية المعتمدة، وخارطة الطريق. |
-| **البنية المعمارية** | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | التدفق المعماري الشامل، هيكلة الوحدات البرمجية، وتكامل العميل والخادم وقاعدة البيانات. |
-| **مرجع واجهات البرمجة** | [`docs/API_REFERENCE.md`](./docs/API_REFERENCE.md) | تفصيل الـ 14 نقطة API والـ 15 إجراءً إدارياً في `/api/admin/action`. |
-| **قاعدة البيانات والترحيلات** | [`docs/DATABASE_AND_MIGRATIONS.md`](./docs/DATABASE_AND_MIGRATIONS.md) | تسلسل الترحيلات الثمانية (`0001`–`0008`)، الجداول الـ 15، والـ 29 سياسة RLS. |
-| **دليل النشر والتشغيل** | [`docs/DEPLOYMENT_AND_OPERATIONS.md`](./docs/DEPLOYMENT_AND_OPERATIONS.md) | خطوات تهيئة مشروع Supabase الجديد، النشر على Vercel أو Node.js، وبوابة القبول. |
-| **الأمان والثوابت الحاكمة** | [`docs/SECURITY_AND_INVARIANTS.md`](./docs/SECURITY_AND_INVARIANTS.md) | ثوابت العمل (10%/90%، سقف 3000 درهم، سنتان رخصة)، وحماية المعطيات الشخصية PII. |
-| **دليل المقارنة والجاهزية** | [`docs/VERSION_COMPARISON_AND_READINESS.md`](./docs/VERSION_COMPARISON_AND_READINESS.md) | قياسات الجاهزية الرقمية والفروقات مقارنة بالنسخة الأولية السابقة. |
-| **التحصين المالي والمحاسبي** | [`docs/FINANCIAL_HARDENING_PROPOSAL.md`](./docs/FINANCIAL_HARDENING_PROPOSAL.md) | القواعد المحاسبية، رقم الحساب المرن، معادلة صيانة أموال العمولات والنزاعات. |
+| **فهرس المراجع التقنية** | [`docs/karya-technical-references/00_INDEX.md`](./docs/karya-technical-references/00_INDEX.md) | نقطة الدخول الموحدة والتعريف بجميع وثائق النظام ونطاق مسؤولية كل وثيقة. |
+| **القواعد الهندسية الأساسية** | [`docs/karya-technical-references/01_ENGINEERING_GOLDEN_RULES.md`](./docs/karya-technical-references/01_ENGINEERING_GOLDEN_RULES.md) | القواعد الإلزامية الحاكمة لجودة الكود، السيادة لقاعدة البيانات، وثوابت العمل. |
+| **المرجع التقني الهندسي** | [`docs/karya-technical-references/02_TECHNICAL_REFERENCE.md`](./docs/karya-technical-references/02_TECHNICAL_REFERENCE.md) | معايير الإنتاج، المعمارية متعددة الطبقات، آلة الحالات، التوصيات الهندسية المعتمدة، وخارطة الطريق. |
+| **البنية الهندسية وخارطة النظام** | [`docs/karya-technical-references/03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md`](./docs/karya-technical-references/03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md) | التدفق المعماري الشامل، هيكلة الملفات، دورة حياة الحجز (14 حالة)، متغيرات البيئة، وأوامر التشغيل. |
+| **مرجع واجهات البرمجة** | [`docs/karya-technical-references/04_API_REFERENCE.md`](./docs/karya-technical-references/04_API_REFERENCE.md) | تفصيل الـ 14 نقطة API، المصادقة الخادمية، والـ 15 إجراءً إدارياً في `/api/admin/action`. |
+| **قاعدة البيانات والترحيلات** | [`docs/karya-technical-references/05_DATABASE_AND_MIGRATIONS.md`](./docs/karya-technical-references/05_DATABASE_AND_MIGRATIONS.md) | تسلسل الترحيلات الثمانية (`0001`–`0008`)، الجداول الـ 15، الدوال، والقيد الذري لمنع الحجز المزدوج. |
+| **الأمن وثوابت النظام** | [`docs/karya-technical-references/06_SECURITY_AND_INVARIANTS.md`](./docs/karya-technical-references/06_SECURITY_AND_INVARIANTS.md) | ثوابت العمل (10%/90%، سقف 3000 درهم، سنتان رخصة)، RLS، وحماية المعطيات الشخصية PII. |
+| **السياسة المالية المعتمدة** | [`docs/karya-technical-references/07_FINANCIAL_POLICY.md`](./docs/karya-technical-references/07_FINANCIAL_POLICY.md) | القواعد المحاسبية، رقم الحساب المرن، ونظام الإنذارات ومعالجة العمولات والنزاعات. |
+| **مراحل البناء والجاهزية** | [`docs/karya-technical-references/08_BUILD_PHASES_AND_READINESS.md`](./docs/karya-technical-references/08_BUILD_PHASES_AND_READINESS.md) | لوحة حالة المراحل (P0–P5)، معايير القبول للإنتاج التشغيلي، والجاهزية الحالية. |
+| **مرجع نظام التصميم والقالب التجريبي** | [`docs/karya-technical-references/10_PROTOTYPE_TEMPLATE_REFERENCE.md`](./docs/karya-technical-references/10_PROTOTYPE_TEMPLATE_REFERENCE.md) | مرجع نظام التصميم الموحّد، سجل المكونات، معمارية صفحة الهبوط، وتفاعلات الواجهة. |
+| **مرجع البحث وتصفية العروض** | [`docs/karya-technical-references/11_SEARCH_REFERENCE.md`](./docs/karya-technical-references/11_SEARCH_REFERENCE.md) | آليات البحث المكاني، تصفية المدن والتواريخ، وتجميع عروض السيارات حسب الوكالة. |
+| **خارطة التنفيذ المستقبلية (`WhatsApp OTP`)** | [`docs/karya-technical-references/13_FUTURE_IMPLEMENTATION_ROADMAP.md`](./docs/karya-technical-references/13_FUTURE_IMPLEMENTATION_ROADMAP.md) | مسودة تصور هندسي مستقبلي غير منفذ لنظام التحقق من الوكالات واستعادة PIN عبر WhatsApp OTP. |
 | **خطة استقطاب الوكالات** | [`docs/AGENCY_OUTREACH_PLAN.md`](./docs/AGENCY_OUTREACH_PLAN.md) | استراتيجية التوسع الميداني، إقناع الوكالات، ونماذج العقود والتواصل. |
-| **مرجع القالب التجريبي** | [`docs/m3allem-frontend/PROTOTYPE_TEMPLATE_REFERENCE.md`](./docs/m3allem-frontend/PROTOTYPE_TEMPLATE_REFERENCE.md) | مرجع تصاميم الواجهات والتفاعلات المستقلة المستلهمة مع قواعد الفصل البصري الصارم. |
+| **أصول النماذج الأولية للواجهات** | [`docs/general-tech-references/README.md`](./docs/general-tech-references/README.md) | دليل القالب التخطيطي التجريبي المستقل (`design_test.html`) وربطه بالمراجع المعتمدة. |
 | **دليل بيئة Supabase** | [`supabase/README.md`](./supabase/README.md) | التوثيق الداخلي لمجلد الترحيلات والاختبارات الآلية SQL. |
 
 ---

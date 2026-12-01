@@ -370,9 +370,12 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       const targetRect = target.getBoundingClientRect();
       const offsetTop = targetRect.top - containerRect.top;
       if (offsetTop < 24 || targetRect.bottom > containerRect.bottom - 24) {
+        const prefersReducedMotion =
+          typeof window !== 'undefined' &&
+          window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
         container.scrollTo({
           top: Math.max(0, container.scrollTop + offsetTop - 80),
-          behavior: 'smooth',
+          behavior: prefersReducedMotion ? 'auto' : 'smooth',
         });
       }
     }, 180);
@@ -963,7 +966,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                           : `${depositTier.shortLabelAr} (${depositTier.titleAr})`}
                       </span>
                     </span>
-                    <span className="font-mono-tabular text-xs font-extrabold text-[var(--karya-primary)]">
+                    <span className="font-mono-tabular text-xs font-bold text-[var(--karya-primary)]">
                       {formatDH(car.daily_price)} / يوم
                     </span>
                   </div>
@@ -1045,7 +1048,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                       </button>
                       <span
                         id="overview-days"
-                        className="font-mono-tabular font-extrabold text-sm text-[var(--karya-primary)]"
+                        className="font-mono-tabular font-bold text-sm text-[var(--karya-primary)]"
                       >
                         {days} {days <= 10 ? 'أيام' : 'يوماً'}
                       </span>
@@ -1211,7 +1214,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-[var(--karya-text-muted)]">التسبيق المطلوب لتأكيد الحجز (10%)</span>
-                    <span className="font-mono-tabular font-extrabold text-[var(--karya-action)]">
+                    <span className="font-mono-tabular font-bold text-[var(--karya-action)]">
                       {formatDH(commissionAmount)}
                     </span>
                   </div>
@@ -1320,7 +1323,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   <span className="font-extrabold text-[var(--karya-primary)]">
                     مبلغ تأكيد الحجز (10%)
                   </span>
-                  <span className="font-mono-tabular font-extrabold text-[var(--karya-action)]">
+                  <span className="font-mono-tabular font-bold text-[var(--karya-action)]">
                     {formatDH(commissionAmount)}
                   </span>
                 </div>
@@ -1419,7 +1422,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               <div className="rounded-xl bg-[var(--karya-bg)] border border-[var(--karya-border)] p-4 space-y-3">
                 <div className="text-xs text-[var(--karya-text-muted)]">رقم الحجز</div>
                 <div className="flex items-center justify-center gap-2">
-                  <span className="font-mono-tabular text-lg font-extrabold text-[var(--karya-primary)]">
+                  <span className="font-mono-tabular text-lg font-bold text-[var(--karya-primary)]">
                     {createdBooking.booking_code}
                   </span>
                   <button

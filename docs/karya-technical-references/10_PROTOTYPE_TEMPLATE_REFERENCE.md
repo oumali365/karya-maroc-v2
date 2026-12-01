@@ -6,8 +6,8 @@
 > **الوثيقة الرسمية المعتمدة** لتوحيد الهوية البصرية، نظام التصميم، سجل المكونات، وهيكل صفحة الهبوط عبر بوابات العميل والوكالة والإدارة.
 
 <table>
-<tr><td><b>المشروع</b></td><td>Karya</td><td><b>الحالة</b></td><td><code>✅ معتمد</code></td></tr>
-<tr><td><b>الإصدار</b></td><td><code>2.0</code></td><td><b>آخر تحقق</b></td><td><code>2026-12-01</code></td></tr>
+<tr><td><b>المشروع</b></td><td>Karya</td><td><b>الحالة</b></td><td><code>✅ APPROVED WITH NOTES</code></td></tr>
+<tr><td><b>الإصدار</b></td><td><code>2.1</code></td><td><b>آخر تحقق</b></td><td><code>2026-12-01</code> (تدقيق ما بعد الصيانة)</td></tr>
 <tr><td><b>مصدر الحقيقة</b></td><td colspan="3">الكود الفعلي: <code>src/</code> · <code>index.html</code> · <code>src/index.css</code> · <code>supabase/migrations/</code></td></tr>
 <tr><td><b>المرجع البصري</b></td><td colspan="3"><code>docs/general-tech-references/design_test.html</code> — للاستلهام التخطيطي فقط (قراءة حصراً)</td></tr>
 </table>
@@ -64,8 +64,8 @@
 | وعود استرجاع آلي فوري / مدد زمنية غير مبرمجة | خارج منطق 06/07 |
 | تعديل `design_test.html` | مرجع للقراءة فقط |
 
-> [!WARNING]
-> **تنبيه توثيقي مرصود**: تعليقات `@reference` في `src/index.css` و`CustomerPortal.tsx` و`CarOfferCard.tsx` و`FaqSection.tsx` و`README.md` تشير إلى مسارات غير موجودة. المسار الصحيح الوحيد: `docs/karya-technical-references/10_PROTOTYPE_TEMPLATE_REFERENCE.md` (تُعالَج في مهمة صيانة §9.2).
+> [!NOTE]
+> **تحديث توثيقي**: تم توحيد تعليقات `@reference` في `src/index.css` و`CustomerPortal.tsx` و`CarOfferCard.tsx` و`FaqSection.tsx` و`README.md` لتشير إلى `docs/karya-technical-references/10_PROTOTYPE_TEMPLATE_REFERENCE.md` (تبقى فقط إشارة نصية قديمة إلى `Motion` في `README.md` سطر 38).
 
 ---
 
@@ -73,7 +73,7 @@
 
 | النمط | الوصف التقني | الحالة |
 |:---|:---|:---:|
-| **Glassmorphic Navbar** | `sticky top-0 z-30` + `bg-[var(--karya-surface)]/95 backdrop-blur-md` | 🟡 (بنية موجودة، ينقصها روابط الأقسام) |
+| **Glassmorphic Navbar** | `sticky top-0 z-30` + `bg-[var(--karya-surface)]/95 backdrop-blur-md` | ✅ `App.tsx` (هيدر سطح المكتب + روابط الأقسام + ورقة المساعدة) |
 | **Zero-Dependency Accordion** | CSS Grid `grid-rows-[1fr]/[0fr]` + `aria-expanded/controls` + `role="region"` | ✅ `FaqSection.tsx` |
 | **Card Hover & Lift** | `hover:-translate-y-0.5` + `group-hover:scale-[1.04]` | ✅ `CarOfferCard.tsx` |
 | **Trust Badges Row** | شارات `lucide-react` للشروط | 🟡 (سطر Hero + ورقة المساعدة) |
@@ -102,7 +102,7 @@
 | `--karya-surface` | `#FFFFFF` | البطاقات، النوافذ، الشريط العلوي |
 | `--karya-surface-muted` | `#F8FAFC` | أشرطة ثانوية (مواصفات CarOfferCard) |
 | `--karya-text` | `#243746` | النصوص الأساسية |
-| `--karya-text-muted` | `#64748B` | نصوص ثانوية وتسميات |
+| `--karya-text-muted` | `#56687A` | نصوص ثانوية وتسميات (تم رفعه في م6 لتحقيق تباين `5.14:1`–`5.74:1` WCAG AA) |
 | `--karya-border` | `#E2E8F0` | الحدود والفواصل |
 
 **الرموز الدلالية للحالات**
@@ -117,10 +117,10 @@
 
 **الخطوط**
 - **`--font-sans`**: `'Cairo', 'Plus Jakarta Sans', system-ui, ...` — أوزان `400;500;600;700;800`
-- **`--font-mono`**: `'IBM Plex Mono'` بأوزان `400;500;600` + `tabular-nums` (رموز KRY-*، الأسعار، الهواتف، PIN)
-- **خط الشعار**: `Plus Jakarta Sans` — حجم `22px`، `tracking-[-0.025em]`، `dir="ltr"`
+- **`--font-mono`**: `'IBM Plex Mono'` بأوزان `400;500;600;700` + `tabular-nums` (رموز KRY-*، الأسعار، الهواتف، PIN)
+- **خط الشعار**: `Plus Jakarta Sans` — حجم `22px`، `tracking-[-0.025em]`، `dir="ltr"`، مضبوط بوزن `font-bold` (700) في `App.tsx` و`CustomerPortal.tsx` و`Footer.tsx` بما يطابق `index.html` (`500;600;700`)
   > [!NOTE]
-  > `App.tsx` يستخدم `font-extrabold (800)` بينما `index.html` يحمّل `500;600;700` فقط → ظاهرة faux-bold. الحل في §9.4.
+  > تم تحميل الوزن `700` لـ `IBM Plex Mono` في `index.html` وتوحيد 31 عنصراً رقمياً كانت تستخدم `font-extrabold` إلى `font-bold` لمنع ظاهرة faux-bold (التفصيل في §9.4).
 
 **الهرم الطباعي**
 
@@ -219,16 +219,18 @@
 
 ### 3.13 ♿ الوصولية (A11y)
 
-| البند | الحالة |
-|:---|:---:|
-| `lang="ar" dir="rtl"` | ✅ |
-| `min-h-[44px]` للأزرار الأساسية | ✅ (أزرار ثانوية 38–42px) |
-| `aria-expanded` / `role="region"` للأكورديون | ✅ |
-| `role="dialog"` + `Escape` + إدارة التركيز | 🟡 (AdminPinModal جزئي — البواقي تفتقر `Escape`) |
-| `role="alert"` للأخطاء العاجلة فقط | 🟡 (مطبق في 3 ملفات فقط) |
+| البند | الحالة | التفصيل الموثق من الكود |
+|:---|:---:|:---|
+| `lang="ar" dir="rtl"` | ✅ | `index.html` + الحاويات الرئيسية في `src/` |
+| `min-h-[44px]` للأزرار الأساسية | ✅ | أزرار الإجراء الرئيسية `44px–50px` (أزرار ثانوية `38–42px`) |
+| `aria-expanded` / `role="region"` للأكورديون | ✅ | `FaqSection.tsx` + أزرار فتح القوائم/الوصولات |
+| `role="dialog"` + `aria-modal` + `aria-labelledby` | ✅ | مطبق في جميع النوافذ والأدراج الـ 11 عبر 6 ملفات |
+| `Escape` + Focus Trap + استعادة التركيز | ✅ | عبر الخطاف الموحّد `src/lib/useModalAccessibility.ts` في النوافذ الـ 11 |
+| حماية الإغلاق أثناء العمليات الجارية | 🟡 | `Escape` محروس بـ `canClose` في كل النوافذ العاملة؛ زر `X` في `AdminPinModal` وزر «إلغاء» في `handoverModal` بلا `disabled` |
+| `role="alert"` للأخطاء العاجلة | 🟡 | مطبق في أخطاء النماذج والنوافذ؛ شريط `errorMsg` العام في `AdminConsole` (سطر 763) بلا `role="alert"`، و`actionErr` يُعرض خارج جسم `handoverModal` |
 
 > [!NOTE]
-> التفاصيل الكاملة في جدول §9.3.
+> التحقق التفصيلي لكل نافذة على حدة موثق في جدول [§9.3](#93--تغطية-الوصولية-a11y-في-النوافذ-الفعلية) ونتائج المرحلة السادسة [§11.4](#114-الوصولية-accessibility--wcag-21-aa-والتحسينات-المنفذة).
 
 ### 3.14 🧩 فصل القواعد العامة عن مكونات البوابات
 
@@ -246,7 +248,7 @@
 
 | المكوّن | المسار | المستخدِم فيه | المسؤولية |
 |:---|:---|:---|:---|
-| `FaqSection` | `src/components/FaqSection.tsx` | `CustomerPortal` + `AgencyPortal` | أكورديون موحد — **ينقصه `id?`** |
+| `FaqSection` | `src/components/FaqSection.tsx` | `CustomerPortal` + `AgencyPortal` | أكورديون موحد يدعم `id?` اختيارياً |
 | `CarImage` | `src/components/CarImage.tsx` | `CarOfferCard` + `BookingModal` + `MyBookingsView` + `AgencyPortal` | صور + fallback |
 | `FloatingWhatsAppButton` | `src/components/FloatingWhatsAppButton.tsx` | `App.tsx` (+ Help Sheet) | زر سطح المكتب + ثوابت |
 | `AdminPinModal` | `src/components/AdminPinModal.tsx` | `App.tsx` | دخول PIN/Supabase + `Escape` |
@@ -273,7 +275,7 @@
 
 | # | القسم | الحالة | الملف |
 |:-:|:---|:---:|:---|
-| 1 | Header والتنقل | 🟡 | `App.tsx` |
+| 1 | Header والتنقل | ✅ | `App.tsx` |
 | 2 | Hero + بطاقة البحث | ✅ | `CustomerPortal.tsx` |
 | 3 | اختيار المدن + `#fleet-offers` | ✅ | `CitySelector` + `AgencyGroupList` + `CarOfferCard` |
 | 4 | `#how-it-works` (4 خطوات) | ✅ | `HowItWorksSection.tsx` |
@@ -319,8 +321,8 @@
 
 | العنصر | التصنيف | الدليل / المطلوب |
 |:---|:---:|:---|
-| الهوية البصرية | ✅ | موثقة (تباين وزن Plus Jakarta Sans) |
-| Header | 🟡 | ينقصه روابط القفز لسطح المكتب + ورقة المساعدة |
+| الهوية البصرية | ✅ | موثقة ومطابقة (`Plus Jakarta Sans = font-bold`، `IBM Plex Mono = 400..700`، `--karya-text-muted = #56687A`) |
+| Header | ✅ | مكتمل (روابط القفز لسطح المكتب `lg:` + ورقة المساعدة `#mobile-help-sheet` + الشريط السفلي) |
 | Hero + البحث | ✅ | مكتمل |
 | City + `#fleet-offers` | ✅ | متصل بـ `get_nearby_cars` |
 | `#how-it-works` | ✅ | مُنجز في المرحلة 3 |
@@ -330,7 +332,7 @@
 | Footer | ✅ | مُنجز في المرحلة 5 |
 | Stats/Testimonials | ❌ | مستبعد قصداً |
 | Scroll Reveal | 🔮 | يتطلب `IntersectionObserver` خفيف |
-| A11y النوافذ | 🟡 | 5 ملفات تحتاج توحيداً |
+| A11y النوافذ | 🟡 | وُحّدت النوافذ الـ 11 في المرحلة 6 عبر `useModalAccessibility.ts`؛ تبقى 3 ملاحظات صيانة طفيفة موثقة في §9.3 |
 | AdminConsole (بنكي/نزاعات) | 🔍 | RPCs موجودة، الواجهات ناقصة (خارج نطاق الهبوط) |
 
 ---
@@ -430,54 +432,69 @@
 | **قرار المرحلة 5** | قصر الروابط على المسارات الحقيقية + `#faq` + WhatsApp |
 | **حظر** | `href="#"` وأي زر شكلي |
 
-### 9.2 📚 توحيد `@reference` وREADME (صيانة مستقلة)
+### 9.2 📚 توحيد `@reference` وREADME (الحالة الفعلية)
 
-| الملف | السطر | المسار الخاطئ | الصحيح |
-|:---|:---:|:---|:---|
-| `src/index.css` | 2 | `docs/general-tech-references/PROTOTYPE_...` | `docs/karya-technical-references/10_...` |
-| `CustomerPortal.tsx` | 2 | 〃 | 〃 |
-| `CarOfferCard.tsx` | 2 | 〃 | 〃 |
-| `FaqSection.tsx` | 2 | 〃 | 〃 |
-| `README.md` | 18–27 | `./docs/m3allem-frontend/...` + مسارات قديمة | `./docs/karya-technical-references/...` |
-| `docs/general-tech-references/README.md` | 3 | `index.html` | `design_test.html` |
+| الملف | السطر | الحالة الحالية | المرجع المثبت |
+|:---|:---:|:---:|:---|
+| `src/index.css` | 2 | ✅ | `docs/karya-technical-references/10_PROTOTYPE_TEMPLATE_REFERENCE.md` |
+| `CustomerPortal.tsx` | 2 | ✅ | `docs/karya-technical-references/10_PROTOTYPE_TEMPLATE_REFERENCE.md` |
+| `CarOfferCard.tsx` | 2 | ✅ | `docs/karya-technical-references/10_PROTOTYPE_TEMPLATE_REFERENCE.md` |
+| `FaqSection.tsx` | 2 | ✅ | `docs/karya-technical-references/10_PROTOTYPE_TEMPLATE_REFERENCE.md` |
+| `README.md` | 18–32 | 🟡 | جدول المراجع محدث بالكامل؛ تبقى إشارة قديمة لكلمة `Motion` في سطر 38 |
+| `docs/general-tech-references/README.md` | 3–6 | ✅ | `design_test.html` + رابط `docs/karya-technical-references/00_INDEX.md` |
 
 > [!NOTE]
-> **لا تغيير منطقي** — تحديث تعليقات وتوثيق فقط.
+> **لا تغيير منطقي** — توثيق ومطابقة مسارات المراجع فقط.
 
-### 9.3 ♿ استكمال A11y في النوافذ
+### 9.3 ♿ تغطية الوصولية (A11y) في النوافذ الفعلية
 
-| النافذة | `role=dialog` | `aria-labelledby` | `Escape` | Focus Trap | `role=alert` |
-|:---|:---:|:---:|:---:|:---:|:---:|
-| `AdminPinModal` (مرجع) | ✅ | ✅ | 🟡 (بلا `!loading`) | 🟡 (فتح فقط) | ✅ |
-| `BookingModal` | ✅ | ✅ | ❌ | ❌ | ✅ |
-| `MyBookingsView` (3) | ✅ | 🟡 (1/3) | ❌ | ❌ | ❌ |
-| `AgencyPortal` (2) | ✅ | 🟡 (1/2) | ❌ | ❌ | ❌ |
-| `AdminConsole` (2) | ✅ | ❌ | ❌ | ❌ | ❌ |
-| `App.tsx` Help Sheet | ❌ | ❌ | ❌ | ❌ | — |
+> [!NOTE]
+> **الخطاف الموحّد (`src/lib/useModalAccessibility.ts`)**: يدعم عند فتح النافذة التقاط `document.activeElement` في `previousFocusRef` لاستعادة التركيز عند الإغلاق (أسطر 51–52 و116–121)، ونقل التركيز المبدئي إلى `initialFocusRef` أو أول عنصر قابل للتركيز أو الحاوية (`tabindex="-1"`) (أسطر 54–75)، وحصر التنقل `Tab` / `Shift+Tab` (أسطر 86–110)، وإغلاق `Escape` المشروط بـ `canCloseRef.current` (أسطر 78–84).
 
-**خطة الإصلاح**:
+| الملف والنافذة | `role="dialog"` | `aria-modal` | `aria-labelledby` | `Escape` | حماية الإغلاق أثناء العمليات | Focus Trap | استعادة التركيز | `role="alert"` للأخطاء العاجلة |
+|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| `App.tsx` — لوحة المساعدة (`#mobile-help-sheet`، س 507–582) | ✅ | ✅ (`true`) | ✅ (`mobile-help-sheet-title`) | ✅ (س 89–94) | — (عرضية بلا عمليات) | ✅ (`helpSheetPanelRef`) | ✅ | — (لا توجد أخطاء) |
+| `AdminPinModal.tsx` — دخول الإدارة (س 94–278) | ✅ | ✅ (`true`) | ✅ (`admin-pin-modal-title`) | ✅ (س 27–33) | 🟡 (`canClose: !loading` يحرس `Escape` س 32؛ زر `X` س 120 بلا `disabled={loading}`) | ✅ (`dialogPanelRef`) | ✅ | ✅ (س 167، 242) |
+| `BookingModal.tsx` — نافذة الحجز (س 791–1554) | ✅ | ✅ (`true`) | ✅ (`booking-modal-title`) | ✅ (س 783–789) | ✅ (`canClose: !submitting` س 788 + `if (submitting) return` س 766 + `disabled={submitting}` س 822) | ✅ (`dialogPanelRef`) | ✅ | ✅ (س 1247، 1388) |
+| `MyBookingsView.tsx` — قائمة التحقق (`checklistTarget`، س 1302–1536) | ✅ | ✅ (`true`) | ✅ (`pickup-checklist-title`) | ✅ (س 833–838) | — (حفظ محلي متزامن) | ✅ (`checklistPanelRef`) | ✅ | — (حفظ `role="status"` س 1489) |
+| `MyBookingsView.tsx` — تقييم الوكالة (`reviewTarget`، س 1539–1642) | ✅ | ✅ (`true`) | ✅ (`review-modal-title`) | ✅ (س 840–848) | ✅ (`canClose: !reviewSubmitting` س 847 + الخلفية س 1546 + `disabled` س 1566) | ✅ (`reviewPanelRef`) | ✅ | ✅ (`reviewError` س 1627) |
+| `MyBookingsView.tsx` — الإبلاغ عن مخالفة (`complaintTarget`، س 1645–1748) | ✅ | ✅ (`true`) | ✅ (`complaint-modal-title`) | ✅ (س 850–858) | ✅ (`canClose: !complaintSubmitting` س 857 + الخلفية س 1652 + `disabled` س 1673) | ✅ (`complaintPanelRef`) | ✅ | ✅ (`complaintError` س 1733) |
+| `AgencyPortal.tsx` — الدرج الجانبي (`#agency-nav-drawer`، س 624–656) | ✅ | ✅ (`true`) | ✅ (`agency-menu-title`) | ✅ (س 382–387) | — (درج تنقل فقط) | ✅ (`mobileMenuAsideRef`) | ✅ | — (لا توجد أخطاء) |
+| `AgencyPortal.tsx` — إضافة سيارة من الكتالوج (`showAddModal`، س 1892–2391) | ✅ | ✅ (`true`) | ✅ (`add-catalog-car-title`) | ✅ (س 1515–1523) | ✅ (`canClose: !saving` س 1522 + الخلفية س 1899 + `disabled` س 1931، 2365، 2380) | ✅ (`addModalFormRef`) | ✅ | ✅ (`errMsg` س 2318) |
+| `AgencyPortal.tsx` — محضر التسليم/الإرجاع (`handoverModal`، س 3033–3148) | ✅ | ✅ (`true`) | ✅ (`handover-modal-title`) | ✅ (س 2606–2616) | 🟡 (`Escape` والخلفية وزر `X` محروسة بـ `busyId`؛ زر «إلغاء» س 3126 بلا `disabled`) | ✅ (`handoverFormRef`) | ✅ | 🟡 (`actionErr` بـ `role="alert"` س 2665 خارج جسم النافذة) |
+| `AdminConsole.tsx` — معاينة الوصل (`receiptPreview`، س 1992–2084) | ✅ | ✅ (`true`) | ✅ (`receipt-preview-title`) | ✅ (س 202–207) | — (معاينة؛ التأكيد يغلق النافذة أولاً) | ✅ (`receiptDialogRef`) | ✅ | — (لا توجد أخطاء داخلية) |
+| `AdminConsole.tsx` — إضافة موديل للكتالوج (`showAddModal`، س 2410–2607) | ✅ | ✅ (`true`) | ✅ (`admin-catalog-modal-title`) | ✅ (س 2249–2260) | ✅ (`canClose: !saving` س 2259 + الخلفية س 2162 + `disabled` س 2436، 2590) | ✅ (`catalogModalRef`) | ✅ | ✅ (`errorMsg` س 2576) |
 
-1. توحيد `role="dialog"` + `aria-modal` + `aria-labelledby`
-2. `Escape` آمن مع حراسة `submitting/loading/saving/reviewSubmitting/complaintSubmitting/busyId`
-3. Focus Trap + استعادة التركيز عبر `document.activeElement`
-4. `role="alert"` للأخطاء العاجلة فقط + `role="status"` للنجاح
+**تحقق `role="alert"` خارج النوافذ + الملاحظات المتبقية**:
 
-### 9.4 🔤 وزن Plus Jakarta Sans + حزمة motion
+- **التغطية المنفذة**:
+  - `MyBookingsView.tsx`: `lookupError` (س 922) و`refundError` (س 1285) تحمل `role="alert"`، وإشعارات النجاح (س 930، 940، 950، 1489) تحمل `role="status"`.
+  - `AgencyPortal.tsx`: أخطاء المصادقة (س 1020)، الأسطول (س 1571)، الحجوزات (س 2665)، وحفظ الملف/تغيير PIN/الحذف (س 3399، 3483، 3541) تحمل `role="alert"`.
+  - `AdminConsole.tsx`: أخطاء إعادة تعيين الرمز (س 1595) وإدارة الكتالوج (س 2295، 2576) تحمل `role="alert"`.
+- **فجوات طفيفة مرصودة (صيانة لاحقة — لا تعطل الاستخدام)**:
+  1. تعطيل زر `X` في `AdminPinModal.tsx` (س 120) وزر «إلغاء» في `handoverModal` بـ `AgencyPortal.tsx` (س 3126) أثناء التحميل/الإرسال.
+  2. عرض `actionErr` داخل نافذة `handoverModal` بدلاً من الاكتفاء بشريط الصفحة الخارجي (س 2665).
+  3. إضافة `role="alert"` إلى بانر الخطأ العام في `AdminConsole.tsx` (س 763).
 
-| البند | التحقق | التوصية |
-|:---|:---|:---|
-| **الخط** | `App.tsx` = `font-extrabold (800)` / `font-black (900)` للشعار، لكن `index.html` يحمّل `500;600;700` | ضبط الشعار لـ `font-bold` أو إضافة `;800` |
-| **motion** | `package.json` `^12.23.24` + `bun.lock` — **صفر استيراد** في `src/`, `api/`, الاختبارات | حذف اختياري في صيانة + تحديث lock |
+### 9.4 🔤 أوزان الخطوط + `prefers-reduced-motion` + حزمة `motion` (منجزة ✅)
+
+| البند | النتيجة المثبتة بعد الصيانة | الحالة |
+|:---|:---|:---:|
+| **شعار `Plus Jakarta Sans`** | مضبوط على `font-bold` (700) في `App.tsx` (283–286) و`CustomerPortal.tsx` (386–390) و`Footer.tsx` (56–60) بما يطابق `index.html` | ✅ |
+| **أوزان `IBM Plex Mono`** | أُضيف الوزن `;700` في `index.html` (س 15)، ووُحِّدت 31 حالة `font-mono*` + `font-extrabold` إلى `font-bold` عبر 8 مكونات لمنع faux-bold | ✅ |
+| **الحركة المخفضة (`JS scroll`)** | تم ربط `BookingModal.tsx` (س 375) و`MyBookingsView.tsx` (س 604) بفحص `prefers-reduced-motion: reduce` إضافةً لقواعد `src/index.css` | ✅ |
+| **حزمة `motion`** | ثُبت خلو `src/` و`api/` والاختبارات وإعدادات البناء منها تماماً، وأُزيلت عبر `bun remove motion` من `package.json` و`bun.lock` | ✅ |
 
 ### 9.5 📋 جدول أولويات الصيانة
 
-| # | الملاحظة | الأولوية | المرحلة/النوع | تمنع الاعتماد؟ |
-|:-:|:---|:---:|:---|:---:|
-| 1 | روابط السياسات | إلزامي | م5 | ❌ |
-| 2 | توحيد `@reference` | تحسين | صيانة توثيقية | ❌ |
-| 3 | A11y النوافذ | تحسين | م6 + صيانة | ❌ |
-| 4أ | وزن الشعار | تحسين | صيانة تصميمية | ❌ |
-| 4ب | حزمة motion | تنظيف | صيانة اعتماديات | ❌ |
+| # | الملاحظة | الأولوية | المرحلة/النوع | الحالة | تمنع الاعتماد؟ |
+|:-:|:---|:---:|:---|:---:|:---:|
+| 1 | روابط السياسات في Footer | إلزامي | م5 | ✅ (اقتصار على المسارات الفعلية) | ❌ |
+| 2 | توحيد `@reference` | تحسين | صيانة توثيقية | ✅ (ما عدا ذكر `Motion` في `README.md:38`) | ❌ |
+| 3 | A11y النوافذ (وُحّدت في م6؛ 3 تحسينات طفيفة في §9.3) | تحسين | م6 + صيانة | 🟡 مفتوحة (غير مانعة) | ❌ |
+| 4أ | أوزان الخطوط (`Plus Jakarta Sans` + `IBM Plex Mono` 700 + `reduced-motion`) | تحسين | صيانة طباعة وحركة | ✅ منجزة | ❌ |
+| 4ب | إزالة حزمة `motion` غير المستخدمة | تنظيف | صيانة اعتماديات | ✅ منجزة (`bun remove motion`) | ❌ |
+| 5 | تحذير حجم حزمة البناء (`vite build > 500 kB`) | تحسين أداء | بناء الإنتاج | 📝 موثّق في §11.5 (تقسيم اختياري لاحقاً) | ❌ |
 
 ---
 
@@ -581,18 +598,31 @@
 - **تنظيف الطلبات الشبكية في بيئة العرض**: حراسة `fetchPlatformSettings()` (`bookingPolicy.ts`) واستعلامات `MyBookingsView.tsx` عند عدم تهيئة `VITE_SUPABASE_URL` لإزالة أخطاء الاتصال الخلفية غير المبررة (`0` أخطاء).
 
 ### 11.4 الوصولية (Accessibility — WCAG 2.1 AA) والتحسينات المنفذة
-- **خطاف موحد للنوافذ (`src/lib/useModalAccessibility.ts`)**: يدعم إغلاق `Escape` (محروساً أثناء الحفظ/الإرسال)، والتركيز المبدئي، وحصر `Tab` / `Shift+Tab` داخل النافذة، واستعادة التركيز لعنصر التشغيل عند الإغلاق.
-- **تغطية شاملة للنوافذ**: تطبيقه في `App.tsx` (`mobile-help-sheet` مع `role="dialog"` و`aria-modal` و`aria-expanded`/`aria-controls`)، `AdminPinModal.tsx` (`canClose: !loading`)، `BookingModal.tsx`، `MyBookingsView.tsx` (نوافذ قائمة التحقق، التقييم، والبلاغ)، `AgencyPortal.tsx` (القائمة الجانبية، إضافة سيارة من الكتالوج، ومحضر التسليم/الإرجاع)، و`AdminConsole.tsx` (معاينة الوصل وإضافة موديل للكتالوج).
-- **تنبيهات الأخطاء والتباين والحركة المخفضة**: توحيد `role="alert"` على رسائل الأخطاء بالبوابات، ضبط وزن الشعار `Plus Jakarta Sans` إلى `font-bold` المطابق لـ `index.html`، رفع تباين `--karya-text-muted` إلى `#56687A` (`5.30:1` على `--karya-bg` و`5.74:1` على الأسطح البيضاء)، وتوسيع قاعدة `@media (prefers-reduced-motion: reduce)` (`transitionDuration: 0s`).
+- **خطاف موحد للنوافذ (`src/lib/useModalAccessibility.ts`)**: يدعم إغلاق `Escape` (محروساً عبر `canCloseRef` أثناء العمليات الجارية)، والتركيز المبدئي، وحصر `Tab` / `Shift+Tab` داخل النافذة، واستعادة التركيز لعنصر التشغيل عند الإغلاق.
+- **تغطية شاملة للنوافذ (11 نافذة عبر 6 ملفات — مفصّلة في §9.3)**: تطبيقه في `App.tsx` (`mobile-help-sheet` مع `role="dialog"` و`aria-modal` و`aria-expanded`/`aria-controls`)، `AdminPinModal.tsx` (`canClose: !loading`)، `BookingModal.tsx` (`canClose: !submitting`)، `MyBookingsView.tsx` (نوافذ قائمة التحقق، التقييم، والبلاغ)، `AgencyPortal.tsx` (الدرج الجانبي، إضافة سيارة من الكتالوج، ومحضر التسليم/الإرجاع)، و`AdminConsole.tsx` (معاينة الوصل وإضافة موديل للكتالوج)، مع بقاء ملاحظتَي تعطيل زر `X` في `AdminPinModal` وزر «إلغاء» في `handoverModal` أثناء التحميل.
+- **تنبيهات الأخطاء والتباين والحركة المخفضة**: تطبيق `role="alert"` على أخطاء النماذج والنوافذ عبر البوابات (باستثناء شريط `errorMsg` العام في `AdminConsole.tsx` سطر 763 وعرض `actionErr` خارج جسم `handoverModal` في `AgencyPortal.tsx`)، وضبط وزن الشعار `Plus Jakarta Sans` إلى `font-bold` المطابق لـ `index.html`، ورفع تباين `--karya-text-muted` إلى `#56687A` (`5.30:1` على `--karya-bg` و`5.74:1` على الأسطح البيضاء)، وتوسيع قاعدة `@media (prefers-reduced-motion: reduce)` (`transitionDuration: 0s`).
 
-### 11.5 مصادقة السياسات والاختبارات الأساسية
-- `npm run lint` (`tsc --noEmit`): **ناجح (صفر أخطاء)**.
-- `npm test` (`vitest run`): **22/22 اختباراً ناجحاً** (`karyaPolicyAndSecurity.test.ts` — سياسة 10%/90%، سقف الضمانة 0–3000 درهم، أقدمية الرخصة سنتان+، حجب PII، ومسار الاسترجاع).
-- `npm run build` (`vite build`): **ناجح**.
-- **الاعتماد النهائي**: **APPROVED** — جميع المراحل `01–06` مكتملة ومتحقق منها عملياً وجاهزة للإنتاج.
+### 11.5 مصادقة السياسات والاختبارات الأساسية وتوثيق تحذير البناء
+- `npm run lint` (`tsc --noEmit`): **ناجح (`exit 0` — صفر أخطاء)**.
+- `npm test` (`vitest run`): **22/22 اختباراً ناجحاً** (`src/lib/__tests__/karyaPolicyAndSecurity.test.ts` — سياسة 10%/90%، سقف الضمانة 0–3000 درهم، أقدمية الرخصة سنتان+، حجب PII، ومسار الاسترجاع).
+- `npm run build` (`vite build`): **ناجح (`exit 0`، `810ms`، 1735 وحدة)**.
+- **توثيق تحذير البناء غير المعطِّل (Vite / Rolldown Chunk Size Warning)**:
+  - **نص التحذير**: `(!) Some chunks are larger than 500 kB after minification` عند إخراج حزمة العميل `dist/assets/index-CxMILRMA.js` بحجم **`1,203.87 kB`** (`gzip: 292.17 kB`) مقابل ملف الأنماط `dist/assets/index-BTzxkTEX.css` (`90.58 kB` / `gzip: 14.59 kB`).
+  - **السبب الهندسي**: حزمة الإنتاج تُبنى حالياً كملف JS رئيسي واحد للتطبيق (`App.tsx` + البوابات الأربع: `CustomerPortal`, `MyBookingsView`, `AgencyPortal`, `AdminConsole` + عميل Supabase) دون تفعيل `React.lazy` أو `build.rolldownOptions.output.codeSplitting` / `manualChunks` في `vite.config.ts`.
+  - **الأثر والمعالجة المقترحة**: التحذير **غير معطِّل** (الحجم المضغوط `292.17 kB gzip`، ولا يؤثر على صحة البناء أو النشر). يُوصى مستقبلاً في صيانة أداء اختيارية بفصل البوابات الثقيلة (`AgencyPortal` و`AdminConsole`) عبر `React.lazy` أو إعداد `codeSplitting` في `vite.config.ts`.
+
+### 11.6 تدقيق الجودة النهائي بعد الصيانة (Post-Maintenance Final QA Audit — 2026-12-01)
+- **نطاق الصيانة المنفّذ**: توثيق جداول الوصولية في §9.3 و§11.4، تحميل وزن `IBM Plex Mono 700` وتوحيد 31 عنصراً رقمياً على `font-bold`، ربط `BookingModal` و`MyBookingsView` بفحص `prefers-reduced-motion`، وإزالة حزمة `motion` غير المستخدمة عبر `bun remove motion` (`package.json` + `bun.lock`).
+- **التحقق البرمجي والشبكي المباشر**:
+  - `npm run lint` (`tsc --noEmit`): ✅ `exit 0`.
+  - `npm test` (`vitest run`): ✅ `22/22` ناجح.
+  - `npm run build` (`vite build`): ✅ `exit 0` (مع تحذير حجم الحزمة `> 500 kB` الموثّق في §11.5).
+  - استجابة مسارات الخادم المحلي (`http://127.0.0.1:3000`): `/` (`200`)، `/my-bookings` (`200`)، `/track` (`200`)، `/agency` (`200`)، `/admin-portal` (`200`).
+  - **توضيح Playwright**: جدول §11.2 أعلاه يعود لفحص المرحلة السادسة قبل الصيانة، ولم يُعَد تشغيل Playwright على المقاسات السبعة بعد الصيانة لعدم توفر حزمة `playwright` أو متصفح Chromium في بيئة التنفيذ الحالية.
+- **الاعتماد النهائي**: **APPROVED WITH NOTES** — التطبيق سليم برمجياً ووظيفياً وسياساته ثابتة وجاهز بعد الصيانة، مع تسجيل الملاحظات غير المانعة: (1) تحذير حجم الحزمة `> 500 kB`، (2) الملاحظات الثلاث الطفيفة للوصولية في §9.3، (3) إشارة `Motion` المتبقية في `README.md` سطر 38، و(4) تعذّر إعادة اختبار Playwright الحي في هذه البيئة.
 
 ---
 
-> **حالة الوثيقة**: `✅ APPROVED` — تم استكمال التحقق النهائي واعتماد المراحل 01–06 بالكامل بتاريخ `2026-12-01`.
+> **حالة الوثيقة**: `✅ APPROVED WITH NOTES` — تم استكمال المراحل 01–06 وصيانة ما بعد المرحلة السادسة وتوثيق تحذير البناء بتاريخ `2026-12-01`.
 
 </div>

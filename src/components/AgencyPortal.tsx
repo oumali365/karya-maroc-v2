@@ -613,7 +613,7 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
           >
             <Bell className="w-4 h-4" />
             {unreadNotificationsCount > 0 && (
-              <span className="absolute -top-1.5 -left-1.5 min-w-[20px] h-5 px-1 rounded-full bg-[var(--karya-action)] text-white text-[10px] font-extrabold flex items-center justify-center font-mono-tabular shadow-xs">
+              <span className="absolute -top-1.5 -left-1.5 min-w-[20px] h-5 px-1 rounded-full bg-[var(--karya-action)] text-white text-[10px] font-bold flex items-center justify-center font-mono-tabular shadow-xs">
                 {unreadNotificationsCount}
               </span>
             )}
@@ -730,7 +730,7 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
                 <div className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
                   مستحقات الوكالة عند التسليم (90%)
                 </div>
-                <div className="text-xl font-extrabold text-[var(--karya-primary)] font-mono-tabular mt-0.5">
+                <div className="text-xl font-bold text-[var(--karya-primary)] font-mono-tabular mt-0.5">
                   {formatDH(totalPayoutExpected)}
                 </div>
               </div>
@@ -743,7 +743,7 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
                   <p className="text-xs sm:text-sm font-bold text-[var(--karya-text-muted)]">
                     الحجوزات المؤكدة اليوم
                   </p>
-                  <p className="text-3xl sm:text-4xl font-extrabold text-[var(--karya-primary)] font-mono-tabular leading-none pt-1">
+                  <p className="text-3xl sm:text-4xl font-bold text-[var(--karya-primary)] font-mono-tabular leading-none pt-1">
                     {todayConfirmedCount}
                   </p>
                   <p className="text-xs font-semibold text-[var(--karya-action)] pt-1">
@@ -760,7 +760,7 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
                   <p className="text-xs sm:text-sm font-bold text-[var(--karya-text-muted)]">
                     السيارات المتاحة
                   </p>
-                  <p className="text-3xl sm:text-4xl font-extrabold text-[var(--karya-primary)] font-mono-tabular leading-none pt-1" dir="ltr">
+                  <p className="text-3xl sm:text-4xl font-bold text-[var(--karya-primary)] font-mono-tabular leading-none pt-1" dir="ltr">
                     {availableCarsCount} / {cars.length}
                   </p>
                   <p className="text-xs font-semibold text-[var(--karya-text-muted)] pt-1">
@@ -1689,7 +1689,7 @@ const AgencyFleetManager: React.FC<{
                     {activeBooking && (
                       <div className="rounded-lg bg-[var(--karya-action-soft)] border border-[var(--karya-action)]/20 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--karya-primary)] flex items-center justify-between gap-2">
                         <span>{getBookingStatusLabelAr(activeBooking.status)}</span>
-                        <span className="font-mono-tabular font-extrabold text-[var(--karya-action)]">
+                        <span className="font-mono-tabular font-bold text-[var(--karya-action)]">
                           {activeBooking.booking_code}
                         </span>
                       </div>
@@ -1709,7 +1709,7 @@ const AgencyFleetManager: React.FC<{
                           }`}
                         >
                           <span>الضمانة المالية: {tier.titleAr}</span>
-                          <span className="font-mono-tabular font-extrabold">{tier.amount} DH</span>
+                          <span className="font-mono-tabular font-bold">{tier.amount} DH</span>
                         </div>
                       );
                     })()}
@@ -1798,7 +1798,7 @@ const AgencyFleetManager: React.FC<{
                             <div className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
                               السعر اليومي
                             </div>
-                            <div className="font-mono-tabular font-extrabold text-sm text-[var(--karya-primary)]">
+                            <div className="font-mono-tabular font-bold text-sm text-[var(--karya-primary)]">
                               {formatDH(car.daily_price)} / يوم
                             </div>
                           </div>
@@ -2100,7 +2100,7 @@ const AgencyFleetManager: React.FC<{
                         placeholder="حدد سعراً آخر مناسباً لك (درهم/يوم)"
                         value={dailyPrice}
                         onChange={(e) => setDailyPrice(e.target.value)}
-                        className="w-full min-h-[46px] rounded-lg border border-[var(--karya-border)] bg-white px-3.5 py-2 text-sm sm:text-base font-mono-tabular font-extrabold text-[var(--karya-primary)] placeholder:text-xs placeholder:font-sans placeholder:font-normal placeholder:text-[var(--karya-text-muted)] focus:border-[var(--karya-action)] focus:outline-none"
+                        className="w-full min-h-[46px] rounded-lg border border-[var(--karya-border)] bg-white px-3.5 py-2 text-sm sm:text-base font-mono-tabular font-bold text-[var(--karya-primary)] placeholder:text-xs placeholder:font-sans placeholder:font-normal placeholder:text-[var(--karya-text-muted)] focus:border-[var(--karya-action)] focus:outline-none"
                       />
 
                       {modalPriceBenchmark && modalPriceBenchmark.tier !== 'insufficient_data' && (modalPriceBenchmark.agencyWarning || modalPriceBenchmark.customerLabel) && (
@@ -2157,7 +2157,7 @@ const AgencyFleetManager: React.FC<{
                                     : 'يُؤدى عند الاستلام ويُسترجع عند الإرجاع السليم'}
                                 </div>
                               </div>
-                              <span className="font-mono-tabular text-xs font-extrabold text-[var(--karya-action)] shrink-0">
+                              <span className="font-mono-tabular text-xs font-bold text-[var(--karya-action)] shrink-0">
                                 {tier.amount} DH
                               </span>
                             </button>
@@ -2282,7 +2282,7 @@ const AgencyFleetManager: React.FC<{
                           <div className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
                             مستحقات الوكالة يومياً ({agencyPayoutPct}%)
                           </div>
-                          <div className="text-base sm:text-lg font-extrabold text-[var(--karya-action)] font-mono-tabular mt-0.5">
+                          <div className="text-base sm:text-lg font-bold text-[var(--karya-action)] font-mono-tabular mt-0.5">
                             {formatDH(Math.max(0, Number(dailyPrice) || 0) * agencyPayoutRate)}
                           </div>
                         </div>
@@ -2290,7 +2290,7 @@ const AgencyFleetManager: React.FC<{
                           <div className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
                             مستحقات الوكالة لأقل حجز (3 أيام — {agencyPayoutPct}%)
                           </div>
-                          <div className="text-base sm:text-lg font-extrabold text-[var(--karya-primary)] font-mono-tabular mt-0.5">
+                          <div className="text-base sm:text-lg font-bold text-[var(--karya-primary)] font-mono-tabular mt-0.5">
                             {formatDH(Math.max(0, Number(dailyPrice) || 0) * 3 * agencyPayoutRate)}
                           </div>
                         </div>
@@ -2767,7 +2767,7 @@ const AgencyBookingsManager: React.FC<{
                       <div className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
                         مستحقات الوكالة (90%)
                       </div>
-                      <div className="text-lg font-extrabold text-[var(--karya-primary)] font-mono-tabular">
+                      <div className="text-lg font-bold text-[var(--karya-primary)] font-mono-tabular">
                         {formatDH(b.agency_payout_amount)}
                       </div>
                     </div>
@@ -2794,7 +2794,7 @@ const AgencyBookingsManager: React.FC<{
                         <a
                           href={`tel:${b.customer_phone}`}
                           dir="ltr"
-                          className="font-mono font-extrabold text-[var(--karya-action)] hover:underline"
+                          className="font-mono font-bold text-[var(--karya-action)] hover:underline"
                         >
                           {b.customer_phone}
                         </a>

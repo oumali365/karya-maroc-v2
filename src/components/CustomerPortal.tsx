@@ -1,5 +1,5 @@
 /**
- * @reference docs/general-tech-references/PROTOTYPE_TEMPLATE_REFERENCE.md
+ * @reference docs/karya-technical-references/10_PROTOTYPE_TEMPLATE_REFERENCE.md
  * مرجع القالب التجريبي: مستوحى من شريط شارات الأمان والثقة (Trust Badges Row) والبطاقات الزجاجية
  * المدمجة ضمن الهوية البصرية الرسمية لمنصة Karya.
  */

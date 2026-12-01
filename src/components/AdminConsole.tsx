@@ -636,7 +636,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs p-5">
           <div className="text-xs font-semibold text-[var(--karya-text-muted)]">عائدات المنصة المؤكدة (10%)</div>
-          <div className="font-mono-tabular font-extrabold text-2xl text-[var(--karya-action)] mt-1">
+          <div className="font-mono-tabular font-bold text-2xl text-[var(--karya-action)] mt-1">
             {formatDH(totalCommission)}
           </div>
           <div className="text-[11px] text-[var(--karya-text-muted)] mt-1 font-mono-tabular">
@@ -664,7 +664,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
           className="text-right bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] hover:border-[var(--karya-action)]/45 shadow-xs p-5 transition-colors"
         >
           <div className="text-xs font-semibold text-[var(--karya-text-muted)]">مهام تحتاج تدخلك الآن</div>
-          <div className="font-mono-tabular font-extrabold text-2xl text-[var(--karya-primary)] mt-1">
+          <div className="font-mono-tabular font-bold text-2xl text-[var(--karya-primary)] mt-1">
             {urgentActionsTotal}
           </div>
           <div className="text-[11px] text-[var(--karya-action)] font-semibold mt-1">
@@ -678,7 +678,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
           className="text-right bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] hover:border-[var(--karya-action)]/45 shadow-xs p-5 transition-colors"
         >
           <div className="text-xs font-semibold text-[var(--karya-text-muted)]">الكتالوج والوكالات الموثقة</div>
-          <div className="font-mono-tabular font-extrabold text-2xl text-[var(--karya-primary)] mt-1">
+          <div className="font-mono-tabular font-bold text-2xl text-[var(--karya-primary)] mt-1">
             {catalog.length} / {MAX_CATALOG_CARS}
           </div>
           <div className="text-[11px] text-[var(--karya-text-muted)] mt-1">
@@ -973,7 +973,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                         <div className="space-y-1.5 min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono-tabular font-extrabold text-[var(--karya-primary)]">
+                            <span className="font-mono-tabular font-bold text-[var(--karya-primary)]">
                               {b.booking_code}
                             </span>
                             <span className="text-[var(--karya-border)]">·</span>
@@ -1299,7 +1299,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                       </div>
 
                       <div className="flex items-center gap-3">
-                        <span className="font-mono-tabular font-extrabold text-base text-[var(--karya-primary)]">
+                        <span className="font-mono-tabular font-bold text-base text-[var(--karya-primary)]">
                           {formatDH(Number(p.amount))}
                         </span>
                         {p.status === 'pending' ? (
@@ -2013,7 +2013,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                   <span>·</span>
                   <span>{receiptPreview.bankCode || 'بنك غير محدد'}</span>
                   <span>·</span>
-                  <span className="font-mono-tabular font-extrabold text-[var(--karya-action)]">
+                  <span className="font-mono-tabular font-bold text-[var(--karya-action)]">
                     المبلغ المطلوب (10%): {formatDH(receiptPreview.commissionAmount)}
                   </span>
                 </div>

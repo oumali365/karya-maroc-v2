@@ -168,7 +168,7 @@ export const BankTransferCheckout: React.FC<BankTransferCheckoutProps> = ({
           <span className="font-extrabold text-[var(--karya-primary)]">
             مبلغ تأكيد الحجز (10%)
           </span>
-          <span className="font-mono-tabular text-base sm:text-lg font-extrabold text-[var(--karya-action)]">
+          <span className="font-mono-tabular text-base sm:text-lg font-bold text-[var(--karya-action)]">
             {formatDH(commissionAmount)}
           </span>
         </div>
