@@ -1,10 +1,3 @@
----
-project: Karya
-document_status: approved
-version: 2.0
-last_verified: 2026-12-01
-source_of_truth: actual_code
----
 
 <div dir="rtl">
 
