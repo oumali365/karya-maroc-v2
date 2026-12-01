@@ -1,3 +1,11 @@
+---
+project: Karya
+document_status: approved
+version: 1.0
+last_verified: 2026-12-01
+source_of_truth: actual_code
+---
+
 # مرجع واجهات البرمجة (API Reference) — Karya
 
 تعمل جميع نقاط `/api/*` عبر منطق مشترك في `src/server/` متوافق مع كل من **Vercel Serverless Functions** (`api/**/*.ts`) وخادم **Express** (`server.ts`).

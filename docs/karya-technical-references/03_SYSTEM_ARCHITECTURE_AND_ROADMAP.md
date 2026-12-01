@@ -1,4 +1,13 @@
-# البنية الهندسية الجديدة لمنصة Karya
+---
+project: Karya
+document_status: approved
+version: 1.0
+last_verified: 2026-12-01
+source_of_truth: actual_code
+---
+
+# البنية الهندسية وخارطة النظام — منصة Karya
+(System Architecture & Roadmap)
 
 توثق هذه الوثيقة المعمارية النهائية لمنصة **Karya** بعد إعادة البناء لتأمين الحجوزات، الجلسات الخادمية، التخزين الخاص، والتزامن اللحظي على **Vercel / Node.js** مع **Supabase PostgreSQL**.
 

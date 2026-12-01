@@ -1,3 +1,11 @@
+---
+project: Karya
+document_status: approved
+version: 1.0
+last_verified: 2026-12-01
+source_of_truth: actual_code
+---
+
 # مرجع قاعدة البيانات والترحيلات — Karya
 
 تعتمد المنصة على قاعدة بيانات **PostgreSQL (Supabase)** تُنشأ حصراً عبر سلسلة الترحيلات المرتبة في `supabase/migrations/` متبوعة بملف التأسيس `supabase/seed.sql`.
@@ -44,7 +52,7 @@
   * `is_admin_or_pin(...)`: يتحقق من هوية الإدارة عبر `auth.uid()` أو `service_role` أو `pin_hash`.
 * **دوال الزبون والبحث (`0004`):**
   * `get_platform_settings()`, `get_nearby_cars(...)`
-  * `create_booking(...)`: يغلق مسودات `pending_payment` المنتهية أولاً، يقفل صف السيارة عبر `FOR UPDATE OF c`، ويعالج تصادم التواريخ (`23P01`).
+  * `create_booking(...)`: يغلق مسودات `pending_payment` المنتهية أولاً، يقفل صف السيارة عبر `FOR UPDATE OF c`, ويعالج تصادم التواريخ (`23P01`).
   * `submit_payment_receipt(...)`, `cancel_pending_booking(...)`
   * `get_customer_booking_by_phone(...)`, `get_customer_bookings_by_token(...)`
   * `request_full_refund(...)`, `submit_booking_review(...)`, `submit_booking_complaint(...)` (بالمعامل الموحد `p_customer_phone`).
