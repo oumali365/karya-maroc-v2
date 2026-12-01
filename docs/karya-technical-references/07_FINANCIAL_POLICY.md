@@ -1,73 +1,177 @@
----
-project: Karya
-document_status: approved
-version: 1.0
-last_verified: 2026-12-01
-source_of_truth: actual_code
----
+# 💰 السياسة المالية والمحاسبية المعتمدة — Karya
 
-# السياسة المالية والمحاسبية المعتمدة — Karya
+> **الوثيقة الرسمية** لتعزيز موثوقية المدفوعات، الاستردادات، وحسم النزاعات — مع الالتزام الكامل ببنية الكود الصارمة (`migrations/0001..0008` · `/api/*` · `transition_booking_status` · `karyaPolicyAndSecurity.test.ts`).
 
-توثّق هذه الوثيقة السياسات المالية والمحاسبية المعتمدة لتعزيز موثوقية المدفوعات، الاستردادات، وحسم النزاعات في منصة **Karya**، مع الالتزام الكامل ببنية الكود الصارمة للنظام (`migrations/0001..0008`، طبقة الخادم `/api/*`، محرك الحالات `transition_booking_status`، واختبارات الأمان `karyaPolicyAndSecurity.test.ts`).
+<table>
+<tr><td><b>المشروع</b></td><td>Karya</td><td><b>الحالة</b></td><td><code>✅ معتمد</code></td></tr>
+<tr><td><b>الإصدار</b></td><td><code>1.0</code></td><td><b>آخر تحقق</b></td><td><code>2026-12-01</code></td></tr>
+<tr><td><b>مصدر الحقيقة</b></td><td colspan="3">الكود الفعلي: <code>migrations/0001..0008</code> · <code>/api/*</code> · <code>src/lib/__tests__/karyaPolicyAndSecurity.test.ts</code></td></tr>
+</table>
 
 ---
 
-## 1. المبدأ الحاكم الأول: «رقم الحساب المرن» بدلاً من قيد الـ RIB (24 رقماً)
+## 🧭 خريطة التنقل السريع
 
-* **إلغاء قيد 24 رقماً بالكامل:** لا تُفرض قاعدة `24 رقماً` على أي رقم حساب في الواجهة أو الخادم أو PostgreSQL، لأن قنوات التحويل والاسترداد في Karya تشمل الحسابات البنكية بمختلف صيغها، ووكالات التحويل (مثل Cash Plus)، وأرقام الهواتف.
-* **التسمية في الواجهة (UI/Copy):** استبدال مصطلح `RIB` الظاهر للمستخدم والمدير بمصطلح **«رقم الحساب»** (`BankTransferCheckout.tsx`، `MyBookingsView.tsx`، `AdminConsole.tsx`)، مع قبول أي رقم حساب غير فارغ دون قيود تنسيق صلبة.
-* **التوافق الخلفي في قاعدة البيانات (Backward Compatibility):**
-  * **لا تُعاد تسمية الأعمدة الحالية** (`platform_banks.rib`, `agencies.bank_rib`, `bookings.customer_refund_rib`, `payouts.recipient_rib`) في الهجرات `0001`–`0008`.
-  * السبب الهندسي: هذه الأسماء مرتبطة بدوال `0004`/`0005` وبقيود `REVOKE SELECT (..., bank_rib)` في `0003`/`0008` التي يتحقق منها الاختبار الآلي `src/lib/__tests__/karyaPolicyAndSecurity.test.ts` نصياً.
-  * تُترك هذه الأعمدة من نوع `TEXT` حرة الطول بعد `TRIM` فقط، وتُعامل منطقياً وواجهياً على أنها **«رقم الحساب»**.
-
----
-
-## 2. الثوابت المالية والمحاسبية التي لا غبار عليها
-
-1. **نموذج التقسيم (10% / 90%):** احتساب `commission_amount` (10%) و`agency_payout_amount` (90%) خادمياً داخل `create_booking`.
-2. **منع الحجز المزدوج:** قفل `FOR UPDATE OF c` + قيد الاستبعاد `EXCLUDE USING gist` على النطاق `[delivery_at, return_at)`.
-3. **خصوصية البيانات والتخزين:** حاوية `payment-receipts` الخاصة (`public = false`) مع Signed URLs عبر `/api/bookings/receipt-upload` و`/api/admin/receipt-url`، وحجب PII قبل `payment_verified` في `agency_get_bookings`.
-4. **نظام الإنذارات المتدرج:** مطبق بالفعل في `admin_handle_complaint` (`warning_count >= 2` تقييد، `>= 3` إيقاف تلقائي).
+| # | القسم | الغرض |
+|:-:|:------|:------|
+| [1](#1-المبدأ-الحاكم-رقم-الحساب-المرن) | المبدأ الحاكم | إلغاء قيد RIB 24 رقماً |
+| [2](#2-الثوابت-المالية-غير-القابلة-للتفاوض) | الثوابت | 10%/90% · منع الحجز المزدوج · PII · الإنذارات |
+| [3](#3-التحسينات-المعتمدة-في-الترحيل-0007) | تحسينات `0007` | 7 بنود تنفيذية |
+| [4](#4-بطاقة-المرجع-السريع) | المرجع السريع | أهم 12 معلومة |
 
 ---
 
-## 3. التحسينات المالية المعتمدة في الترحيل (`0007_financial_hardening.sql`)
+## 1. المبدأ الحاكم: «رقم الحساب المرن»
 
-### أ. منع تكرار مرجع التحويل وتنظيف الملفات اليتيمة
-* **التنفيذ المعتمد:**
-  * إضافة الأعمدة التالية إلى `bookings`:
-    * `transfer_reference TEXT` (مرجع التحويل المدخل من العميل)
-    * `sender_account_name TEXT` (اسم صاحب الحساب المرسل)
-    * `transfer_channel_type TEXT NOT NULL DEFAULT 'bank'` (`'bank' | 'payment_agency'`)
-  * إنشاء فهرس فريد جزئي يمنع إعادة استخدام نفس مرجع التحويل لنفس القناة:
-    ```sql
-    CREATE UNIQUE INDEX IF NOT EXISTS uniq_booking_bank_transfer_ref
-        ON public.bookings (platform_bank_id, UPPER(TRIM(transfer_reference)))
-        WHERE transfer_reference IS NOT NULL
-          AND TRIM(transfer_reference) <> ''
-          AND status NOT IN ('cancelled', 'rejected');
-    ```
-  * توسيع `submit_payment_receipt(...)` بإضافة معاملات اختيارية في نهاية التوقيع للحفاظ على التوافق الخلفي.
+> [!IMPORTANT]
+> **إلغاء قيد 24 رقماً بالكامل** — لا تُفرض قاعدة 24 رقماً على أي رقم حساب في الواجهة أو الخادم أو PostgreSQL. قنوات التحويل والاسترداد تشمل: الحسابات البنكية بمختلف صيغها · وكالات التحويل (Cash Plus) · أرقام الهواتف.
 
-### ب. إدارة التطبيقات البنكية وقنوات الاستقبال ورفع شعاراتها من لوحة الإدارة
-* **تجاوز قيد الأبناك المحدودة:** جدول `platform_banks` في **Karya** مفتوح **لعدد غير محدود** من الأبناك، التطبيقات البنكية، أو وكالات الأداء دون أي حد أقصى للصفوف.
-* **رفع الشعارات (`logo_url`) عبر الخادم فقط:** يُرفع الشعار من لوحة الإدارة عبر `/api/admin/action` (`upsert_platform_bank`) بصلاحية `service_role` إلى حاوية التخزين دون منح المتصفح أي صلاحية رفع مباشرة.
+### 1.1 التسمية في الواجهة (UI/Copy)
 
-### ج. رفض الوصل الإداري (`admin_reject_payment`)
-* إضافة عمود مستقل `payment_rejection_reason TEXT` في `bookings` لسبب رفض وصل الدفع.
-* إجراء `admin_reject_payment` لرفض الوصولات غير المطابقة وإرجاع الحجز من `payment_uploaded` إلى `pending_payment` مع **تجديد `expires_at = NOW() + INTERVAL '24 hours'`** وتوثيق الحدث في `audit_logs`.
+| البند | التفاصيل |
+|:---|:---|
+| **المصطلح المعتمد** | «رقم الحساب» (بدل «RIB») |
+| **الملفات المتأثرة** | `BankTransferCheckout.tsx` · `MyBookingsView.tsx` · `AdminConsole.tsx` |
+| **التحقق** | قبول أي رقم حساب غير فارغ — **دون** قيود تنسيق صلبة |
 
-### د. إلزام مرجع التحويل عند صرف الاسترجاع (`admin_mark_payout_sent`)
-* تقبّل `p_bank_transfer_reference TEXT` (مع فرض إدخاله من لوحة الإدارة عند تأكيد التحويل) وتخزينه مع `sent_at` وتوثيقه في `audit_logs`.
+### 1.2 التوافق الخلفي في قاعدة البيانات
 
-### هـ. توحيد التسوية المحاسبية وحسم النزاعات (`settle_booking_internal` و`admin_resolve_dispute`)
-* **معادلة الحفظ الملزمة** على كل حجز مُسوّى (`settled_at IS NOT NULL`):
-  $$\text{retained\_commission\_amount} + \text{refunded\_amount} = \text{commission\_amount}$$
-* تمرير **جميع** حالات الإغلاق النهائي عبر `settle_booking_internal`، وتصفير `settled_at` عند الدخول في `disputed` لحين حسم النزاع.
+> [!WARNING]
+> **لا تُعاد تسمية الأعمدة الحالية** — أسماؤها مرتبطة بدوال `0004`/`0005` وقيود `REVOKE SELECT (..., bank_rib)` في `0003`/`0008`، ويتحقق منها الاختبار الآلي **نصياً**.
 
-### و. الإغلاق التلقائي بعد الإرجاع وتجميده عند النزاع
-* تحويل الحجوزات التي بقيت في حالة `returned` أكثر من **48 ساعة** إلى `completed` عبر مهمة الجدولة، **بشرط عدم وجود حالة `disputed` أو شكوى مفتوحة**.
+| العمود | الجدول | الصيغة |
+|:---|:---|:---|
+| `rib` | `platform_banks` | `TEXT` حر الطول بعد `TRIM` فقط |
+| `bank_rib` | `agencies` | 〃 |
+| `customer_refund_rib` | `bookings` | 〃 |
+| `recipient_rib` | `payouts` | 〃 |
 
-### ز. حجب أعمدة أرقام الحسابات الخاصة بالاسترداد (`REVOKE SELECT`)
-* سحب صلاحية القراءة المباشرة من `anon` و`authenticated` على `bookings.customer_refund_rib` و`payouts.recipient_rib`.
+> **المعاملة المنطقية والواجهية**: تُعامل جميعها على أنها «رقم الحساب».
+
+---
+
+## 2. الثوابت المالية غير القابلة للتفاوض
+
+| # | الثابت | التنفيذ في الكود |
+|:-:|:---|:---|
+| 1 | **نموذج التقسيم 10% / 90%** | `commission_amount` (10%) + `agency_payout_amount` (90%) — خادمياً داخل `create_booking` |
+| 2 | **منع الحجز المزدوج** | `FOR UPDATE OF c` + `EXCLUDE USING gist` على النطاق `[delivery_at, return_at)` |
+| 3 | **خصوصية البيانات والتخزين** | حاوية `payment-receipts` خاصة (`public = false`) + Signed URLs عبر `/api/bookings/receipt-upload` و`/api/admin/receipt-url` + حجب PII قبل `payment_verified` في `agency_get_bookings` |
+| 4 | **نظام الإنذارات المتدرج** | مطبق في `admin_handle_complaint`: `warning_count >= 2` → تقييد · `>= 3` → إيقاف تلقائي |
+
+---
+
+## 3. التحسينات المعتمدة في الترحيل `0007_financial_hardening.sql`
+
+### 3.أ 🚫 منع تكرار مرجع التحويل وتنظيف الملفات اليتيمة
+
+**الأعمدة الجديدة في `bookings`**
+
+| العمود | النوع | الدور |
+|:---|:---|:---|
+| `transfer_reference` | `TEXT` | مرجع التحويل المدخل من العميل |
+| `sender_account_name` | `TEXT` | اسم صاحب الحساب المرسل |
+| `transfer_channel_type` | `TEXT NOT NULL DEFAULT 'bank'` | `'bank'` \| `'payment_agency'` |
+
+**الفهرس الفريد الجزئي** (يمنع إعادة استخدام نفس مرجع التحويل لنفس القناة):
+
+```sql
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_booking_bank_transfer_ref
+    ON public.bookings (platform_bank_id, UPPER(TRIM(transfer_reference)))
+    WHERE transfer_reference IS NOT NULL
+      AND TRIM(transfer_reference) <> ''
+      AND status NOT IN ('cancelled', 'rejected');
+```
+
+**توسيع `submit_payment_receipt(...)`**: إضافة معاملات اختيارية **في نهاية التوقيع** للحفاظ على التوافق الخلفي.
+
+---
+
+### 3.ب 🏦 إدارة التطبيقات البنكية ورفع الشعارات
+
+| البند | التفاصيل |
+|:---|:---|
+| **تجاوز قيد الأبناك المحدودة** | جدول `platform_banks` **مفتوح** لعدد غير محدود من الأبناك/التطبيقات/وكالات الأداء — **لا حد أقصى للصفوف** |
+| **رفع الشعارات (`logo_url`)** | عبر الخادم فقط — `/api/admin/action` (`upsert_platform_bank`) بصلاحية `service_role` إلى حاوية التخزين |
+| **قيد أمني** | **ممنوع** منح المتصفح أي صلاحية رفع مباشرة |
+
+---
+
+### 3.ج ↩️ رفض الوصل الإداري (`admin_reject_payment`)
+
+| البند | التفاصيل |
+|:---|:---|
+| **عمود جديد** | `payment_rejection_reason TEXT` في `bookings` — سبب الرفض |
+| **الإجراء** | `admin_reject_payment` لرفض الوصولات غير المطابقة |
+| **انتقال الحالة** | `payment_uploaded` → `pending_payment` |
+| **التجديد** | `expires_at = NOW() + INTERVAL '24 hours'` |
+| **التوثيق** | تسجيل الحدث في `audit_logs` |
+
+---
+
+### 3.د 💸 إلزام مرجع التحويل عند صرف الاسترجاع (`admin_mark_payout_sent`)
+
+| البند | التفاصيل |
+|:---|:---|
+| **المعامل الجديد** | `p_bank_transfer_reference TEXT` — **إلزامي** من لوحة الإدارة عند تأكيد التحويل |
+| **التخزين** | يُخزن مع `sent_at` |
+| **التوثيق** | في `audit_logs` |
+
+---
+
+### 3.هـ ⚖️ توحيد التسوية المحاسبية وحسم النزاعات
+
+> **المعادلة الملزمة على كل حجز مُسوّى** (`settled_at IS NOT NULL`):
+
+$$\text{retained\_commission\_amount} + \text{refunded\_amount} = \text{commission\_amount}$$
+
+| البند | التفاصيل |
+|:---|:---|
+| **الدالتان** | `settle_booking_internal` · `admin_resolve_dispute` |
+| **قاعدة الإغلاق** | **جميع** حالات الإغلاق النهائي تمر عبر `settle_booking_internal` |
+| **النزاع** | تصفير `settled_at` عند الدخول في `disputed` حتى حسم النزاع |
+
+---
+
+### 3.و ⏱️ الإغلاق التلقائي بعد الإرجاع وتجميده عند النزاع
+
+| البند | التفاصيل |
+|:---|:---|
+| **المهمة** | جدولة تلقائية |
+| **الشرط** | حجوزات في `returned` > **48 ساعة** |
+| **الانتقال** | `returned` → `completed` |
+| **الاستثناء** | **لا** تحويل عند وجود `disputed` أو شكوى مفتوحة |
+
+---
+
+### 3.ز 🔒 حجب أعمدة أرقام الحسابات الخاصة بالاسترداد
+
+```sql
+REVOKE SELECT (customer_refund_rib) ON public.bookings FROM anon, authenticated;
+REVOKE SELECT (recipient_rib)       ON public.payouts  FROM anon, authenticated;
+```
+
+> **النتيجة**: لا قراءة مباشرة من `anon` أو `authenticated` — الوصول حصراً عبر الخادم.
+
+---
+
+## 4. بطاقة المرجع السريع
+
+| السؤال | الجواب |
+|:---|:---|
+| **هل قيد 24 رقماً مفعّل؟** | ❌ **ملغى بالكامل** — «رقم الحساب» حر الطول |
+| **هل تُعاد تسمية أعمدة `*_rib`؟** | ❌ **لا** — مرتبطة بدوال `0004`/`0005` و`REVOKE` في `0003`/`0008` |
+| **نسبة العمولة / المستحقات؟** | 10% / 90% — محسوبة خادمياً في `create_booking` |
+| **منع الحجز المزدوج؟** | `FOR UPDATE OF c` + `EXCLUDE USING gist` على `[delivery_at, return_at)` |
+| **حاوية الوصولات؟** | `payment-receipts` خاصة (`public = false`) + Signed URLs |
+| **متى تُحجب PII؟** | قبل `payment_verified` في `agency_get_bookings` |
+| **عتبة التقييد / الإيقاف؟** | `warning_count >= 2` / `>= 3` |
+| **الترحيل المعني بالتحسينات؟** | `0007_financial_hardening.sql` |
+| **ما منع تكرار مرجع التحويل؟** | فهرس فريد جزئي `uniq_booking_bank_transfer_ref` |
+| **كم عدد الأبناك المسموح؟** | **غير محدود** في `platform_banks` |
+| **المعادلة المحاسبية الملزمة؟** | `retained_commission + refunded = commission` |
+| **متى يُغلق `returned` تلقائياً؟** | بعد **48 ساعة** — ما لم يكن `disputed` أو شكوى مفتوحة |
+
+---
+
+> **حالة الوثيقة**: `✅ APPROVED` — `v1.0` · `2026-12-01` · مصدر الحقيقة: الكود الفعلي.
