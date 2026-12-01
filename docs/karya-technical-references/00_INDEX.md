@@ -29,6 +29,7 @@ source_of_truth: actual_code
 | **09** | `09_VERSION_COMPARISON.md` | مقارنة النسخ وتطور النظام | معتمدة (Approved) | مقارنة النسخة الحالية بالهندسة السابقة وتوثيق التطورات. |
 | **10** | `10_PROTOTYPE_TEMPLATE_REFERENCE.md` | مرجع النماذج الأولية | معتمدة (Approved) | مرجع واجهات النماذج الأولية والتصميم العام. |
 | **11** | `11_SEARCH_REFERENCE.md` | مرجع البحث وتصفية العروض | معتمدة (Approved) | خوارزميات البحث المكاني، تصفية المدن، واختيار السيارات. |
+| **13** | `13_FUTURE_IMPLEMENTATION_ROADMAP.md` | خارطة التنفيذ المستقبلية (`WhatsApp OTP`) | مسودة — خطة مستقبلية (Draft) | تصور هندسي مستقبلي غير منفذ لنظام `AgencyVerificationService` (التحقق من هاتف الوكالة واستعادة PIN عبر WhatsApp OTP). |
 
 ---
 
