@@ -35,7 +35,7 @@
 
 ## 🛠️ حزمة التقنيات (Tech Stack)
 
-* **الواجهة الأمامية:** React 19، Vite 6، TypeScript 5، Tailwind CSS v4، Lucide Icons، Motion.
+* **الواجهة الأمامية:** React 19، Vite 8، TypeScript 7، Tailwind CSS v4، Lucide Icons.
 * **طبقة الخادم وServerless:** Express (محلياً وفي Node.js)، وظائف Vercel Serverless (`/api/**/*.ts`)، تشفير HMAC-SHA256 لجلسات الكوكيز `HttpOnly`.
 * **قاعدة البيانات والتخزين:** PostgreSQL (Supabase)، إضافات `pgcrypto` و`btree_gist`، أمان على مستوى الصفوف (RLS)، وسلات تخزين خاصة مشفرة.
 * **الجودة والاختبارات:** Vitest (22 اختبار أمان وسياسات أعمال)، فحص الأنواع الصارم (`tsc --noEmit`).

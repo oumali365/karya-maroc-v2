@@ -2661,7 +2661,7 @@ const AgencyBookingsManager: React.FC<{
         </div>
       )}
 
-      {actionErr && (
+      {!handoverModal && actionErr && (
         <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs sm:text-sm text-red-700">
           {actionErr}
         </div>
@@ -3120,11 +3120,18 @@ const AgencyBookingsManager: React.FC<{
               </div>
             </div>
 
+            {actionErr && (
+              <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700">
+                {actionErr}
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--karya-border)]">
               <button
                 type="button"
+                disabled={busyId === handoverModal.booking.id}
                 onClick={() => setHandoverModal(null)}
-                className="min-h-[40px] rounded-lg border border-[var(--karya-border)] px-4 py-2 text-xs font-bold text-[var(--karya-text-muted)]"
+                className="min-h-[40px] rounded-lg border border-[var(--karya-border)] px-4 py-2 text-xs font-bold text-[var(--karya-text-muted)] disabled:opacity-50"
               >
                 إلغاء
               </button>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Loader2,
   Home,
@@ -15,8 +15,12 @@ import { verifyAdminAccess } from './lib/adminAuth';
 import { useModalAccessibility } from './lib/useModalAccessibility';
 import { CustomerPortal } from './components/CustomerPortal';
 import { MyBookingsView } from './components/MyBookingsView';
-import { AgencyPortal } from './components/AgencyPortal';
-import { AdminConsole } from './components/AdminConsole';
+const AgencyPortal = lazy(() =>
+  import('./components/AgencyPortal').then((mod) => ({ default: mod.AgencyPortal })),
+);
+const AdminConsole = lazy(() =>
+  import('./components/AdminConsole').then((mod) => ({ default: mod.AdminConsole })),
+);
 import { AdminPinModal } from './components/AdminPinModal';
 import { Footer } from './components/Footer';
 import {
@@ -70,6 +74,24 @@ function routeToPath(route: AppRoute): string {
     default:
       return '/';
   }
+}
+
+function PortalLoadingFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      dir="rtl"
+      className="min-h-[60vh] flex flex-col items-center justify-center gap-3 px-4 py-12 bg-[var(--karya-bg)] text-[var(--karya-text)]"
+    >
+      <div className="flex items-center justify-center w-12 h-12 rounded-xl bg-[var(--karya-surface)] border border-[var(--karya-border)] shadow-xs">
+        <Loader2 className="w-6 h-6 animate-spin text-[var(--karya-action)]" aria-hidden="true" />
+      </div>
+      <p className="text-sm font-semibold text-[var(--karya-text-muted)]">
+        جاري تحميل البوابة...
+      </p>
+    </div>
+  );
 }
 
 export function App() {
@@ -380,7 +402,11 @@ export function App() {
           />
         )}
 
-        {route === 'agency' && <AgencyPortal onGoToCustomer={() => navigate('discover')} />}
+        {route === 'agency' && (
+          <Suspense fallback={<PortalLoadingFallback />}>
+            <AgencyPortal onGoToCustomer={() => navigate('discover')} />
+          </Suspense>
+        )}
 
         {route === 'admin' && !adminChecked && (
           <div className="min-h-[60vh] flex items-center justify-center">
@@ -389,10 +415,12 @@ export function App() {
         )}
 
         {route === 'admin' && adminChecked && isAdmin && (
-          <AdminConsole
-            onUnauthorized={() => navigate('discover', true)}
-            onLogout={handleAdminLogout}
-          />
+          <Suspense fallback={<PortalLoadingFallback />}>
+            <AdminConsole
+              onUnauthorized={() => navigate('discover', true)}
+              onLogout={handleAdminLogout}
+            />
+          </Suspense>
         )}
       </main>
 

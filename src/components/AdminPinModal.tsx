@@ -117,9 +117,10 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({ onClose, onSuccess
           </div>
           <button
             type="button"
+            disabled={loading}
             onClick={onClose}
             aria-label="إغلاق"
-            className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)] hover:bg-[var(--karya-bg)] transition-colors"
+            className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)] hover:bg-[var(--karya-bg)] disabled:opacity-50 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
