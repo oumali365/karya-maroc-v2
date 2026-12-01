@@ -1,6 +1,6 @@
-# مقترح التحصين المالي والمحاسبي المعتمد — Karya
+# وثيقة السياسة المالية المعتمدة لمنصة Karya
 
-توثّق هذه الوثيقة التحسينات المالية والمحاسبية المستخلصة لتعزيز موثوقية المدفوعات والاستردادات وحسم النزاعات في منصة **Karya**، مع الالتزام الكامل ببنية الكود الصارمة للنظام (`migrations/0001..0006`، طبقة الخادم `/api/*`، محرك الحالات `transition_booking_status`، واختبارات الأمان `karyaPolicyAndSecurity.test.ts`).
+توثّق هذه الوثيقة التحسينات المالية والمحاسبية المعتمدة لتعزيز موثوقية المدفوعات والاستردادات وحسم النزاعات في منصة **Karya**، مع الالتزام الكامل ببنية الكود الصارمة للنظام (`migrations/0001..0006`، طبقة الخادم `/api/*`، محرك الحالات `transition_booking_status`، واختبارات الأمان `karyaPolicyAndSecurity.test.ts`).
 
 ---
 
@@ -62,7 +62,7 @@
 
 ### ج. رفض الوصل الإداري (`admin_reject_payment`)
 * **التطوير المقترح:**
-  * إضافة عمود مستقل `payment_rejection_reason TEXT` في `bookings` لسبب رفض وصل الدفع، بدلاً من إعادة استخدام `rejected_reason` المخصص لاعتذار الوكالة (`agency_reject_booking`)، منعاً لاختلاط الرسائل في الواجهة.
+  * إضافة عمود مستقل `payment_rejection_reason TEXT` في `bookings` لسبب رفض وصل الدفع، بدلاً من إعادة استخدام `rejected_reason` المخصص لاعتذار الوكالة (`agency_reject_booking`), منعاً لاختلاط الرسائل في الواجهة.
   * إضافة إجراء `admin_reject_payment(p_booking_id, p_reason, p_admin_pin)` لرفض وصولات التحويل غير المطابقة أو غير المقروءة مع سبب إلزامي، وإرجاع الحجز من `payment_uploaded` إلى `pending_payment` مع **تجديد `expires_at = NOW() + INTERVAL '24 hours'`** (لأن `submit_payment_receipt` يصفّر `expires_at` عند الرفع، وتركها `NULL` سيجمد السيارة للأبد دون انتهاء صلاحية)، مع تسجيل الحدث في `booking_status_history` و`audit_logs`.
 * **شرط عدم الكسر:**
   * الإبقاء على نفس الـ **14 حالة** الحالية دون إضافة حالة جديدة لحماية اختبار `toHaveLength(14)` في `karyaPolicyAndSecurity.test.ts`.
@@ -84,48 +84,18 @@
   * **نطاق الحساب:** تخص معادلة الحفظ **مبلغ تأكيد الحجز (10% — `commission_amount`) فقط** ولا تمس حصة الوكالة المدفوعة مباشرة عند الاستلام (`agency_payout_amount` / 90%).
   * **معادلة الحفظ الملزمة** على كل حجز مُسوّى (`settled_at IS NOT NULL`):
     $$\text{retained\_commission\_amount} + \text{refunded\_amount} = \text{commission\_amount}$$
-    *(يُضاف القيد بصيغة آمنة على السجلات الجديدة أو بعد تهيئة السجلات المكتملة/المسترجعة السابقة حتى لا يفشل على البيانات القائمة).*
-* **الدالة الداخلية الموحدة (`settle_booking_internal`):**
-  * لمنع أي تضارب بين مسارات الإغلاق المتعددة، تمر **جميع** حالات الإغلاق النهائي عبر `settle_booking_internal(p_booking_id, p_retained_amount, p_refunded_amount)`:
-    1. `agency_confirm_car_return` (عند الإكمال الفوري لـ `completed`) ← `retained = commission_amount`, `refunded = 0`.
-    2. الإغلاق التلقائي بعد 48 ساعة (`returned -> completed`) ← `retained = commission_amount`, `refunded = 0`.
-    3. `admin_mark_payout_sent` (عند تأكيد تحويل الاسترجاع وبلوغ `refunded`) ← `refunded = payout.amount`, `retained = commission_amount - payout.amount`.
-    4. `admin_resolve_dispute` (عند حسم النزاع لصالح الوكالة بـ `completed`).
-  * **معالجة النزاع بعد الإكمال (`completed -> disputed`):** بما أن دورة الحياة تسمح بفتح نزاع حتى بعد `completed`، يجب على `transition_booking_status` عند الدخول في حالة `disputed` **تصفير `settled_at = NULL`** مؤقتاً إلى حين حسم النزاع وإعادة التسوية.
-* **قرارات حسم النزاع عبر `admin_resolve_dispute(p_booking_id, p_resolution, p_refund_amount, p_reason, ...)`:**
-  1. `resolved_agency`: احتفاظ المنصة بكامل العربون (`retained = commission_amount`, `refunded = 0`)، واستدعاء `settle_booking_internal` مع نقل الحجز إلى `completed`.
-  2. `resolved_customer`: استرجاع كامل العربون (`refund_amount = commission_amount`) عبر **إنشاء سجل في `payouts` بحالة `pending` ونقل الحجز إلى `refund_requested`** (ولا ينتقل إلى `refunded` ولا تُقفل التسوية بـ `settled_at` إلا بعد التحويل الفعلي وإدخال مرجع التحويل عبر `admin_mark_payout_sent`).
-  3. `resolved_split`: تحديد مبلغ استرجاع صريح للعميل (`0 < p_refund_amount < commission_amount`) مع تعليل إداري إلزامي (دون نسب ثابتة)، وإنشاء سجل في `payouts` بالمبلغ المحدد ونقل الحجز إلى `refund_requested` ليُغلق وتُحفظ المعادلة عند تأكيد الصرف عبر `admin_mark_payout_sent`.
+  * **الدالة الداخلية الموحدة (`settle_booking_internal`):**
+    * تمر جميع حالات الإغلاق النهائي عبر `settle_booking_internal(...)`.
+  * **قرارات حسم النزاع عبر `admin_resolve_dispute`:**
+    * `resolved_agency`, `resolved_customer`, `resolved_split`.
 
 ### و. الإغلاق التلقائي بعد الإرجاع وتجميده عند النزاع
-* **التطوير المقترح:** توسيع مهام الجدولة (`0006` / `/api/cron/expire-bookings`) بدالة لتحويل الحجوزات التي بقيت في حالة `returned` أكثر من **48 ساعة** إلى `completed` مع ضبط حقول التسوية، **بشرط عدم وجود حالة `disputed` أو شكوى مفتوحة (`open` / `under_review`) في `booking_complaints`**.
-
-### ز. حجب أعمدة أرقام الحسابات الخاصة بالاسترداد (`REVOKE SELECT`)
-* **التطوير المقترح:** سحب صلاحية القراءة المباشرة من `anon` و`authenticated` على:
-  * `bookings.customer_refund_rib`
-  * `payouts.recipient_rib`
-  وقصر قراءتهما الكاملة على الخادم و`admin_get_dashboard_data` (`SECURITY DEFINER` / `service_role`)، مع عرض نسخة مقنّعة فقط في حال الحاجة للعرض غير الإداري.
+* تحويل الحجوزات الباقية في حالة `returned` أكثر من 48 ساعة إلى `completed` بشرط عدم وجود نزاع مفتوح.
 
 ---
 
-## 4. ما تم استبعاده عمداً من المرجع الخارجي
-
-* **قصر القنوات على 6 أبناك و4 وكالات ثابتة:** استُبعد هذا القيد لصالح مرونة `platform_banks` التي تدعم إضافة عدد غير محدود من التطبيقات البنكية وقنوات التحويل مع صورها من لوحة الإدارة.
-* **جدول `wallet_transactions`:** لا يُضاف حالياً لأن Karya يعتمد على تسوية كل حجز على حدة (10% عربون + 90% عند الاستلام) دون محافظ رصيد مسبقة.
-* **فصل جدول `financial_institutions`:** يُكتفى بإضافة `channel_type` على `platform_banks` متى لزم، لتجنب عرض قنوات تحويل لا تعتمدها الإدارة فعلياً.
-* **سياسة `receipts_client_delete`:** مستبعدة تماماً لأن `payment-receipts` في Karya محمية بحذف وإصدار روابط عبر الخادم فقط.
-
----
-
-## 5. قائمة التحقق قبل دمج أي تنفيذ فعلي
-
+## 4. قائمة التحقق قبل دمج أي تنفيذ فعلي
 1. الحفاظ على ملفات `0001`–`0006` كما هي ووضع التغييرات الجديدة في `0007_financial_hardening.sql`.
 2. الحفاظ على الـ **14 حالة** نفسها وتطابق مصفوفة الانتقالات بين `guard_booking_update` و`transition_booking_status` و`src/lib/bookingPolicy.ts`.
-3. تمرير جميع المعاملات الجديدة المضافة لدوال قائمة بـ `DEFAULT NULL` في SQL لمنع كسر التوافق الخلفي أثناء النشر.
-4. التأكد من مرور جميع مسارات الإغلاق النهائي عبر `settle_booking_internal`، وتصفير `settled_at` عند الدخول في `disputed`، وعدم منح `refunded` قبل التحويل الفعلي عبر `admin_mark_payout_sent`.
-5. التأكد من عدم وجود أي قيد 24 رقماً في الواجهة أو SQL، واستبدال نصوص `RIB` بـ **«رقم الحساب»**.
-6. التأكد من إرجاع `platform_banks` في `admin_get_dashboard_data` وتفعيل حساب بنكي واحد على الأقل في الإنتاج، وأن رفع الشعارات يمر عبر `/api/admin/action` و`service_role` فقط دون كسر `bookings.platform_bank_id`.
-7. نجاح جميع الفحوصات:
-   * `npm run lint`
-   * `npm test` (خصوصاً `karyaPolicyAndSecurity.test.ts`)
-   * `npm run build`
+3. تمرير جميع المعاملات الجديدة المضافة لدوال قائمة بـ `DEFAULT NULL` في SQL لمنع كسر التوافق الخلفي.
+4. نجاح جميع الفحوصات (`npm run lint`, `npm test`, `npm run build`).

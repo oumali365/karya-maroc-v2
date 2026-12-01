@@ -1,5 +1,5 @@
 /**
- * @reference docs/m3allem-frontend/PROTOTYPE_TEMPLATE_REFERENCE.md
+ * @reference docs/general-tech-references/PROTOTYPE_TEMPLATE_REFERENCE.md
  * مرجع القالب التجريبي: مستوحى من تفاعلات التحويم والرفع اللطيف للبطاقات (Card Hover & Lift Effects)
  * وشارات الثقة مع الحفاظ الصارم على هوية وألوان Karya الأطلسية والنيلي.
  */
