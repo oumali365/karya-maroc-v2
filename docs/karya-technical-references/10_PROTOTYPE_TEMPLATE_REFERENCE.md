@@ -187,8 +187,8 @@ source_of_truth: actual_code
   * `lang="ar" dir="rtl"` على وسم `<html>`: **موجود ومتحقق** (`index.html`).
   * ارتفاع أهداف اللمس (`min-h-[44px]` للأزرار الأساسية): **موجود ومتحقق** في أغلب الأزرار الرئيسية (مع وجود أزرار ثانوية بارتفاع `min-h-[38px]` إلى `min-h-[42px]` في الإدارة/الوكالة).
   * `aria-expanded` و`aria-controls` و`role="region"` للأكورديون والمجموعات: **موجود ومتحقق** (`FaqSection.tsx`, `AgencyGroupList.tsx`).
-  * `role="dialog" aria-modal="true"` و`Escape`: **موجود جزئياً** — `AdminPinModal.tsx` يطبّق `role="dialog" aria-modal="true"` والإغلاق بزر `Escape`، و`BookingModal.tsx` و`MyBookingsView.tsx` و`AgencyPortal.tsx` و`AdminConsole.tsx` تطبق `role="dialog" aria-modal="true"` **دون** مستمع `Escape`؛ بينما نافذة المساعدة السفلية (`Mobile Help Bottom Sheet`) في `App.tsx` تفتقر حالياً إلى `role="dialog" aria-modal="true"` ومستمع `Escape`.
-  * `role="alert"` لرسائل الخطأ: **موجود جزئياً** (مطبق في `AdminPinModal`, `BankTransferCheckout`, `BookingModal` وغير مطبق بشكل موحد في صناديق أخطاء `AgencyPortal` و`MyBookingsView`).
+  * `role="dialog" aria-modal="true"` و`Escape` وإدارة التركيز: **موجود جزئياً** — `AdminPinModal.tsx` يطبّق `role="dialog" aria-modal="true"` و`aria-labelledby` وإغلاق `Escape` (مع حصر ناقص للتركيز وعدم إرجاعه عند الإغلاق، ودون تعطيل `Escape` أثناء `loading`)؛ وتطبّق نوافذ `BookingModal.tsx` و`MyBookingsView.tsx` و`AgencyPortal.tsx` و`AdminConsole.tsx` سمات `role="dialog" aria-modal="true"` **دون** مستمع `Escape` أو حصر/استعادة التركيز (تفاصيل الفحص الكامل في القسم `9.3`)؛ بينما `Mobile Help Bottom Sheet` في `App.tsx` يفتقر لـ `role="dialog" aria-modal="true"` ومستمع `Escape`.
+  * `role="alert"` لرسائل الخطأ: **موجود جزئياً** (مطبق في `AdminPinModal`, `BankTransferCheckout`, `BookingModal` وغير مطبق على أخطاء `AgencyPortal`, `MyBookingsView`, `AdminConsole`؛ مع الالتزام بعدم وضعه على الرسائل العادية أو رسائل النجاح غير العاجلة).
 
 ### 3.14 الفصل بين القواعد العامة والمكونات الخاصة بكل بوابة
 
@@ -410,7 +410,68 @@ source_of_truth: actual_code
 
 ## 9. نقاط متبقية وملاحظات تحقق للمراجعة المسبقة قبل التنفيذ
 
-1. **روابط السياسات في `Footer`:** قبل تضمين روابط «سياسة الخصوصية» أو «الشروط والأحكام» في المرحلة 5، يجب إما اعتماد نصوص رسمية وإظهارها في نوافذ/صفحات حقيقية، أو الاكتفاء مؤقتاً بقائمة قواعد الحجز والأسئلة الشائعة حتى لا يتضمن الفوتر أي رابط فارغ.
-2. **توحيد تعليقات `@reference` وملف `README.md`:** تحتوي ملفات في `src/` (`index.css`, `CustomerPortal.tsx`, `CarOfferCard.tsx`, `FaqSection.tsx`) و`README.md` و`docs/general-tech-references/README.md` على إشارات قديمة لمسارات وثائق غير موجودة؛ يُوصى بتحديثها في دورة الصيانة البرمجية القادمة دون المساس حالياً بالمنطق التشغيلي.
-3. **استكمال الوصولية (`Escape` و`role="alert"`) في النوافذ القائمة:** `BookingModal.tsx` ونوافذ `MyBookingsView.tsx` و`AgencyPortal.tsx` و`AdminConsole.tsx` تستخدم `role="dialog" aria-modal="true"` دون مستمع `Escape` (على خلاف `AdminPinModal.tsx`)؛ يُنصح بتوحيد معالج `Escape` فيها أثناء الصيانة البرمجية اللاحقة.
-4. **وزن خط الشعار (`Plus Jakarta Sans`) وحزمة `motion`:** يوصى بمواءمة وزن خط الشعار في `index.html` أو `App.tsx`، وإزالة الحزمة غير المستخدمة `motion` من `package.json` في مرحلة التنظيف الاعتمادية لأن النظام يعتمد حصراً على CSS و`IntersectionObserver` الأصلي.
+يفصل هذا القسم بوضوح بين **(أ) الوضع الحالي المثبت في الكود**، و**(ب) الملاحظات التي تحتاج إلى صيانة مستقلة**، و**(ج) بوابات التطوير المستقبلي المستهدف**.
+
+> **حالة الاعتماد:** استوفت الوثيقة شروط الاعتماد المرجعي (`document_status: approved`) لأن البنود الأربعة أدناه إما بوابات قبول خاصة بمرحلة تنفيذ مستقبلية (المرحلة 5) أو مهام صيانة وتنظيف مستقلة لا تمس صحة قواعد نظام التصميم أو هيكل صفحة الهبوط المعتمد.
+
+### 9.1 روابط السياسات في `Footer` (بوابة قبول إلزامية للمرحلة 5)
+
+* **الوضع الحالي المثبت:** المسارات الفعليّة الوحيدة المعرّفة في `src/App.tsx` هي `/` (`discover`)، `/my-bookings` و`/track` (`bookings`)، `/agency` (`agency`)، و`/admin-portal` (`admin`). لا توجد أي صفحات أو مسارات أو نوافذ منبثقة عامة لـ **«سياسة الخصوصية»** أو **«الشروط والأحكام»** ومحتوياتها القانونية المعتمدة في `src/` (بينما يوجد فقط إقرار شروط التسجيل الخاص بالوكالة داخل نموذج التسجيل في `AgencyPortal.tsx`، وسطر ملخص لقواعد الكراء داخل `Mobile Help Bottom Sheet`).
+* **ضابط التطوير المستقبلي المستهدف (نقطة قبول إلزامية قبل تنفيذ المرحلة 5):**
+  1. التحقق من وجود صفحات أو نوافذ فعلية لسياسة الخصوصية والشروط والأحكام، والتحقق من اعتماد محتواها القانوني رسمياً.
+  2. في حال عدم وجود صفحات ونصوص معتمدة وقت تنفيذ المرحلة 5، يُمنع وضع روابط سياسات شكلية ويُكتفى حصراً بروابط قواعد الحجز والأهلية والأسئلة الشائعة (`#faq`) والمسارات المتاحة فعلياً (`/`, `/my-bookings`, `/agency`) وقناة `CONFIGURED_WHATSAPP`.
+  3. **حظر صارم:** يُمنع استخدام `href="#"` أو أزرار شكلية غير فعالة؛ وكل رابط في التذييل يجب أن يؤدي إلى وجهة حقيقية عاملة.
+
+### 9.2 توحيد تعليقات `@reference` وملفات التوثيق (`README.md`) — مهمة صيانة توثيقية مستقلة
+
+* **الوضع الحالي المثبت (نتيجة الفحص المباشر للملفات الستة):**
+  1. `src/index.css` (سطر 2): يشير إلى `docs/general-tech-references/PROTOTYPE_TEMPLATE_REFERENCE.md` — **مسار غير موجود** (المجلد يحتوي فقط على `README.md` و`design_test.html`). **المسار الصحيح:** `docs/karya-technical-references/10_PROTOTYPE_TEMPLATE_REFERENCE.md`.
+  2. `src/components/CustomerPortal.tsx` (سطر 2): يشير إلى `docs/general-tech-references/PROTOTYPE_TEMPLATE_REFERENCE.md` — **مسار غير موجود**. **المسار الصحيح:** `docs/karya-technical-references/10_PROTOTYPE_TEMPLATE_REFERENCE.md`.
+  3. `src/components/CarOfferCard.tsx` (سطر 2): يشير إلى `docs/general-tech-references/PROTOTYPE_TEMPLATE_REFERENCE.md` — **مسار غير موجود**. **المسار الصحيح:** `docs/karya-technical-references/10_PROTOTYPE_TEMPLATE_REFERENCE.md`.
+  4. `src/components/FaqSection.tsx` (سطر 2): يشير إلى `docs/general-tech-references/PROTOTYPE_TEMPLATE_REFERENCE.md` — **مسار غير موجود**. **المسار الصحيح:** `docs/karya-technical-references/10_PROTOTYPE_TEMPLATE_REFERENCE.md`.
+  5. `README.md` (الأسطر 18–27): السطر 27 يشير إلى `./docs/m3allem-frontend/PROTOTYPE_TEMPLATE_REFERENCE.md` — **مسار غير موجود** (**المسار الصحيح:** `./docs/karya-technical-references/10_PROTOTYPE_TEMPLATE_REFERENCE.md`). كما تشير الأسطر 18–25 إلى مسارات قديمة مباشرة تحت `./docs/*.md` (مثل `./docs/TECHNICAL_REFERENCE.md` و`./docs/ARCHITECTURE.md`) بينما الملفات المعتمدة انتقلت إلى `./docs/karya-technical-references/` (`02_TECHNICAL_REFERENCE.md`، `03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md`، إلخ، مع بقاء `./docs/AGENCY_OUTREACH_PLAN.md` و`./supabase/README.md` صحيحين).
+  6. `docs/general-tech-references/README.md` (سطر 3): يذكر اسم الملف التجريبي `index.html`، بينما الملف الفعلي الموجود في نفس المجلد هو `design_test.html` (والرابط إلى `../karya-technical-references/00_INDEX.md` في سطر 6 صحيح).
+* **ملاحظات الصيانة المطلوبة (مستقلة ولا تمنع اعتماد هذه الوثيقة):**
+  * تحديث المسارات القديمة في التعليقات وملفي `README.md` إلى المسارات المعتمدة، مع الإبقاء على الأوصاف والتنبيهات الهندسية المفيدة (مثل ملاحظات الفصل البصري في `src/index.css`) وعدم تغيير أي منطق تشغيلي أو تنسيق وظيفي للمكونات.
+
+### 9.3 استكمال الوصولية (Accessibility — A11y) في النوافذ المنبثقة
+
+* **الوضع الحالي المثبت (بالمقارنة مع `AdminPinModal.tsx` كمرجع):**
+
+| النافذة / المكوّن | `role="dialog"` و`aria-modal` | `aria-labelledby` | الإغلاق بزر `Escape` | إدارة التركيز (الفتح / الحصر / الاستعادة) | `role="alert"` للأخطاء |
+|---|---|---|---|---|---|
+| `AdminPinModal.tsx` *(المرجع)* | **موجود ومتحقق** | **موجود ومتحقق** (`admin-pin-modal-title`) | **موجود جزئياً** *(يستمع لـ `Escape` دون حارس `!loading` أثناء الإرسال)* | **موجود جزئياً** *(يركز على حقل PIN عند الفتح فقط؛ لا يركز في وضع `supabase`، ولا يحصر `Tab`، ولا يعيد التركيز للعنصر الفاتح عند الإغلاق)* | **موجود ومتحقق** (`role="alert"` في وضعي PIN وSupabase) |
+| `BookingModal.tsx` | **موجود ومتحقق** | **موجود ومتحقق** (`booking-modal-title`) | **غير موجود** *(زر الإغلاق محمي بـ `disabled={submitting}` فقط)* | **غير موجود** *(لا نقل تلقائي للتركيز، لا حصر `Focus Trap`، لا استعادة تركيز عند الإغلاق)* | **موجود ومتحقق** (على أخطاء الخطوات؛ مع وجود `fileError` داخل `BankTransferCheckout`) |
+| `MyBookingsView.tsx` *(3 نوافذ: `checklistTarget`, `reviewTarget`, `complaintTarget`)* | **موجود ومتحقق** | **موجود جزئياً** *(`pickup-checklist-title` فقط؛ نافذتا التقييم والبلاغ دون `aria-labelledby`)* | **غير موجود** *(كما أن النقر على الخلفية في التقييم والبلاغ يغلق بدون حارس `!reviewSubmitting` / `!complaintSubmitting`)* | **غير موجود** *(لا نقل تركيز، لا حصر، لا استعادة)* | **غير موجود** *(صناديق `reviewError`, `complaintError`, `refundError` بدون `role="alert"`)* |
+| `AgencyPortal.tsx` *(نافذتان: `showAddModal`, `handoverModal`)* | **موجود ومتحقق** | **موجود جزئياً** *(`add-catalog-car-title` فقط؛ نافذة المحضر `handoverModal` بدون `aria-labelledby`)* | **غير موجود** *(النقر على الخلفية محمي بـ `!saving` و`busyId !== ...`)* | **غير موجود** *(لا نقل تركيز، لا حصر، لا استعادة)* | **غير موجود** *(صناديق الخطأ مثل `errMsg`, `actionError`, `actionErr`, `pinErrMsg`, `deleteErr` بدون `role="alert"`)* |
+| `AdminConsole.tsx` *(نافذتان: `receiptPreview`, `showAddModal`)* | **موجود ومتحقق** | **غير موجود** *(كلتاهما بدون `aria-labelledby`)* | **غير موجود** *(النقر على الخلفية يغلق دون التحقق الصريح من `saving` في `showAddModal`)* | **غير موجود** *(لا نقل تركيز، لا حصر، لا استعادة)* | **غير موجود** *(رسائل الخطأ بدون `role="alert"`)* |
+| `App.tsx` (`Mobile Help Bottom Sheet`) | **غير موجود** | **غير موجود** | **غير موجود** | **غير موجود** | غير منطبق (لا توجد أخطاء نموذج) |
+
+* **خطة تحسين الوصولية ومعايير القبول القابلة للاختبار (مهمة صيانة + استكمال المرحلة 6 لورقة المساعدة):**
+  1. توحيد `role="dialog"` و`aria-modal="true"` و`aria-labelledby` المرتبط بعنوان كل نافذة بما في ذلك `Mobile Help Bottom Sheet`.
+  2. تفعيل `Escape` بشكل آمن في جميع النوافذ مع **منع الإغلاق أثناء الإرسال/الحفظ والعمليات الحساسة** (`submitting`, `loading`, `saving`, `reviewSubmitting`, `complaintSubmitting`, `busyId`) ومع احترام **ترتيب النوافذ المتداخلة** بحيث يُغلق أعلى حوار مفتوح فقط دون إغلاق الطبقة الخلفية.
+  3. تطبيق **إدارة التركيز الكاملة**: نقل التركيز تلقائياً لأول عنصر تفاعلي أو لعنوان الحوار عند الفتح، **حصر التركيز (`Focus Trap`)** داخل الحوار (`Tab` / `Shift+Tab`) لمنع تسربه للمحتوى الخلفي، و**استعادة التركيز** عبر `document.activeElement` إلى الزر أو البطاقة التي فتحت النافذة عند الإغلاق.
+  4. تخصيص **`role="alert"` لرسائل الأخطاء الفعلية العاجلة فقط**، مع حظر وضعه على الرسائل العادية أو رسائل النجاح غير العاجلة (مثل `savedMsg` و`pinSavedMsg` و`resetFeedback` التي يُكتفى معها بـ `role="status"` أو `aria-live="polite"` عند الحاجة).
+
+### 9.4 وزن خط `Plus Jakarta Sans` وحزمة `motion`
+
+* **فحص الخطوط الفعلي (`index.html`، `src/App.tsx`، `src/index.css`):**
+  * يحمّل `index.html` (سطر 15): `Cairo:wght@400;500;600;700;800`، `IBM+Plex+Mono:wght@400;500;600`، و`Plus+Jakarta+Sans:wght@500;600;700`.
+  * يستخدم `src/App.tsx` (سطر 196) الصنف `font-['Plus_Jakarta_Sans',sans-serif] ... font-extrabold` (الوزن `800`) على نص الشعار `Karya`، و`font-black` (الوزن `900` في سطر 199) على النقطة `.`، بينما الأوزان المحمّلة فعلياً لـ `Plus Jakarta Sans` لا تتجاوز `700`، ما يؤدي لتوليد سماكة اصطناعية (faux bold) أو الرجوع للوزن `700`. كما لا يُستخدم `Plus Jakarta Sans` صراحة في أي مكوّن آخر خارج شعار `App.tsx` (ومدرج احتياطياً بعد `Cairo` في `--font-sans` بـ `src/index.css`).
+  * **الإجراء الموصى به في دورة الصيانة:** مطابقة الوزن المستخدم فعلياً في الشعار مع الأوزان المحمّلة (إما ضبط شعار `App.tsx` إلى `font-bold` [700] وحذف الوزن غير المستغل `500` من `Plus Jakarta Sans`، أو تحميل `;800` في `index.html` عند اعتماد الوزن `800`).
+* **فحص حزمة `motion` الفعلي (`package.json`، `bun.lock`، `src/`، `api/`، الاختبارات، وأدوات البناء):**
+  * الحزمة `"motion": "^12.23.24"` مُدرجة في `package.json` (سطر 22) ومثبتة في `bun.lock` (`motion@12.43.0` مع اعتمادياتها العابرة `framer-motion` و`motion-dom` و`motion-utils`).
+  * أثبت الفحص الشامل لجميع ملفات `src/` و`api/` و`server.ts` و`vite.config.ts` و`tsconfig.json` و`index.html` و`src/lib/__tests__/karyaPolicyAndSecurity.test.ts` **عدم وجود أي استيراد أو استخدام مباشر** لحزمة `motion` أو `framer-motion`، كما لا توجد أي حزمة أخرى في `package.json` تعتمد عليها.
+  * **التصنيف:** تنظيف اختياري بعد التحقق في دورة صيانة مستقلة (لا تُحذف الحزمة الآن؛ وعند إزالتها لاحقاً يُحدَّث `package.json` وملف القفل `bun.lock` مع إعادة تشغيل `npm run lint` و`npm test` و`npm run build`).
+
+---
+
+### 9.5 جدول تصنيف الملاحظات وأولويات التنفيذ
+
+| الملاحظة | نتيجة التحقق الفعلي | الأولوية | المرحلة التي تنتمي إليها | الملفات المتأثرة | هل تمنع اعتماد الوثيقة؟ | هل تحتاج تغييراً برمجياً؟ | معايير القبول |
+|---|---|---|---|---|---|---|---|
+| **1. روابط السياسات في `Footer`** | لا توجد صفحات/نوافذ أو نصوص قانونية معتمدة للخصوصية والشروط في `src/App.tsx` أو باقي المكونات. | **إلزامي قبل تنفيذ المرحلة المرتبطة** | المرحلة 5 (`Footer` المتكامل) | `src/App.tsx` (وأي مكون أو مسار سياسات مستقبلي إن أُنشئ) | **لا** *(شرط تنفيذ مستقبلي للمرحلة 5 فقط)* | نعم *(عند تنفيذ المرحلة 5، إما بإضافة وجهات حقيقية معتمدة أو قصر الروابط على الموجود فعلياً)* | عدم وجود أي رابط `href="#"` أو وجهة وهمية؛ عمل كل رابط إلى مسار/قسم/نافذة حقيقية بمحتوى معتمد. |
+| **2. توحيد تعليقات `@reference` وملفات `README.md`** | تم رصد مسارات غير موجودة في `@reference` و`README.md` وذكر `index.html` بدل `design_test.html` في `docs/general-tech-references/README.md`. | **تحسين مطلوب في دورة الصيانة** | مهمة صيانة توثيقية مستقلة | `src/index.css`، `src/components/CustomerPortal.tsx`، `src/components/CarOfferCard.tsx`، `src/components/FaqSection.tsx`، `README.md`، `docs/general-tech-references/README.md` | **لا** | لا *(تحديث تعليقات وملفات توثيق فقط دون تغيير المنطق)* | تطابق كل مسار مع الملفات الفعلية، الإبقاء على التوضيحات الهندسية المفيدة، وعدم تغيير أي منطق تشغيلي. |
+| **3. استكمال الوصولية في النوافذ المنبثقة (`Escape`، التركيز، `ARIA`، `role="alert"`)** | `AdminPinModal.tsx` وحده يطبق `Escape` (بلا حارس `loading`) وتركيز فتح جزئي؛ باقي النوافذ تفتقر لـ `Escape` وحصر/استعادة التركيز، وبعضها يفتقر لـ `aria-labelledby` و`role="alert"`؛ وورقة المساعدة في `App.tsx` تفتقر لـ `role="dialog"`. | **تحسين مطلوب في دورة الصيانة** *(وجزء ورقة المساعدة ضمن المرحلة 6)* | المرحلة 6 (لورقة المساعدة) + دورة الصيانة البرمجية (لباقي النوافذ) | `src/App.tsx`، `src/components/AdminPinModal.tsx`، `src/components/BookingModal.tsx`، `src/components/MyBookingsView.tsx`، `src/components/AgencyPortal.tsx`، `src/components/AdminConsole.tsx` | **لا** | نعم *(عند تنفيذ صيانة الوصولية لاحقاً)* | تطبيق `role="dialog"` و`aria-modal="true"` و`aria-labelledby`؛ إغلاق آمن بـ `Escape` مع احترام الإرسال والنوافذ المتداخلة؛ حصر التركيز واستعادته عند الإغلاق؛ حصر `role="alert"` في الأخطاء العاجلة دون رسائل النجاح العادية. |
+| **4.أ. مواءمة وزن خط `Plus Jakarta Sans`** | `App.tsx` يستخدم `font-extrabold` (`800`) و`font-black` (`900`) للشعار بينما `index.html` يحمّل `500;600;700` فقط. | **تحسين مطلوب في دورة الصيانة** | دورة الصيانة التصميمية المستقلة | `index.html` و/أو `src/App.tsx` | **لا** | نعم *(تعديل طفيف في الخط أو صنف الوزن)* | تطابق الوزن المعروض للشعار مع الأوزان المحملة فعلياً في `index.html` دون تحميل أوزان غير مستخدمة. |
+| **4.ب. فحص وإزالة حزمة `motion` غير المستخدمة** | الحزمة موجودة في `package.json` و`bun.lock` ولا يوجد لها أي استيراد أو اعتماد في `src/` أو `api/` أو الاختبارات أو البناء. | **تنظيف اختياري بعد التحقق** | مهمة تنظيف اعتماديات مستقلة | `package.json` و`bun.lock` | **لا** | لا *(تنظيف اعتماديات فقط)* | إزالة الحزمة وتحديث `bun.lock` في دورة الصيانة، مع نجاح `npm run lint` و`npm test` و`npm run build` دون أخطاء. |
