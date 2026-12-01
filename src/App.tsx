@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Loader2,
-  Lock,
   Home,
   CalendarCheck2,
   Building2,
@@ -18,6 +17,7 @@ import { MyBookingsView } from './components/MyBookingsView';
 import { AgencyPortal } from './components/AgencyPortal';
 import { AdminConsole } from './components/AdminConsole';
 import { AdminPinModal } from './components/AdminPinModal';
+import { Footer } from './components/Footer';
 import {
   FloatingWhatsAppButton,
   CONFIGURED_WHATSAPP,
@@ -81,11 +81,26 @@ export function App() {
   const [showAdminPinModal, setShowAdminPinModal] = useState(false);
   const [showMobileHelpSheet, setShowMobileHelpSheet] = useState(false);
   const copyrightClickTimestamps = useRef<number[]>([]);
+  const pendingSectionRef = useRef<string | null>(null);
+
+  const getScrollBehavior = (): ScrollBehavior =>
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ? 'auto'
+      : 'smooth';
+
+  const scrollToSectionElement = (sectionId: string) => {
+    const target = document.getElementById(sectionId);
+    if (target) {
+      target.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
+    }
+  };
 
   const navigate = (nextRoute: AppRoute, replace = false) => {
     setShowMobileHelpSheet(false);
+    pendingSectionRef.current = null;
     const targetPath = routeToPath(nextRoute);
-    if (window.location.pathname !== targetPath) {
+    if (window.location.pathname !== targetPath || window.location.hash) {
       if (replace) {
         window.history.replaceState(null, '', targetPath);
       } else {
@@ -93,7 +108,25 @@ export function App() {
       }
     }
     setRoute(nextRoute);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: getScrollBehavior() });
+  };
+
+  const navigateToSection = (sectionId: string) => {
+    setShowMobileHelpSheet(false);
+    const targetHash = `#${sectionId}`;
+    const targetUrl = `/${targetHash}`;
+
+    if (route === 'discover') {
+      if (window.location.pathname !== '/' || window.location.hash !== targetHash) {
+        window.history.pushState(null, '', targetUrl);
+      }
+      scrollToSectionElement(sectionId);
+      return;
+    }
+
+    pendingSectionRef.current = sectionId;
+    window.history.pushState(null, '', targetUrl);
+    setRoute('discover');
   };
 
   const refreshAdminStatus = async () => {
@@ -111,9 +144,22 @@ export function App() {
     });
 
     const handlePopState = () => {
-      setRoute(pathToRoute(window.location.pathname, window.location.search));
+      const nextRoute = pathToRoute(window.location.pathname, window.location.search);
+      const hashId = window.location.hash.replace(/^#/, '').trim();
+      if (nextRoute === 'discover' && hashId) {
+        pendingSectionRef.current = hashId;
+      }
+      setRoute(nextRoute);
     };
     window.addEventListener('popstate', handlePopState);
+
+    const initialHash = window.location.hash.replace(/^#/, '').trim();
+    if (
+      initialHash &&
+      pathToRoute(window.location.pathname, window.location.search) === 'discover'
+    ) {
+      pendingSectionRef.current = initialHash;
+    }
 
     return () => {
       listener.subscription.unsubscribe();
@@ -126,6 +172,37 @@ export function App() {
       navigate('discover', true);
     }
   }, [route, adminChecked, isAdmin]);
+
+  useEffect(() => {
+    if (route !== 'discover' || !pendingSectionRef.current) return;
+    const sectionId = pendingSectionRef.current;
+    let settleTimer: number | undefined;
+
+    const alignTarget = () => {
+      const target = document.getElementById(sectionId);
+      if (target) {
+        target.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
+      }
+    };
+
+    const rafId = window.requestAnimationFrame(() => {
+      pendingSectionRef.current = null;
+      alignTarget();
+      settleTimer = window.setTimeout(() => {
+        const target = document.getElementById(sectionId);
+        if (target && Math.abs(target.getBoundingClientRect().top - 64) > 140) {
+          alignTarget();
+        }
+      }, 320);
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      if (settleTimer !== undefined) {
+        window.clearTimeout(settleTimer);
+      }
+    };
+  }, [route]);
 
   const handleOpenAdminEntry = () => {
     if (isAdmin) {
@@ -288,27 +365,15 @@ export function App() {
         )}
       </main>
 
-      {/* Quiet Footer */}
-      <footer className="bg-[var(--karya-surface)] border-t border-[var(--karya-border)] py-6 pb-8 md:pb-6 mt-auto">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[var(--karya-text-muted)]">
-          <div onClick={handleCopyrightClick} className="select-none cursor-default">
-            © Karya — كراء السيارات في المغرب بشروط واضحة وثقة متبادلة
-          </div>
-          {route === 'discover' && (
-            <div className="flex items-center">
-              <button
-                type="button"
-                onClick={handleOpenAdminEntry}
-                aria-label="دخول الإدارة"
-                title=""
-                className="text-slate-300/70 hover:text-[var(--karya-text-muted)] transition-colors p-1 -me-1"
-              >
-                <Lock className="w-3 h-3" />
-              </button>
-            </div>
-          )}
-        </div>
-      </footer>
+      {/* Integrated Multi-Column Footer */}
+      <Footer
+        route={route}
+        isAdmin={isAdmin}
+        onNavigate={navigate}
+        onNavigateToSection={navigateToSection}
+        onCopyrightClick={handleCopyrightClick}
+        onOpenAdminEntry={handleOpenAdminEntry}
+      />
 
       {/* Clean Mobile Bottom Navigation Bar (Home, My Bookings, Agency, Help) */}
       <nav
