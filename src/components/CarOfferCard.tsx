@@ -58,10 +58,10 @@ export const CarOfferCard: React.FC<CarOfferCardProps> = ({
 
   return (
     <article
-      className={`group bg-[var(--karya-surface)] rounded-xl border overflow-hidden flex flex-col transition-all duration-200 ${
+      className={`group bg-[var(--karya-surface)] rounded-xl border overflow-hidden flex flex-col transition-all duration-200 karya-card-lift ${
         isBooked
           ? 'border-red-200/90 bg-slate-50/60'
-          : 'border-[var(--karya-border)] shadow-[0_2px_12px_-6px_rgba(23,59,87,0.08)] hover:border-[var(--karya-action)]/45 hover:shadow-[0_10px_28px_-10px_rgba(23,59,87,0.16)] hover:-translate-y-0.5'
+          : 'border-[var(--karya-border)] shadow-[0_2px_12px_-6px_rgba(23,59,87,0.08)] hover:border-[var(--karya-action)]/45'
       }`}
     >
       {/* Automotive Showcase Image */}

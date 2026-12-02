@@ -5,6 +5,30 @@
  */
 @import "tailwindcss";
 
+@theme {
+  --font-sans: 'Cairo', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', monospace;
+
+  --color-karya-primary: #173B57;
+  --color-karya-primary-hover: #102B40;
+  --color-karya-primary-soft: #EEF3F7;
+
+  --color-karya-action: #256A9A;
+  --color-karya-action-hover: #1D567E;
+  --color-karya-action-soft: #EFF6FB;
+
+  --color-karya-accent: #D49A42;
+  --color-karya-accent-hover: #B98332;
+  --color-karya-accent-soft: #FBF5EB;
+
+  --color-karya-bg: #F4F6F9;
+  --color-karya-surface: #FFFFFF;
+  --color-karya-surface-muted: #F8FAFC;
+  --color-karya-text: #243746;
+  --color-karya-text-muted: #56687A;
+  --color-karya-border: #E2E8F0;
+}
+
 @layer base {
   :root {
     --font-sans: 'Cairo', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
@@ -48,6 +72,14 @@
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+  }
+
+  body,
+  button,
+  input,
+  select,
+  textarea {
+    font-family: var(--font-sans);
   }
 
   body {
@@ -97,20 +129,67 @@
     radial-gradient(circle at 16% 68%, rgba(212, 154, 66, 0.14) 0%, transparent 42%);
 }
 
+.karya-hero-transition {
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.karya-section-transition {
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Scroll Reveal: Default is VISIBLE (opacity: 1) so no content is ever hidden if JS or observer delays */
+.karya-reveal {
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 0.85s cubic-bezier(0.16, 1, 0.3, 1), transform 0.85s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
+}
+
+/* Progressive scroll entrance: applied ONLY when JS observer actively marks below-the-fold elements */
+.karya-reveal[data-reveal-state="pending"] {
+  opacity: 0;
+  transform: translateY(22px);
+}
+
+.karya-reveal.active,
+.karya-reveal[data-reveal-state="revealed"] {
+  opacity: 1 !important;
+  transform: translateY(0) !important;
+}
+
+/* Micro-interaction: Card lift and subtle Atlantic shadow */
+.karya-card-lift {
+  transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.35s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.karya-card-lift:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 16px 36px -10px rgba(23, 59, 87, 0.14);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+
+  .karya-reveal,
+  .karya-reveal[data-reveal-state="pending"] {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
   }
 
   *,
   *::before,
   *::after,
   .karya-hero-transition,
-  .karya-section-transition {
+  .karya-section-transition,
+  .karya-card-lift {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     transition: none !important;
     animation: none !important;
+    transform: none !important;
   }
 }
+

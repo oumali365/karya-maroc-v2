@@ -13,6 +13,7 @@ import {
 import { supabase } from './lib/supabase';
 import { verifyAdminAccess } from './lib/adminAuth';
 import { useModalAccessibility } from './lib/useModalAccessibility';
+import { useKaryaScrollReveal } from './lib/useKaryaScrollReveal';
 import { CustomerPortal } from './components/CustomerPortal';
 import { MyBookingsView } from './components/MyBookingsView';
 const AgencyPortal = lazy(() =>
@@ -98,6 +99,7 @@ export function App() {
   const [route, setRoute] = useState<AppRoute>(() =>
     pathToRoute(window.location.pathname, window.location.search),
   );
+  useKaryaScrollReveal([route]);
   const [recentBookings, setRecentBookings] = useState<CreatedBooking[]>(() => loadStoredBookings());
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminChecked, setAdminChecked] = useState(false);

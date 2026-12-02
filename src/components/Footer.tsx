@@ -38,7 +38,7 @@ export const Footer: React.FC<FooterProps> = ({
 
   return (
     <footer
-      className="bg-[#102B40] text-slate-200 border-t border-[#173B57] mt-auto"
+      className="bg-[#102B40] text-slate-200 border-t border-[#173B57] mt-auto karya-reveal"
       dir="rtl"
     >
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12">

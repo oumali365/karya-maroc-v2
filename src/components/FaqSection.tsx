@@ -54,7 +54,7 @@ export const FaqSection: React.FC<FaqSectionProps> = ({
   };
 
   return (
-    <section id={id} aria-label={ariaLabel} className={className} dir="rtl">
+    <section id={id} aria-label={ariaLabel} className={`${className} karya-reveal`} dir="rtl">
       <div className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs overflow-hidden">
         {/* Solid Deep Karya Blue Header Band */}
         <div className="bg-[var(--karya-primary)] px-5 py-5 sm:px-7 sm:py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 text-white">

@@ -82,7 +82,7 @@ export const PartnerAgenciesSection: React.FC<PartnerAgenciesSectionProps> = ({
     <section
       id="partner-agencies"
       aria-labelledby="partner-agencies-heading"
-      className="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-12 scroll-mt-16"
+      className="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-12 scroll-mt-16 karya-reveal"
       dir="rtl"
     >
       <div className="space-y-2 mb-6 sm:mb-8">
@@ -108,7 +108,7 @@ export const PartnerAgenciesSection: React.FC<PartnerAgenciesSectionProps> = ({
             return (
               <article
                 key={item.number}
-                className="bg-[var(--karya-surface)] rounded-2xl border border-[var(--karya-border)] p-5 flex flex-col justify-between gap-3 shadow-[0_2px_10px_-6px_rgba(23,59,87,0.06)] hover:border-[var(--karya-action)]/40 karya-section-transition transition-colors duration-150"
+                className="bg-[var(--karya-surface)] rounded-2xl border border-[var(--karya-border)] p-5 flex flex-col justify-between gap-3 shadow-[0_2px_10px_-6px_rgba(23,59,87,0.06)] hover:border-[var(--karya-action)]/40 karya-card-lift"
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-3">

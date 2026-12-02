@@ -37,7 +37,7 @@ export const CitySelector: React.FC<CitySelectorProps> = ({
 }) => {
   return (
     <section
-      className="max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-0.5"
+      className="max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-0.5 karya-reveal"
       aria-label="التسليم داخل المدينة"
     >
       <div className="flex items-center justify-between gap-2 mb-2.5">
@@ -59,9 +59,9 @@ export const CitySelector: React.FC<CitySelectorProps> = ({
               type="button"
               onClick={() => onSelectCity(item.cityFr)}
               aria-pressed={isSelected}
-              className={`snap-start shrink-0 min-w-[196px] md:min-w-0 min-h-[56px] text-right rounded-xl border px-3 xl:px-2.5 py-2.5 transition-all duration-150 flex items-center gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+              className={`snap-start shrink-0 min-w-[196px] md:min-w-0 min-h-[56px] text-right rounded-xl border px-3 xl:px-2.5 py-2.5 transition-all duration-200 flex items-center gap-2.5 karya-card-lift focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
                 isSelected
-                  ? 'bg-[var(--karya-action-soft)] border-[var(--karya-action)] shadow-xs'
+                  ? 'bg-[var(--karya-action-soft)] border-[var(--karya-action)] shadow-xs ring-1 ring-[var(--karya-action)]/20'
                   : 'bg-[var(--karya-surface)] border-[var(--karya-border)] hover:border-[var(--karya-action)]/45'
               }`}
             >
