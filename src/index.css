@@ -125,16 +125,26 @@
 
 .karya-hero-glow {
   background-image:
-    radial-gradient(circle at 82% 24%, rgba(37, 106, 154, 0.24) 0%, transparent 45%),
-    radial-gradient(circle at 16% 68%, rgba(212, 154, 66, 0.14) 0%, transparent 42%);
+    radial-gradient(circle at 82% 24%, rgba(37, 106, 154, 0.28) 0%, transparent 48%),
+    radial-gradient(circle at 16% 68%, rgba(212, 154, 66, 0.16) 0%, transparent 44%);
+}
+
+.karya-atlantic-gradient {
+  background: linear-gradient(135deg, #173B57 0%, #122F46 50%, #0D2233 100%);
+}
+
+.karya-soft-ambient-glow {
+  background-image:
+    radial-gradient(circle at 10% 15%, rgba(37, 106, 154, 0.08) 0%, transparent 45%),
+    radial-gradient(circle at 90% 85%, rgba(212, 154, 66, 0.06) 0%, transparent 45%);
 }
 
 .karya-hero-transition {
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .karya-section-transition {
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* Scroll Reveal: Default is VISIBLE (opacity: 1) so no content is ever hidden if JS or observer delays */
@@ -157,13 +167,14 @@
   transform: translateY(0) !important;
 }
 
-/* Micro-interaction: Card lift and subtle Atlantic shadow */
+/* Micro-interaction: Multi-level shadow, card lift, and image zoom */
 .karya-card-lift {
-  transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.35s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.35s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 0 4px 20px -2px rgba(23, 59, 87, 0.06), 0 2px 6px -1px rgba(23, 59, 87, 0.04);
 }
 .karya-card-lift:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 16px 36px -10px rgba(23, 59, 87, 0.14);
+  transform: translateY(-5px);
+  box-shadow: 0 22px 44px -10px rgba(23, 59, 87, 0.16), 0 8px 16px -4px rgba(23, 59, 87, 0.08);
 }
 
 @media (prefers-reduced-motion: reduce) {

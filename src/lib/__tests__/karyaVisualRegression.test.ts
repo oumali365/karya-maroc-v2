@@ -43,9 +43,9 @@ describe('Karya Visual Identity & Regression Verification (Phase 07.4)', () => {
     // Must preserve karya-card-lift micro-interaction
     expect(carOfferCard).toContain('karya-card-lift');
 
-    // Card lift duration is 0.35s with subtle Atlantic shadow
-    expect(indexCss).toContain('0.35s cubic-bezier(0.4, 0, 0.2, 1)');
-    expect(indexCss).toContain('rgba(23, 59, 87, 0.14)');
+    // Card lift duration is 0.35s with natural cubic-bezier and subtle Atlantic shadow
+    expect(indexCss).toContain('0.35s cubic-bezier(0.16, 1, 0.3, 1)');
+    expect(indexCss).toContain('rgba(23, 59, 87, 0.16)');
   });
 
   it('4. Enforces Cairo font inheritance across HTML, body, buttons, and form inputs', () => {
