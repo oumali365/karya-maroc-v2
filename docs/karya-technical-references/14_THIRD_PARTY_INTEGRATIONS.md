@@ -1,201 +1,399 @@
-# المرجع 14: التكاملات الخارجية وواجهات الربط (`Third-Party Integrations`)
+# 🔌 المرجع 14 — التكاملات الخارجية وواجهات الربط (Third-Party Integrations)
 
-| الحقل | القيمة |
-| :--- | :--- |
+> **وثيقة رسمية مزدوجة:** تدقيق التكاملات الفعلية في المستودع + التصور الهندسي المستهدف (PLANNED Blueprint).
+
+| البند | القيمة |
+|---|---|
 | **اسم الوثيقة** | التكاملات الخارجية وواجهات الربط |
 | **رقم المرجع** | 14 (`docs/karya-technical-references/14_THIRD_PARTY_INTEGRATIONS.md`) |
-| **الحالة** | `حالة مزدوجة: تدقيق التكاملات الفعلية في المستودع + التصور الهندسي المستهدف (PLANNED Blueprint)` |
-| **الجمهور** | المطورون، مهندسو البنية التحتية، مسؤولو الأمن، وفريق التشغيل |
-| **الغرض** | توثيق الحالة الفعلية لكل تكامل خارجي أو خدمة طرف ثالث في مشروع Karya استناداً إلى الشيفرة المصدرية وإعدادات النشر وهجرات قاعدة البيانات فقط، مع توضيح الأدلة الفعلية والفجوات والمتطلبات المستقبلية. |
-| **النطاق** | Supabase، Vercel، WhatsApp، خدمات الدفع والبنوك، الخرائط والموقع الجغرافي، البريد الإلكتروني، التحليلات والمراقبة، وتكاملات الذكاء الاصطناعي. |
-| **تنبيه مرجعي هام** | **التقرير الهندسي رقم 17 غير متوفر داخل المستودع** ولم تُدمج أي متطلبات غير موثقة منه؛ تُعامل حالته ومحتوياته كـ `UNVERIFIED / غير متوفر`. |
-
-> **منهجية التصنيف الإلزامية:**
-> - `IMPLEMENTED`: التكامل مبني ومربوط فعلياً في الشيفرة المصدرية وملفات الإعداد/SQL.
-> - `PARTIAL`: التكامل موجود جزئياً (مثلاً روابط خارجية أو بنية عميل/SQL أولية دون ربط API خارجي أو واجهة إدارية كاملة).
-> - `MISSING`: لا يوجد أي تنفيذ أو مكتبة أو استدعاء API لهذا التكامل في المشروع حالياً.
-> - `PLANNED`: تصميم أو متطلب مستقبلي مقترح (`Blueprint`) غير منفذ بعد.
-> - `UNVERIFIED`: حالة التشغيل الحية في حسابات الاستضافة الخارجية أو المفاتيح الإنتاجية الفعلية أو الوثائق غير الموجودة بالمستودع.
+| **الحالة** | 🟡 حالة مزدوجة: تدقيق التكاملات الفعلية + Blueprint مستهدف |
+| **الجمهور** | المطورون · مهندسو البنية التحتية · مسؤولو الأمن · فريق التشغيل |
+| **الغرض** | توثيق الحالة الفعلية لكل تكامل خارجي في مشروع Karya استناداً إلى الشيفرة المصدرية وإعدادات النشر وهجرات قاعدة البيانات فقط |
+| **النطاق** | Supabase · Vercel · WhatsApp · خدمات الدفع والبنوك · الخرائط · البريد · التحليلات · AI |
+| **تنبيه مرجعي** | التقرير الهندسي رقم 17 غير متوفر داخل المستودع — حالته **UNVERIFIED / غير متوفر** |
 
 ---
 
-## ملخص الحالة التنفيذية للتكاملات
+## 🧭 خريطة التنقل السريع
 
-| التكامل / الخدمة | الحالة في الكود | وضع البيئة الحية | ملخص الدليل الفعلي |
-| :--- | :--- | :--- | :--- |
-| **1. Supabase (DB, Auth, Storage, Realtime)** | `IMPLEMENTED` | `UNVERIFIED` | `@supabase/supabase-js ^2.119.0`؛ هجرات `0001..0008` + `seed.sql`؛ 2 Buckets؛ قناة بث `karya:booking-events`. |
-| **2. Vercel (Hosting, Serverless, Cron)** | `PARTIAL` | `UNVERIFIED` | `vercel.json` (SPA + Cron كل 10د)؛ 14 مساراً في `api/`؛ كعكات `Partitioned` لـ `VERCEL === '1'`؛ حد معدل بالذاكرة المحلية. |
-| **3. WhatsApp** | `PARTIAL` (`wa.me` فقط) | `N/A` (يدوي) | روابط عميل `https://wa.me/...` في الواجهة ولوحة الإدارة؛ غياب كامل لـ Meta WhatsApp Cloud API وOTP. |
-| **4. خدمات الدفع والبنوك** | `PARTIAL` (تحويل يدوي) | `UNVERIFIED` | جدول `platform_banks` (6 قنوات)؛ رفع وصولات موقّع؛ سجل `payouts`؛ فجوات UI في `0007`؛ لا بوابات دفع أو بنوك آلية. |
-| **5. الخرائط والموقع الجغرافي** | `PARTIAL` (GPS + Haversine) | `N/A` | `navigator.geolocation`؛ `MOROCCAN_CITIES`؛ فرز المسافة في `get_nearby_cars`؛ لا خرائط تفاعلية ولا PostGIS ولا متتبعات GPS. |
-| **6. البريد الإلكتروني** | `MISSING` | `N/A` | لا توجد مكتبات بريد أو SMTP؛ البريد مستخدم فقط في تسجيل دخول مشرفي `platform_admins` عبر Supabase Auth. |
-| **7. التحليلات والمراقبة** | `PARTIAL` (داخلي فقط) | `UNVERIFIED` | `/api/health`؛ `X-Correlation-Id`؛ `audit_logs`؛ `get_operational_metrics`؛ غياب تام لـ Analytics/APM الخارجية وRedis. |
-| **8. الذكاء الاصطناعي (AI)** | `MISSING` (تعارض Metadata) | `N/A` | `metadata.json` يعلن `MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API` بينما لا توجد أي حزمة AI أو `GEMINI_API_KEY` أو استدعاء في الكود. |
-
----
-
-## 14.1 Supabase
-
-### 14.1.1 الحالة والأدلة الفعلية (`IMPLEMENTED` برمجياً / `UNVERIFIED` تشغيلياً)
-- **الحزمة والاتصال في المتصفح (`package.json`, `src/lib/supabase.ts`):**
-  - يعتمد التطبيق على `@supabase/supabase-js` (`^2.119.0`).
-  - يقرأ عميل المتصفح `VITE_SUPABASE_URL` و`VITE_SUPABASE_ANON_KEY` مع فحص صلاحية يمنع عناوين القوالب (`your-project`, `example.com`, `unconfigured`). عند غيابهما يفشل العميل بأمان (`https://unconfigured.karya.invalid`)، مع توافر بيانات تجريبية محلية فقط في بيئة التطوير (`!import.meta.env.PROD`).
-- **الاتصال في الخادم (`src/server/supabaseAdmin.ts`):**
-  - يستخدم الخادم متغيرات `SUPABASE_URL` (أو احتياطياً `VITE_SUPABASE_URL`) و`SUPABASE_SERVICE_ROLE_KEY` لإنشاء عميل `Service Role` دون حفظ جلسة (`persistSession: false`) لإدارة الـ RPCs الإدارية وتوقيع روابط التخزين، كما يحتفظ بمرجع `SUPABASE_ANON_KEY` كخيار بديل لـ `verify_admin_pin`.
-- **قاعدة البيانات والأمان (`supabase/migrations/0001..0008`, `supabase/seed.sql`):**
-  - إضافات Postgres المفعلة في `0001`: `pgcrypto` (توليد التجزئة والرموز وتشفير PINs) و`btree_gist` (قيد منع تداخل الحجوزات الزمني).
-  - عزل كامل بـ **RLS على 15 جدولاً** (`0003`)، سحب صلاحية القراءة (`REVOKE SELECT`) عن الأعمدة الحساسة (`pin_hash`, `bank_rib`, `customer_refund_rib`, `recipient_rib`, `customer_access_token_hash`)، وحصر الدوال الحرجة (`transition_booking_status`, `settle_booking_internal`, `verify_admin_pin`, ودوال `agency_sessions` وCron) على `service_role` (`0008`).
-- **التخزين (`Supabase Storage` — `0003`, `src/server/bookingHandlers.ts`, `src/server/adminHandlers.ts`):**
-  - **`payment-receipts` (خاص `public = false`):** الحد الأقصى `5MB`، الصيغ `image/jpeg`, `image/png`, `application/pdf`. الرفع يتم بـ `createSignedUploadUrl` عبر `/api/bookings/receipt-upload`، والمعاينة بـ `createSignedUrl` لمدة `90` ثانية عبر `/api/admin/receipt-url`.
-  - **`car-photos` (عام `public = true`):** الحد الأقصى `5MB`، الصيغ `image/jpeg`, `image/png`, `image/webp`. الكتابة والحذف محصوران بالإدارة (`service_role` في `adminHandlers.ts` أو `public.is_admin()`).
-- **المزامنة اللحظية (`Realtime` — `0006`, `src/lib/useKaryaRealtimeSync.ts`):**
-  - زناد `trg_bookings_broadcast_event` يرسل حدث Broadcast خالٍ من البيانات الشخصية (`booking_updated`) إلى قناة `karya:booking-events` عند أي إضافة أو تغير بحالة الحجز، وتستقبله البوابات الثلاث مع استطلاع احتياطي كل `25` ثانية.
-- **المهام المجدولة داخل DB (`pg_cron` — اختياري/`UNVERIFIED`):**
-  - تتضمن الهجرة `0006` كتلة `DO $$` تسجل وظيفة `karya-expire-pending-bookings` كل 10 دقائق **فقط إذا كانت إضافة `pg_cron` مثبتة** في المشروع المستضاف.
-
-### 14.1.2 ما هو غير موثق ومطلوب مستقبلاً (`UNVERIFIED` / `PLANNED`)
-- **غير متاح في المستودع (`UNVERIFIED`):** معرف مشروع Supabase الإنتاجي الفعلي، سياسة النسخ الاحتياطي التلقائي واختبارات الاستعادة (`RPO`/`RTO`)، إعدادات `Connection Pooling` (PgBouncer)، وما إذا كانت إضافة `pg_cron` مفعلة فعلياً أم يعتمد التشغيل على Vercel Cron فقط.
-- **متطلبات مستقبلية (`PLANNED`):** توثيق دليل الاستعادة (`Recovery Runbook`)، فرض تدوير `SUPABASE_SERVICE_ROLE_KEY` دورياً، ومراجعة اتصالات Postgres عبر `Connection Pooling` عند تزايد دوال Serverless.
+| # | القسم | الغرض |
+|:---:|---|---|
+| 0 | لوحة حالة التكاملات | 8 تكاملات بنسب الإنجاز |
+| 1 | منهجية التصنيف | 5 حالات إلزامية |
+| 2 | Supabase | DB · Auth · Storage · Realtime |
+| 3 | Vercel | Hosting · Serverless · Cron |
+| 4 | WhatsApp | `wa.me` يدوي + Cloud API مفقود |
+| 5 | خدمات الدفع والبنوك | تحويل يدوي + بوابات مفقودة |
+| 6 | الخرائط والموقع | GPS + Haversine فقط |
+| 7 | البريد الإلكتروني | MISSING |
+| 8 | التحليلات والمراقبة | داخلي فقط |
+| 9 | الذكاء الاصطناعي | تعارض Metadata |
+| 10 | متغيرات البيئة | 12 متغيراً |
+| 11 | Fallback والاختبارات | Fail-Closed + 66 اختباراً |
 
 ---
 
-## 14.2 Vercel
+## 0. 🚦 لوحة حالة التكاملات
 
-### 14.2.1 الحالة والأدلة الفعلية (`PARTIAL` في الإعدادات / `UNVERIFIED` في الاستضافة الحية)
-- **التوجيه والمهام المجدولة (`vercel.json`):**
-  - قاعدة إعادة كتابة SPA: `/((?!api/|assets/|.*\..*).*)` -> `/index.html`.
-  - مهمة Cron مجدولة كل 10 دقائق (`"*/10 * * * *"`) تستدعي `/api/cron/expire-bookings`.
-- **نقاط الدخول Serverless (`/api/*`):**
-  - يحتوي المجلد `/api` على **14 ملف TypeScript** تحاكي المسارات الخادمة في `server.ts`:
-    - الإدارة: `api/admin/{session,verify-pin,logout,dashboard,action,receipt-url}.ts`
-    - الوكالات: `api/agency/{session,auth,logout,data,action}.ts`
-    - الحجوزات والصحة وCron: `api/bookings/receipt-upload.ts`, `api/cron/expire-bookings.ts`, `api/health.ts`.
-  - يعتمد الخادم (`src/server/security.ts` و`src/server/http.ts`) على متغير `VERCEL === '1'` وترويستي `x-forwarded-proto` و`x-forwarded-for` لضبط كعكات `Secure; SameSite=None; Partitioned` (للتوافق داخل إطارات المعاينة وHTTPS) واستخراج IP العميل.
-  - يحمي `src/server/cronHandlers.ts` مسار `/api/cron/expire-bookings` عبر ترويسة `Authorization: Bearer <CRON_SECRET>` ومقارنة `safeSecretCompare`.
+> [!TIP]
+> **8 تكاملات:** 1 IMPLEMENTED (Supabase) · 4 PARTIAL (Vercel · WhatsApp · الدفع · الخرائط · التحليلات) · 2 MISSING (البريد · AI) — **Supabase هو التكامل الوحيد المكتمل برمجياً**.
 
-### 14.2.2 القيود التشغيلية الحالية والمتطلبات المستقبلية (`PARTIAL` / `UNVERIFIED` / `PLANNED`)
-- **قيود فعلية في بنية Serverless (`PARTIAL`):**
-  1. **تقييد المعدل في الذاكرة (`rateLimitStore` في `src/server/security.ts`):** يعتمد على `Map` محلي داخل ذاكرة الـ Lambda/Instance، ما يعني عدم مشاركته عبر مثيلات Vercel المتوازية وتصفيره عند كل Cold Start.
-  2. **سر جلسة الإدارة (`ADMIN_SESSION_SECRET`):** في حال نسيان ضبطه في لوحة Vercel، يولد `crypto.randomBytes(32)` سراً مختلفاً لكل Cold Start؛ مما يؤدي لتسجيل خروج المدير عشوائياً بين استدعاءات Serverless المتفرقة.
-- **غير متاح (`UNVERIFIED`):** إعدادات مشروع Vercel الفعلية، نطاقات الإنتاج وSSL، حدود المهل الزمنية للدوال (`maxDuration`)، وسجلات تنفيذ الـ Cron الفعلية.
-- **متطلبات مستقبلية (`PLANNED`):** استبدال مخزن `rateLimitStore` بمخزن موزع (مثل Upstash Redis)، إجبار وجود `ADMIN_SESSION_SECRET` و`CRON_SECRET` في الإنتاج دون قيمة افتراضية، وضبط تنبيهات فشل الـ Cron.
+| # | التكامل | الحالة في الكود | البيئة الحية | الملخص |
+|:---:|---|:---:|:---:|---|
+| 1 | **Supabase** (DB, Auth, Storage, Realtime) | 🟢 IMPLEMENTED | ⚠️ UNVERIFIED | `@supabase/supabase-js ^2.119.0` · 0001..0008 + `seed.sql` · 2 Buckets · قناة `karya:booking-events` |
+| 2 | **Vercel** (Hosting, Serverless, Cron) | 🟡 PARTIAL | ⚠️ UNVERIFIED | `vercel.json` (SPA + Cron كل 10د) · 14 مساراً في `api/` · كوكيز Partitioned · Rate Limit بالذاكرة |
+| 3 | **WhatsApp** | 🟡 PARTIAL (`wa.me` فقط) | N/A (يدوي) | روابط `https://wa.me/...` فقط · غياب كامل لـ Meta Cloud API وOTP |
+| 4 | **خدمات الدفع والبنوك** | 🟡 PARTIAL (تحويل يدوي) | ⚠️ UNVERIFIED | `platform_banks` (6 قنوات) · رفع وصولات موقّع · `payouts` · فجوات UI في 0007 · لا بوابات آلية |
+| 5 | **الخرائط والموقع** | 🟡 PARTIAL (GPS + Haversine) | N/A | `navigator.geolocation` · `MOROCCAN_CITIES` · فرز المسافة · لا خرائط تفاعلية ولا PostGIS |
+| 6 | **البريد الإلكتروني** | 🔴 MISSING | N/A | لا مكتبات بريد/SMTP · البريد مستخدم فقط في تسجيل دخول مشرفي `platform_admins` عبر Supabase Auth |
+| 7 | **التحليلات والمراقبة** | 🟡 PARTIAL (داخلي) | ⚠️ UNVERIFIED | `/api/health` · `X-Correlation-Id` · `audit_logs` · `get_operational_metrics` · غياب Analytics/APM/Redis |
+| 8 | **الذكاء الاصطناعي** | 🔴 MISSING (تعارض Metadata) | N/A | `metadata.json` يعلن `GEMINI_API` دون أي حزمة أو مفتاح أو استدعاء |
 
----
+### 🎯 ملخص بصري
 
-## 14.3 WhatsApp
+| الحالة | العدد | التكاملات |
+|:---:|:---:|---|
+| 🟢 **IMPLEMENTED** | 1 | Supabase |
+| 🟡 **PARTIAL** | 5 | Vercel · WhatsApp · الدفع · الخرائط · التحليلات |
+| 🔴 **MISSING** | 2 | البريد · AI |
 
-### 14.3.1 الحالة والأدلة الفعلية (`PARTIAL` — روابط `wa.me` يدوية فقط)
-- **ما هو منفذ فعلياً (`IMPLEMENTED` كروابط عميل):**
-  1. **زر الدعم العائم وتذييل الموقع (`src/components/FloatingWhatsAppButton.tsx`, `src/components/Footer.tsx`):** يبنيان رابط `https://wa.me/${phone}?text=...` باستخدام `VITE_SUPPORT_WHATSAPP` (أو الرقم الافتراضي `0772865632` المحول إلى `212772865632`).
-  2. **إشعار الوكالة من لوحة الإدارة (`src/components/AdminConsole.tsx` — `buildAgencyWhatsAppUrl`):** ينشئ رابط `wa.me` يدوياً يحتوي على رسالة عربية مُنسقة بتفاصيل الحجز، الضمانة، بيانات العميل، والمبلغ المتبقي (`90%`) ليقوم المشرف بفتحها وإرسالها بنفسه.
-
-### 14.3.2 المفقود والمتطلبات المستقبلية (`MISSING` / `PLANNED` — Meta WhatsApp Cloud API)
-- **الحالة الحالية:** **لا يوجد أي تكامل برمجي مع Meta WhatsApp Cloud API**. لا توجد مكتبات مراسلة في `package.json`، ولا متغيرات مثل `WHATSAPP_ACCESS_TOKEN` في `.env.example`، ولا Webhooks لاستقبال حالات التسليم، ولا قوالب معتمدة من Meta، ولا نظام WhatsApp OTP للتحقق من أرقام الهواتف.
-- **متطلبات وضوابط التنفيذ المستقبلي (`PLANNED — Blueprint` وفق المرجع 13/14):**
-  - حصر استدعاءات Meta Graph API في الخادم فقط باستخدام `System User Token` مخزن كسر خادمي مع خطة تدوير رموز.
-  - استخدام قوالب رسائل معتمدة من Meta لأحداث: `OTP` (بصلاحية قصيرة وسقف محاولات)، إشعارات الحجز، استعادة `PIN` المؤقت، وتذكيرات الإرجاع.
-  - التعامل مع أخطاء Meta الدائمة مقابل المؤقتة، وتطبيق تراجع أسي مع عشوائية (`Exponential Backoff with Jitter`) عند تلقي رمز تجاوز المعدل `#130429` مع التحقق من حدود Throughput الفعلية لحساب الأعمال وقت التفعيل.
-  - التحقق التوقيعي من Webhooks عند تفعيل مراقبة حالة الرسائل، وإعداد Fallback (عدم تعطيل مسار الحجز الأساسي عند تعطل الإشعارات غير الحرجة).
+> [!NOTE]
+> **الفرق الجوهري:** Supabase هو التكامل **الوحيد المكتمل** — الباقي إما جزئي (يعتمد على تحويل يدوي أو روابط خارجية) أو غائب تماماً. هذا **طبيعي** لمنصة في مرحلة P4، لكنه يُبرز **أولوية Stage 4**: إغلاق فجوات Vercel (Rate Limit موزع) + WhatsApp Cloud API + بوابة دفع.
 
 ---
 
-## 14.4 خدمات الدفع والبنوك
+## 1. 🏷️ منهجية التصنيف الإلزامية
 
-### 14.4.1 الحالة والأدلة الفعلية (`PARTIAL` — سجل تحويلات يدوية دون بوابات إلكترونية)
-- **ما هو منفذ فعلياً (`IMPLEMENTED` كمسار يدوي):**
-  - **بنوك المنصة (`platform_banks` في `0001`, `0007`, `seed.sql`):** جدول يخزن قنوات الاستلام المعتمدة (تم بذر 6 حسابات تجريبية في `seed.sql` هي: `CIH`, `ATTIJARI`, `BMCE`, `BP`, `BMCI`, و`CASHPLUS` بنوع قناة `bank`).
-  - **واجهة الدفع للعميل (`src/components/BankTransferCheckout.tsx`):** تعرض ملخصاً من 5 أسطر، بطاقات البنوك مع نسخ الـ `RIB`، ورفع وصل التحويل (`JPG/PNG/PDF <= 5MB`) إلى `payment-receipts`.
-  - **سجل الاستردادات والمستحقات (`payouts` و`0007`):** يدعم تسجيل طلبات استرداد العميل (`customer_refund`)، وحفظ `bank_transfer_reference`، وقيد الحفظ المحاسبي (`bookings_settlement_equation_check`: `retained_commission_amount + refunded_amount = commission_amount`).
-  - **سياسة قبول مرجع الاسترداد (المرجع 07 و`MyBookingsView.tsx`):** يقبل طلب الاسترداد حساباً بنكياً (`8..34` خانة) أو رقم هاتف مغربي (`06/07`) لمرونة التحويل عبر CashPlus أو البنوك.
-- **فجوات التنفيذ بين الخادم والواجهة (`PARTIAL`):**
-  - أعمدة `transfer_reference` و`sender_account_name` و`transfer_channel_type` وفهرس منع التكرار `uniq_booking_bank_transfer_ref` مضافة في SQL `0007`، لكن `BookingModal.tsx` لا يرسلها.
-  - إجراءات إدارة البنوك (`upsert_platform_bank`, `toggle_platform_bank`) وحقل `bankTransferReference` عند تأكيد الاسترجاع (`mark_payout_sent`) ورفض الوصل (`reject_payment`) موجودة في SQL `0007` و`adminHandlers.ts` دون واجهة أمامية في `AdminConsole.tsx`.
-  - بيانات حساب الوكالة البنكي (`agencies.bank_name`, `agencies.bank_rib`) غير مستخدمة في بوابة الوكالات لأن الوكالة تحصل `90%` مباشرة من العميل.
-
-### 14.4.2 المفقود والمتطلبات المستقبلية (`MISSING` / `PLANNED`)
-- **غير منفذ حالياً (`MISSING`):** بوابات الدفع الإلكتروني بالبطاقات البنكية (CMI، Stripe، Payzone، إلخ)، ربط APIs بنكية مباشرة للتحقق اللحظي من الرصيد، التحويلات البنكية الآلية للاستردادات، ومحلل ملفات التسوية البنكية بصيغة `CFONB`.
-- **متطلبات مستقبلية (`PLANNED — Blueprint`):** عند اعتماد صيغة `CFONB` أو بوابة دفع مستقبلاً، يجب التحقق الصارم من سلامة الملفات ومنع إعادة الاستيراد (`Idempotency`)، وعزل المحلل سطراً بسطر، وتأمين التحقق من `RIB` الوكالات بمراجعة إدارية مسبقة، وتوفير مسار التحويل اليدوي كخطة بديلة (`Fallback`) عند تعطل بوابة الدفع الإلكتروني.
+| الرمز | الحالة | الدلالة الهندسية |
+|:---:|---|---|
+| 🟢 | **IMPLEMENTED** | التكامل مبني ومربوط فعلياً في الشيفرة المصدرية وملفات الإعداد/SQL |
+| 🟡 | **PARTIAL** | التكامل موجود جزئياً (روابط خارجية أو بنية عميل/SQL أولية دون ربط API خارجي) |
+| 🔴 | **MISSING** | لا يوجد أي تنفيذ أو مكتبة أو استدعاء API |
+| 🔵 | **PLANNED** | تصميم أو متطلب مستقبلي مقترح (Blueprint) |
+| ⚠️ | **UNVERIFIED** | حالة التشغيل الحية في حسابات الاستضافة أو المفاتيح الإنتاجية |
 
 ---
 
-## 14.5 الخرائط والموقع الجغرافي
+## 2. 🗄️ Supabase
 
-### 14.5.1 الحالة والأدلة الفعلية (`PARTIAL` — الموقع بالمتصفح وحساب Haversine فقط)
-- **صلاحية المتصفح (`metadata.json`):** يصرّح بـ `"requestFramePermissions": ["geolocation"]`.
-- **تحديد الموقع في الواجهة:**
-  - `BookingModal.tsx` و`AgencyPortal.tsx`: يستدعيان `navigator.geolocation.getCurrentPosition` لالتقاط إحداثيات المستخدم أو الوكالة (`latitude`, `longitude`).
-  - `src/lib/supabase.ts`: يضم مصفوفة ثابتة لـ **12 مدينة مغربية** (`MOROCCAN_CITIES`) ودالة `findNearestMoroccanCity` لحساب أقرب مدينة بمعادلة `Haversine`.
-- **البحث الخادمي بالمسافة (`supabase/migrations/0004` — `get_nearby_cars`):**
-  - تحسب الدالة `distance_km` بمعادلة Haversine بين إحداثيات العميل وإحداثيات السيارة/الوكالة وترتب النتائج وفقها.
-  - **ملاحظة تقنية دقيقة (`PARTIAL`):** تقبل الدالة المعامل `p_radius_km` (الافتراضي `50` كم في SQL و`80` كم في `CustomerPortal.tsx`)، **لكن شرط `WHERE` لا يطبق تصفية بنصف القطر فعلياً**؛ بل يكتفي بمطابقة اسم المدينة نصياً (`LOWER(c.city) = LOWER(p_city)`).
+### 2.1 🟢 الحالة والأدلة الفعلية (IMPLEMENTED برمجياً / UNVERIFIED تشغيلياً)
 
-### 14.5.2 المفقود والمتطلبات المستقبلية (`MISSING` / `PLANNED`)
-- **غير منفذ حالياً (`MISSING`):** لا توجد مكتبات خرائط تفاعلية (Google Maps, Mapbox, Leaflet)، ولا خدمة إكمال تلقائي للعناوين أو Geocoding/Reverse Geocoding، ولا امتداد `PostGIS`، ولا تكامل مع أجهزة تتبع المركبات (GPS Trackers مثل Teltonika / Concox / Flespi).
-- **متطلبات مستقبلية (`PLANNED`):** تفعيل تصفية فعلية بنصف القطر (`distance_km <= p_radius_km`) أو `PostGIS` للبحث عبر المدن المتجاورة، دمج خريطة تفاعلية لاختيار نقطة التسليم بدلاً من النص الحر (`pickup_location`)، وتقييم ربط أجهزة GPS في المراحل المتقدمة للأسطول.
+#### الحزمة والاتصال في المتصفح
 
----
+| البند | التفصيل |
+|---|---|
+| **الحزمة** | `@supabase/supabase-js ^2.119.0` |
+| **متغيرات العميل** | `VITE_SUPABASE_URL` و`VITE_SUPABASE_ANON_KEY` مع فحص صلاحية يمنع عناوين القوالب (`your-project`, `example.com`, `unconfigured`) |
+| **Fail-Safe** | عند الغياب → `https://unconfigured.karya.invalid` · بيانات تجريبية محلية فقط في `!import.meta.env.PROD` |
 
-## 14.6 البريد الإلكتروني
+#### الاتصال في الخادم
 
-### 14.6.1 الحالة والأدلة الفعلية (`MISSING` لإرسال الرسائل)
-- **عدم وجود مزود بريد:** لا يحتوي `package.json` ولا `.env.example` ولا مجلدا `src/` أو `api/` على أي حزمة إرسال بريد إلكتروني (`resend`, `nodemailer`, `sendgrid`, `postmark`) أو إعدادات `SMTP`.
-- **الظهور المحدود للبريد في النظام:**
-  - تسجيل دخول المسؤول عبر حساب Supabase في `AdminPinModal.tsx` (يعتمد على مصادقة Supabase Auth وجدول `platform_admins.email`).
-  - عمود `bookings.customer_email` موجود في قاعدة البيانات (`0001`) وقواعد RLS (`0003`) **لكنه غير مستخدم في نموذج الحجز `BookingModal.tsx`**.
-  - تسجيل الوكالات يعتمد على الهاتف + PIN ولا يجمع بريداً إلكترونياً إطلاقاً.
+| البند | التفصيل |
+|---|---|
+| **الملف** | `src/server/supabaseAdmin.ts` |
+| **المتغيرات** | `SUPABASE_URL` (أو `VITE_SUPABASE_URL` احتياطياً) + `SUPABASE_SERVICE_ROLE_KEY` |
+| **الإعداد** | `persistSession: false` — لإدارة RPCs الإدارية وتوقيع روابط التخزين |
+| **الاحتياطي** | `SUPABASE_ANON_KEY` كخيار بديل لـ `verify_admin_pin` |
 
-### 14.6.2 المتطلبات المستقبلية (`PLANNED`)
-- اختيار مزود بريد معاملات (`Transactional Email` مثل Resend أو Postmark عبر API خادمي)، إعداد سجلات النطاق (`SPF`, `DKIM`, `DMARC`)، وإرسال إيصالات تأكيد الحجز وإشعارات الاسترداد والفواتير عند جمع البريد الإلكتروني اختيارياً أو إلزامياً.
+#### قاعدة البيانات والأمان
 
----
+| البند | التفصيل |
+|---|---|
+| **الإضافات** | `pgcrypto` (تجزئة/رموز/PINs) + `btree_gist` (منع تداخل الحجوزات) |
+| **RLS** | 15 جدولاً (0003) · `REVOKE SELECT` عن `pin_hash`, `bank_rib`, `customer_refund_rib`, `recipient_rib`, `customer_access_token_hash` |
+| **حصر الدوال الحرجة** | `transition_booking_status`, `settle_booking_internal`, `verify_admin_pin`, دوال `agency_sessions` وCron — على `service_role` (0008) |
 
-## 14.7 التحليلات والمراقبة
+#### التخزين (Storage Buckets)
 
-### 14.7.1 الحالة والأدلة الفعلية (`PARTIAL` — مراقبة تشغيلية داخلية فقط)
-- **نقطة فحص الصحة (`api/health.ts` و`server.ts`):**
-  - مسار `GET /api/health` يعيد `{ status: 'ok', service: 'karya-morocco-spa', timestamp }` للتحقق الأساسي من جاهزية الاستجابة (لا يفحص اتصال Supabase حالياً).
-- **معرف التتبع والترويسات (`src/server/http.ts`):**
-  - تولد دالة `getCorrelationId` ترويسة `X-Correlation-Id` (UUID أو التحقق من الترويسة الواردة) وتضيف `X-Content-Type-Options: nosniff` و`Referrer-Policy: strict-origin-when-cross-origin`.
-- **سجلات التدقيق والتأخير الداخلي (`0001`, `0006`, `AdminConsole.tsx`):**
-  - يسجل جدول `audit_logs` و`booking_status_history` حركات الحجوزات والوكالات والإدارة مع حقل `correlation_id` (مستخدم جزئياً في `transition_booking_status` غير أنه لم يُمرر دائماً من `adminHandlers.ts`).
-  - توفر دالة `get_operational_metrics()` مؤشرات التأخير الحية (`pending_receipts_over_15m`, `pending_actions_over_30m`, `stale_drafts_to_expire`, `open_complaints`, `pending_payouts`) وتظهر كشارة تنبيه داخل لوحة الإدارة.
+| البكت | الوصول | الحد | الصيغ | آلية الرفع/القراءة |
+|---|---|---|---|---|
+| **`payment-receipts`** | 🔒 خاص (`public = false`) | 5MB | `image/jpeg`, `image/png`, `application/pdf` | رفع بـ `createSignedUploadUrl` عبر `/api/bookings/receipt-upload` · معاينة بـ `createSignedUrl` (90 ثانية) عبر `/api/admin/receipt-url` |
+| **`car-photos`** | 🌐 عام (`public = true`) | 5MB | `image/jpeg`, `image/png`, `image/webp` | الكتابة والحذف محصوران بالإدارة (`service_role` أو `public.is_admin()`) |
 
-### 14.7.2 المفقود والمتطلبات المستقبلية (`MISSING` / `PLANNED`)
-- **غير منفذ حالياً (`MISSING`):** لا توجد أدوات تحليلات منتج/زوار (PostHog, Plausible, Google Analytics 4, Search Console)، ولا أدوات تتبع أخطاء أو APM (Sentry, Datadog, Logtail)، ولا سجلات مهيكلة (Structured JSON Logging) مركزية، ولا تنبيهات آلية للخادم خارج واجهة الإدارة، ولا جدول `system_events` المقترح في المراجع التخطيطية.
-- **متطلبات مستقبلية (`PLANNED`):** دمج تتبع الأخطاء (Sentry) بمشاركة `X-Correlation-Id` وتنقيح PII، ربط تحليلات مسار التحويل (Funnel Analytics) محترمة للخصوصية، وإطلاق تنبيهات فورية عند تعطل `/api/cron/expire-bookings` أو ارتفاع أخطاء 5xx.
+#### المزامنة اللحظية (Realtime)
 
----
+| البند | التفصيل |
+|---|---|
+| **الزناد** | `trg_bookings_broadcast_event` يرسل `booking_updated` (خالٍ من PII) إلى قناة `karya:booking-events` |
+| **الاستقبال** | البوابات الثلاث + استطلاع احتياطي كل 25 ثانية |
 
-## 14.8 تكاملات الذكاء الاصطناعي (`AI Integrations`)
+#### المهام المجدولة داخل DB (pg_cron — اختياري/UNVERIFIED)
 
-### 14.8.1 الحالة والأدلة الفعلية (`MISSING` في التنفيذ الفعلي مع إعلان غير مطابق في `metadata.json`)
-- **الدليل التوثيقي المتناقض:**
-  - يحتوي ملف `metadata.json` في السطر 5 على الإعلان: `"majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]`.
-- **الواقع الفعلي في الشيفرة:**
-  - **لا يوجد أي تنفيذ للذكاء الاصطناعي في التطبيق**: يخلو `package.json` من `@google/genai` أو أي SDK ذكاء اصطناعي؛ يخلو `.env.example` من `GEMINI_API_KEY`؛ وتخلو ملفات `src/`, `api/`, و`server.ts` من أي استدعاءات نماذج أو معالجة OCR أو توصيات أو مساعدين ذكيين.
-  - وعليه فإن الحالة الفعلية في الكود هي **`MISSING`**، مع ضرورة تحديث `metadata.json` مستقبلاً أو استكماله بتنفيذ فعلي خادمي حسب قرار المنتج.
+- `0006` تتضمن كتلة `DO $$` تسجل `karya-expire-pending-bookings` كل 10 دقائق **فقط إذا كانت `pg_cron` مثبتة**.
 
-### 14.8.2 المتطلبات المستقبلية (`PLANNED`)
-- وفق التوجه الموثق في المرجع 02 (`OCR` للوصولات) ومتطلبات الأمان، أي دمج مستقبلي لـ Gemini أو OCR لقراءة وصولات التحويل أو مراجعة جودة الأسعار **يجب** أن يعمل حصراً عبر مسارات الخادم (`/api/*`) دون تعريض مفاتيح API في المتصفح، مع إبقاء القرار المالي النهائي تحت مراجعة وتأكيد بشري/خادمي صارم.
+### 2.2 ⚠️ غير موثق ومطلوب مستقبلاً
+
+| البند | الحالة |
+|---|:---:|
+| معرف مشروع Supabase الإنتاجي الفعلي | ⚠️ UNVERIFIED |
+| سياسة النسخ الاحتياطي التلقائي واختبارات الاستعادة (RPO/RTO) | ⚠️ UNVERIFIED |
+| إعدادات Connection Pooling (PgBouncer) | ⚠️ UNVERIFIED |
+| تفعيل `pg_cron` فعلياً (أم Vercel Cron فقط) | ⚠️ UNVERIFIED |
+| **متطلبات مستقبلية** | 🔵 PLANNED: Recovery Runbook · تدوير `SUPABASE_SERVICE_ROLE_KEY` دورياً · مراجعة Connection Pooling |
 
 ---
 
-## 14.9 ضوابط البنية والأمان والسقوط الآمن والاختبارات
+## 3. ☁️ Vercel
 
-### 14.9.1 مصفوفة متغيرات البيئة الفعلية (`.env.example` و`src/server/*`)
+### 3.1 🟡 الحالة والأدلة الفعلية (PARTIAL في الإعدادات / UNVERIFIED في الاستضافة)
+
+#### التوجيه والمهام المجدولة
+
+| البند | التفصيل |
+|---|---|
+| **SPA Rewrite** | `/((?!api/|assets/|.*\..*).*) -> /index.html` |
+| **Cron** | `*/10 * * * *` يستدعي `/api/cron/expire-bookings` |
+
+#### نقاط الدخول Serverless (14 ملفاً في `/api/*`)
+
+| الفئة | الملفات |
+|---|---|
+| **الإدارة** | `admin/{session,verify-pin,logout,dashboard,action,receipt-url}.ts` |
+| **الوكالات** | `agency/{session,auth,logout,data,action}.ts` |
+| **الحجوزات** | `bookings/receipt-upload.ts` |
+| **Cron** | `cron/expire-bookings.ts` |
+| **الصحة** | `health.ts` |
+
+#### الكوكيز والتحقق
+
+| البند | التفصيل |
+|---|---|
+| **كشف البيئة** | `VERCEL === '1'` + `x-forwarded-proto` + `x-forwarded-for` |
+| **سمات الكوكي** | `Secure; SameSite=None; Partitioned` (للتوافق مع إطارات المعاينة وHTTPS) |
+| **حماية Cron** | `Authorization: Bearer <CRON_SECRET>` + `safeSecretCompare` |
+
+### 3.2 ⚠️ القيود التشغيلية والمتطلبات المستقبلية
+
+| # | القيد | التفصيل | التوصية |
+|:---:|---|---|---|
+| 1 | **Rate Limit في الذاكرة** | `rateLimitStore` في `security.ts` — Map محلي داخل Lambda · لا يشارك عبر المثيلات · يُصفَّر عند Cold Start | 🔵 PLANNED: مخزن موزع (Upstash Redis) |
+| 2 | **سر جلسة الإدارة** | غياب `ADMIN_SESSION_SECRET` → `crypto.randomBytes(32)` لكل Cold Start → تسجيل خروج عشوائي | 🔵 إلزام وجوده في الإنتاج دون قيمة افتراضية |
+| 3 | **إعدادات Vercel الفعلية** | النطاقات · SSL · `maxDuration` · سجلات Cron | ⚠️ UNVERIFIED |
+| 4 | **تنبيهات فشل Cron** | غير موجودة | 🔵 PLANNED |
+
+---
+
+## 4. 📱 WhatsApp
+
+### 4.1 🟡 الحالة والأدلة الفعلية (PARTIAL — روابط `wa.me` يدوية فقط)
+
+| البند | التفصيل |
+|---|---|
+| **زر الدعم العائم** | `FloatingWhatsAppButton.tsx` + `Footer.tsx` — يبنيان `https://wa.me/${phone}?text=...` باستخدام `VITE_SUPPORT_WHATSAPP` (افتراضي `0772865632` → `212772865632`) |
+| **إشعار الوكالة من الإدارة** | `AdminConsole.tsx` — `buildAgencyWhatsAppUrl` ينشئ رابط `wa.me` برسالة عربية منسقة (تفاصيل الحجز · الضمانة · بيانات العميل · المبلغ المتبقي 90%) يفتحها المشرف ويرسلها يدوياً |
+
+### 4.2 🔴 المفقود والمتطلبات المستقبلية (MISSING / PLANNED — Meta WhatsApp Cloud API)
+
+#### ما هو مفقود حالياً
+
+| البند | الحالة |
+|---|:---:|
+| مكتبات مراسلة في `package.json` | 🔴 MISSING |
+| `WHATSAPP_ACCESS_TOKEN` في `.env.example` | 🔴 MISSING |
+| Webhooks لاستقبال حالات التسليم | 🔴 MISSING |
+| قوالب معتمدة من Meta | 🔴 MISSING |
+| نظام WhatsApp OTP للتحقق من الأرقام | 🔴 MISSING |
+
+#### متطلبات وضوابط التنفيذ المستقبلي (PLANNED)
+
+| # | الضابط |
+|:---:|---|
+| 1 | حصر استدعاءات Meta Graph API في الخادم فقط باستخدام System User Token مخزن كسر خادمي مع خطة تدوير رموز |
+| 2 | قوالب رسائل معتمدة من Meta لأحداث: OTP (بصلاحية قصيرة وسقف محاولات) · إشعارات الحجز · استعادة PIN المؤقت · تذكيرات الإرجاع |
+| 3 | التعامل مع أخطاء Meta الدائمة مقابل المؤقتة · تطبيق Exponential Backoff with Jitter عند رمز `#130429` |
+| 4 | التحقق التوقيعي من Webhooks عند تفعيل مراقبة حالة الرسائل |
+| 5 | Fallback: عدم تعطيل مسار الحجز الأساسي عند تعطل الإشعارات غير الحرجة |
+
+---
+
+## 5. 💳 خدمات الدفع والبنوك
+
+### 5.1 🟡 الحالة والأدلة الفعلية (PARTIAL — تحويلات يدوية دون بوابات إلكترونية)
+
+| البند | التفصيل |
+|---|---|
+| **بنوك المنصة** | `platform_banks` (0001, 0007, `seed.sql`) — 6 حسابات تجريبية: CIH · ATTIJARI · BMCE · BP · BMCI · CASHPLUS |
+| **واجهة الدفع للعميل** | `BankTransferCheckout.tsx`: ملخص 5 أسطر · بطاقات البنوك مع نسخ RIB · رفع وصل (JPG/PNG/PDF ≤ 5MB) |
+| **سجل الاستردادات** | `payouts` + `0007`: `customer_refund` · `bank_transfer_reference` · `bookings_settlement_equation_check` (`retained + refunded = commission`) |
+| **سياسة قبول مرجع الاسترداد** | حساب بنكي (8..34 خانة) أو رقم هاتف مغربي (06/07) — لمرونة CashPlus أو البنوك (المرجع 07 و`MyBookingsView.tsx`) |
+
+#### ⚠️ فجوات التنفيذ بين الخادم والواجهة
+
+| # | الفجوة |
+|:---:|---|
+| 1 | أعمدة `transfer_reference`, `sender_account_name`, `transfer_channel_type`, وفهرس `uniq_booking_bank_transfer_ref` **مضافة في SQL 0007** — لكن `BookingModal.tsx` **لا يرسلها** |
+| 2 | إجراءات `upsert_platform_bank`, `toggle_platform_bank`, `bankTransferReference` عند `mark_payout_sent`, `reject_payment` — **موجودة في SQL 0007 و`adminHandlers.ts` دون واجهة أمامية** |
+| 3 | بيانات حساب الوكالة البنكي (`agencies.bank_name`, `agencies.bank_rib`) **غير مستخدمة** — لأن الوكالة تحصل 90% مباشرة من العميل |
+
+### 5.2 🔴 المفقود والمتطلبات المستقبلية (MISSING / PLANNED)
+
+#### ما هو مفقود حالياً
+
+| البند | الحالة |
+|---|:---:|
+| بوابات الدفع الإلكتروني بالبطاقات (CMI · Stripe · Payzone) | 🔴 MISSING |
+| ربط APIs بنكية مباشرة للتحقق اللحظي من الرصيد | 🔴 MISSING |
+| التحويلات البنكية الآلية للاستردادات | 🔴 MISSING |
+| محلل ملفات التسوية البنكية بصيغة CFONB | 🔴 MISSING |
+
+#### متطلبات مستقبلية (PLANNED)
+
+| # | المتطلب |
+|:---:|---|
+| 1 | التحقق الصارم من سلامة الملفات ومنع إعادة الاستيراد (`Idempotency`) |
+| 2 | عزل المحلل سطراً بسطر |
+| 3 | تأمين التحقق من RIB الوكالات بمراجعة إدارية مسبقة |
+| 4 | توفير مسار التحويل اليدوي كخطة بديلة (Fallback) عند تعطل بوابة الدفع الإلكتروني |
+
+---
+
+## 6. 🗺️ الخرائط والموقع الجغرافي
+
+### 6.1 🟡 الحالة والأدلة الفعلية (PARTIAL — GPS + Haversine فقط)
+
+| البند | التفصيل |
+|---|---|
+| **صلاحية المتصفح** | `metadata.json`: `"requestFramePermissions": ["geolocation"]` |
+| **التقاط الموقع** | `BookingModal.tsx` و`AgencyPortal.tsx` — `navigator.geolocation.getCurrentPosition` |
+| **المدن المغربية** | `MOROCCAN_CITIES` (12 مدينة) + `findNearestMoroccanCity` (Haversine) في `supabase.ts` |
+| **البحث الخادمي** | `get_nearby_cars` (0004) — تحسب `distance_km` بـ Haversine وترتب النتائج |
+
+#### ⚠️ ملاحظة تقنية دقيقة (PARTIAL)
+
+| الملاحظة | التفصيل |
+|---|---|
+| **`p_radius_km`** | تقبل الدالة المعامل (افتراضي 50 كم في SQL · 80 كم في `CustomerPortal.tsx`) — لكن `WHERE` **لا يطبق تصفية بنصف القطر فعلياً** · يكتفي بمطابقة اسم المدينة نصياً: `LOWER(c.city) = LOWER(p_city)` |
+
+### 6.2 🔴 المفقود والمتطلبات المستقبلية
+
+#### ما هو مفقود حالياً
+
+| البند | الحالة |
+|---|:---:|
+| مكتبات خرائط تفاعلية (Google Maps · Mapbox · Leaflet) | 🔴 MISSING |
+| إكمال تلقائي للعناوين (Geocoding/Reverse Geocoding) | 🔴 MISSING |
+| امتداد PostGIS | 🔴 MISSING |
+| تكامل مع أجهزة تتبع المركبات (Teltonika · Concox · Flespi) | 🔴 MISSING |
+
+#### متطلبات مستقبلية (PLANNED)
+
+| # | المتطلب |
+|:---:|---|
+| 1 | تفعيل تصفية فعلية بنصف القطر (`distance_km <= p_radius_km`) أو PostGIS للبحث عبر المدن المتجاورة |
+| 2 | دمج خريطة تفاعلية لاختيار نقطة التسليم بدلاً من النص الحر (`pickup_location`) |
+| 3 | تقييم ربط أجهزة GPS في المراحل المتقدمة للأسطول |
+
+---
+
+## 7. 📧 البريد الإلكتروني
+
+### 7.1 🔴 الحالة والأدلة الفعلية (MISSING لإرسال الرسائل)
+
+| البند | التفصيل |
+|---|---|
+| **مزود البريد** | لا `resend`/`nodemailer`/`sendgrid`/`postmark` · لا إعدادات SMTP · لا `.env.example` |
+| **الظهور المحدود** | تسجيل دخول المسؤول عبر Supabase Auth (`platform_admins.email`) · عمود `bookings.customer_email` موجود (0001) لكن **غير مستخدم** في `BookingModal.tsx` · تسجيل الوكالات يعتمد على الهاتف + PIN |
+| **الحالة** | 🔴 MISSING |
+
+### 7.2 🔵 المتطلبات المستقبلية (PLANNED)
+
+| # | المتطلب |
+|:---:|---|
+| 1 | اختيار مزود بريد معاملات (Resend/Postmark عبر API خادمي) |
+| 2 | إعداد سجلات النطاق (SPF · DKIM · DMARC) |
+| 3 | إرسال إيصالات تأكيد الحجز وإشعارات الاسترداد والفواتير عند جمع البريد اختيارياً أو إلزامياً |
+
+---
+
+## 8. 📊 التحليلات والمراقبة
+
+### 8.1 🟡 الحالة والأدلة الفعلية (PARTIAL — داخلية فقط)
+
+| البند | التفصيل |
+|---|---|
+| **`/api/health`** | `{ status: 'ok', service: 'karya-morocco-spa', timestamp }` — **لا يفحص اتصال Supabase** |
+| **`X-Correlation-Id`** | `getCorrelationId` (UUID أو التحقق من الترويسة الواردة) + `X-Content-Type-Options: nosniff` + `Referrer-Policy: strict-origin-when-cross-origin` |
+| **`audit_logs` + `booking_status_history`** | تسجيل حركات الحجوزات والوكالات والإدارة مع `correlation_id` (مستخدم جزئياً في `transition_booking_status` · **لم يُمرَّر دائماً من `adminHandlers.ts`**) |
+| **`get_operational_metrics()`** | 5 مؤشرات: `pending_receipts_over_15m` · `pending_actions_over_30m` · `stale_drafts_to_expire` · `open_complaints` · `pending_payouts` — شارة تنبيه في لوحة الإدارة |
+
+### 8.2 🔴 المفقود والمتطلبات المستقبلية
+
+#### ما هو مفقود حالياً
+
+| البند | الحالة |
+|---|:---:|
+| أدوات تحليلات المنتج/الزوار (PostHog · Plausible · GA4 · Search Console) | 🔴 MISSING |
+| أدوات تتبع أخطاء أو APM (Sentry · Datadog · Logtail) | 🔴 MISSING |
+| سجلات مهيكلة (Structured JSON Logging) مركزية | 🔴 MISSING |
+| تنبيهات آلية للخادم خارج واجهة الإدارة | 🔴 MISSING |
+| جدول `system_events` المقترح في المراجع التخطيطية | 🔴 MISSING |
+
+#### متطلبات مستقبلية (PLANNED)
+
+| # | المتطلب |
+|:---:|---|
+| 1 | دمج تتبع الأخطاء (Sentry) بمشاركة `X-Correlation-Id` وتنقيح PII |
+| 2 | ربط تحليلات مسار التحويل (Funnel Analytics) محترمة للخصوصية |
+| 3 | إطلاق تنبيهات فورية عند تعطل `/api/cron/expire-bookings` أو ارتفاع أخطاء 5xx |
+
+---
+
+## 9. 🤖 تكاملات الذكاء الاصطناعي (AI)
+
+### 9.1 🔴 الحالة والأدلة الفعلية (MISSING مع إعلان غير مطابق)
+
+| البند | التفصيل |
+|---|---|
+| **الإعلان في `metadata.json:5`** | `"majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]` |
+| **الواقع الفعلي** | لا `@google/genai` في `package.json` · لا `GEMINI_API_KEY` في `.env.example` · لا استدعاءات نماذج أو OCR أو توصيات أو مساعدين أذكياء في `src/`, `api/`, `server.ts` |
+| **الحالة** | 🔴 MISSING — مع ضرورة تحديث `metadata.json` أو استكماله بتنفيذ فعلي خادمي حسب قرار المنتج |
+
+### 9.2 🔵 المتطلبات المستقبلية (PLANNED)
+
+| # | المتطلب |
+|:---:|---|
+| 1 | أي دمج مستقبلي لـ Gemini أو OCR لقراءة وصولات التحويل أو مراجعة جودة الأسعار — **يعمل حصراً عبر مسارات الخادم** (`/api/*`) دون تعريض مفاتيح API في المتصفح |
+| 2 | إبقاء القرار المالي النهائي تحت مراجعة وتأكيد بشري/خادمي صارم |
+
+---
+
+## 10. 🔑 مصفوفة متغيرات البيئة الفعلية
+
 | المتغير | النطاق | الحالة | الغرض الفعلي |
-| :--- | :--- | :--- | :--- |
-| `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` | عميل (عام) | `IMPLEMENTED` | اتصال المتصفح بـ Supabase تحت حماية RLS. |
-| `VITE_SUPPORT_WHATSAPP` | عميل (عام) | `IMPLEMENTED` | رقم الواتساب لدعم العملاء (افتراضي `0772865632`). |
-| `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_ANON_KEY` | خادم (سري جداً) | `IMPLEMENTED` | تنفيذ RPCs الإدارة والوكالات وإصدار روابط Storage الموقعة. |
-| `ADMIN_PIN` | خادم (سري) | `IMPLEMENTED` | التحقق من دخول لوحة الإدارة (مع احتياطي `verify_admin_pin`). |
-| `ADMIN_SESSION_SECRET` | خادم (سري) | `IMPLEMENTED` / حساس | توقيع HMAC لجلسات الإدارة والوكالات (يتولد عشوائياً إن غاب!). |
-| `CRON_SECRET` | خادم (سري) | `IMPLEMENTED` | حماية مسار `/api/cron/expire-bookings`. |
-| `WHATSAPP_*` / `GEMINI_API_KEY` / `SMTP_*` / `SENTRY_DSN` | خادم (مستقبلي) | `MISSING` | غير موجودة حالياً وتضاف عند تفعيل تكاملاتها. |
+|---|:---:|:---:|---|
+| `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` | عميل (عام) | 🟢 IMPLEMENTED | اتصال المتصفح بـ Supabase تحت حماية RLS |
+| `VITE_SUPPORT_WHATSAPP` | عميل (عام) | 🟢 IMPLEMENTED | رقم الواتساب لدعم العملاء (افتراضي `0772865632`) |
+| `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_ANON_KEY` | خادم (سري جداً) | 🟢 IMPLEMENTED | تنفيذ RPCs الإدارة والوكالات وإصدار روابط Storage الموقعة |
+| `ADMIN_PIN` | خادم (سري) | 🟢 IMPLEMENTED | التحقق من دخول لوحة الإدارة (مع احتياطي `verify_admin_pin`) |
+| `ADMIN_SESSION_SECRET` | خادم (سري) | 🟢 IMPLEMENTED / 🔴 حساس | توقيع HMAC لجلسات الإدارة والوكالات — **يتولد عشوائياً إن غاب!** |
+| `CRON_SECRET` | خادم (سري) | 🟢 IMPLEMENTED | حماية مسار `/api/cron/expire-bookings` |
+| `WHATSAPP_*` / `GEMINI_API_KEY` / `SMTP_*` / `SENTRY_DSN` | خادم (مستقبلي) | 🔴 MISSING | تُضاف عند تفعيل تكاملاتها |
 
-### 14.9.2 السقوط الآمن (`Fallback`) وحالة الاختبارات
-- **ما هو منفذ (`IMPLEMENTED` / `PARTIAL`):**
-  - تعطل أو غياب إعدادات Supabase في الإنتاج يضبط `isSupabaseConfigured = false` فيتجنب الواجهة عرض البيانات التجريبية في الإنتاج ويظهر رسائل خطأ عربية دون كشف الأسرار أو مفاتيح الخادم؛ وخادمياً تعاد حالة `503 notConfigured`.
-  - عدم تكرار العمليات الحرجة عند إعادة المحاولة مؤمّن عبر جدول `idempotency_keys` (`create_booking`, `submit_payment_receipt`, `request_full_refund`, `admin_verify_payment`, `admin_mark_payout_sent`).
-  - تشمل اختبارات المشروع (`src/lib/__tests__/karyaPolicyAndSecurity.test.ts` عبر `vitest`) فحوصات وحدة لسياسات التسعير والضمانة والتحقق النصي من بنية هجرات SQL `0001..0008`، **بينما تغيب تماماً (`MISSING`) اختبارات التكامل الحية (Integration/E2E) مع Supabase أو Vercel Cron أو أي مزود خارجي، كما أن نتائج تشغيل الاختبارات في هذه البيئة غير منفذة (`UNVERIFIED`)**.
-- **متطلبات مستقبلية (`PLANNED`):** اعتماد نمط قاطع الدائرة (`Circuit Breaker`)، مهل انتظار صارمة (`Strict Timeouts`) للاتصالات الخارجية، اختبارات تكامل شاملة مع محاكاة الأعطال، فحص الأسرار الآلي (`Secret Scanning`)، وتعميق فحص `/api/health` ليشمل جاهزية الاتصال الخادمي عند الطلب المصرح به.
+---
+
+## 11. 🛡️ Fallback والاختبارات
+
+### 11.1 🟢 ما هو منفذ (IMPLEMENTED / PARTIAL)
+
+| البند | التفصيل |
+|---|---|
+| **Fail-Safe Supabase** | غياب إعدادات Supabase في الإنتاج → `isSupabaseConfigured = false` → الواجهة تتجنب البيانات التجريبية وتعرض رسائل خطأ عربية دون كشف الأسرار · خادمياً 503 `notConfigured` |
+| **منع التكرار** | `idempotency_keys` لـ: `create_booking`, `submit_payment_receipt`, `request_full_refund`, `admin_verify_payment`, `admin_mark_payout_sent` |
+| **الاختبارات** | `karyaPolicyAndSecurity.test.ts` (vitest) — فحوصات وحدة لسياسات التسعير والضمانة والتحقق النصي من بنية 0001..0008 |
+| **⚠️ فجوة** | **تغيب تماماً اختبارات التكامل الحية** (Integration/E2E) مع Supabase أو Vercel Cron أو أي مزود خارجي · نتائج تشغيل الاختبارات في هذه البيئة **UNVERIFIED** |
+
+### 11.2 🔵 متطلبات مستقبلية (PLANNED)
+
+| # | المتطلب |
+|:---:|---|
+| 1 | اعتماد نمط قاطع الدائرة (Circuit Breaker) |
+| 2 | مهل انتظار صارمة (Strict Timeouts) للاتصالات الخارجية |
+| 3 | اختبارات تكامل شاملة مع محاكاة الأعطال |
+| 4 | فحص الأسرار الآلي (Secret Scanning) |
+| 5 | تعميق فحص `/api/health` ليشمل جاهزية الاتصال الخادمي عند الطلب المصرح به |
+
+---
+
+> **حالة الوثيقة:** 🟡 **حالة مزدوجة** — تدقيق التكاملات الفعلية (IMPLEMENTED / PARTIAL / MISSING) + Blueprint مستهدف (PLANNED).
+> **مصدر الحقيقة:** `package.json` · `vercel.json` · `.env.example` · `supabase/migrations/` · `src/server/` · `src/lib/supabase.ts` · `metadata.json`.
+> **ملاحظة:** **Supabase هو التكامل الوحيد المكتمل برمجياً**. الباقي إما جزئي (Vercel · WhatsApp · الدفع · الخرائط · التحليلات) أو غائب (البريد · AI). **أولوية Stage 4:** إغلاق فجوات Vercel (Rate Limit موزع + `ADMIN_SESSION_SECRET` إلزامي) + WhatsApp Cloud API + بوابة دفع.
