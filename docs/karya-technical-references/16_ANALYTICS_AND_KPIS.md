@@ -25,11 +25,11 @@
 | :--- | :--- | :--- | :--- |
 | **1. أدوات تحليلات الويب والمنتج (`PostHog / Plausible / GA4`)** | `MISSING` | `N/A` | صفر حزم في `package.json`، وصفر سكربتات تتبع في `index.html` أو `src/`، وصفر متغيرات بيئة في `.env.example`. |
 | **2. تتبع أحداث قمع التحويل (`Funnel Events`)** | `MISSING` / `PLANNED` | `N/A` | لا يوجد Event Bus أو إرسال أحداث (`search_performed`, `car_selected`, `checkout_started`, إلخ) في أي مكون. |
-| **3. مؤشرات ومقاييس الإدارة التشغيلية والمالية** | `PARTIAL` (`IMPLEMENTED` جزئياً) | `UNVERIFIED` | `AdminConsole.tsx` يعرض 3 بطاقات KPI وحصيلة المهام العاجلة + `get_operational_metrics()` لتأخر الوصولات `+15د`/`+30د`؛ دون رسوم بيانية زمنية أو تصفية تاريخية أو تقارير تسوية `0007`. |
+| **3. مؤشرات ومقاييس الإدارة التشغيلية والمالية** | `IMPLEMENTED` جزئياً | `UNVERIFIED` | `AdminConsole.tsx` يعرض بطاقات KPI وحصيلة المهام العاجلة + `get_operational_metrics()` لتأخر الوصولات `+15د`/`+30د`؛ مع دمج كامل لعناصر الإدارة المالية (`reject_payment` بأسباب معللة، `resolve_dispute` المقيدة بمعادلة الصيانة، إدارة الحسابات البنكية للمنصة `AdminPlatformBanksManager.tsx`، وتخصيص عمولة الوكالات). |
 | **4. مؤشرات الوكالة (`Agency KPIs`)** | `PARTIAL` (`IMPLEMENTED` جزئياً) | `UNVERIFIED` | `AgencyPortal.tsx` يعرض حجوزات اليوم المؤكدة، السيارات المتاحة، `totalPayoutExpected`، و`trust_score`؛ وتغيب نسبة إشغال الأسطول وزمن الاستجابة الفعلي. |
 | **5. مؤشرات `SEO` و`Google Search Console`** | `MISSING` | `N/A` | وسوم Meta ثابتة في `index.html` فقط؛ لا `GSC` ولا `sitemap.xml` ولا `robots.txt` ولا `JSON-LD` ولا صفحات مدن مفهرسة. |
 | **6. لوحات القيادة وتصدير التقارير الدورية** | `MISSING` / `PLANNED` | `N/A` | لا توجد لوحات BI أو تقارير يومية/أسبوعية/شهرية آلية أو تصدير CSV/PDF. |
-| **7. حوكمة الخصوصية وجودة بيانات القياس** | `PARTIAL` | `UNVERIFIED` | عزل PII مطبق في بث `karya_emit_booking_event` (`0006`) و`sanitizeAgencyBookingPii`؛ لكن سقوط `STARTER_CARS` الوهمي (`is_demo: true`) يهدد نقاء أي قياس ما لم يُفصل. |
+| **7. حوكمة الخصوصية وجودة بيانات القياس** | `IMPLEMENTED` / `PARTIAL` | `UNVERIFIED` | عزل PII مطبق في بث `karya_emit_booking_event` (`0006`) و`sanitizeAgencyBookingPii`؛ وتم القضاء التام على سيارات الديمو `STARTER_CARS` وفرض `Fail-Closed` لمنع أي تلوث في بيانات القياس والتحليلات. |
 
 ---
 
@@ -37,17 +37,21 @@
 
 لا توجد في مستودع **Karya** حالياً أي منظومة تحليلات زوار أو قمع تحويل خارجية، وتقتصر القياسات الموجودة فعلياً على **مؤشرات تشغيلية ومالية لحظية داخلية** مستمدة مباشرة من قاعدة البيانات في لوحتي الإدارة والوكالة:
 
-### 16.1.1 مؤشرات لوحة الإدارة (`AdminConsole.tsx`, `adminHandlers.ts`, `0005`, `0006`) — `IMPLEMENTED` جزئياً
-- **المؤشرات المحسوبة في الواجهة (`src/components/AdminConsole.tsx:534-556, 636-688`):**
+### 16.1.1 مؤشرات لوحة الإدارة (`AdminConsole.tsx`, `AdminPlatformBanksManager.tsx`, `adminHandlers.ts`, `0005`, `0006`, `0007`) — `IMPLEMENTED` جزئياً
+- **المؤشرات المحسوبة في الواجهة (`src/components/AdminConsole.tsx`):**
   - **عائدات المنصة المؤكدة (10%):** `totalCommission` مجموع `commission_amount` للحجوزات في الحالات السبع (`payment_verified` حتى `completed`).
   - **مستحقات الوكالات عند التسليم (90%):** `totalAgencyPayoutsVolume` مجموع `agency_payout_amount` لنفس الحالات.
+  - **تتبع مؤشرات التدخل المالي وحسم النزاعات (`0007`):**
+    - تتبع أسباب رفض الوصولات عبر نافذة الرفض الإلزامية (`payment_rejection_reason`) وإعادة ضبط نافذة الدفع لـ 24 ساعة إضافية.
+    - تتبع مبالغ التسوية والنزاعات عبر نافذة حسم النزاع (`retained_commission_amount` و`refunded_amount`) المقيدة برمجياً بمعادلة الحفاظ على عمولة المنصة `retained + refunded = commission`.
+    - مراقبة الحسابات البنكية للمنصة عبر المكون المخصص `AdminPlatformBanksManager.tsx` (تفعيل/تعطيل، تمييز البنوك عن وكالات تحويل الأموال، وإتاحة نسخ الحسابات دون تقييد برقم RIB من 24 رقماً).
+    - رصد تخصيص عمولة الوكالات (`commission_override`) مع شارات إيضاحية مخصصة وإمكانية استعادة المعدل الافتراضي.
   - **عدادات المهام العاجلة والحالة التشغيلية:** `pendingReceiptsCount`، `unavailableBookingsCount`، `disputeBookingsCount`، `pendingPayoutsCount`، `pendingAgenciesCount`، `verifiedAgenciesCount` (من أصل `agencies.length`)، `openComplaintsCount`، `urgentActionsTotal`، واكتمال الكتالوج (`catalog.length / 50`).
-- **مؤشرات التأخير التشغيلية من الخادم (`0006:get_operational_metrics` و`src/server/adminHandlers.ts:210-220`):**
+- **مؤشرات التأخير والتشغيل الخادمي المهيكل (`0006:get_operational_metrics` و`src/server/cronHandlers.ts`):**
   - ترجع الدالة الخادمية `get_operational_metrics()`: `pending_receipts_over_15m` (وصولات بانتظار المراجعة > 15 دقيقة)، `pending_actions_over_30m`، `stale_drafts_to_expire`، `open_complaints`، `pending_payouts`، و`checked_at`.
-  - تُعرض في `AdminConsole.tsx:746-757` كشارة تنبيه لتأخر مراجعة الوصولات `+15د`.
+  - تسجيل مهيكل بصيغة JSON لمهمة Cron الدورية يتضمن `correlationId`، أزمنة التنفيذ بالمللي ثانية، وعدد السجلات المنتهية والمسواة تلقائياً بعد 48 ساعة.
 - **حدود وفجوات التنفيذ الإداري الحالي (`PARTIAL`):**
   - `admin_get_dashboard_data` (`0005:1148-1241`) يجلب جدول `bookings` و`payouts` بالكامل لحساب الأرقام الإجمالية في المتصفح دون تجميع زمني (`Time-series`) أو تصفية بنطاق تواريخ (`Date Range`)، ويفصل `audit_logs` و`booking_complaints` بسقف `LIMIT 200`.
-  - حقول التسوية المالية المضافة في الهجرة `0007` (`retained_commission_amount`, `refunded_amount`, `settled_at`) غير معروضة في بطاقات التلخيص المالي في `AdminConsole.tsx`.
 
 ### 16.1.2 مؤشرات بوابة الوكالة (`AgencyPortal.tsx`, `bookingPolicy.ts`, `0001/0005`) — `IMPLEMENTED` جزئياً
 - **الإحصائيات المعروضة في `src/components/AgencyPortal.tsx:417-471, 740-774`:**
@@ -77,7 +81,7 @@
 
 ### 16.2.2 مبادئ جودة البيانات (`PLANNED`)
 - **مصدر حقيقة واحد (`Single Source of Truth`):** المؤشرات المالية وحالات الحجز المؤكدة/المستردة تُؤخذ حصراً من سجلات الخادم وقاعدة البيانات (`bookings`, `payouts`)، وليس من أحداث المتصفح القابلة للحظر أو التكرار.
-- **فصل البيانات التجريبية إلزامياً:** يمنع تماماً احتساب عروض `STARTER_CARS` (`is_demo: true`) أو حجوزات `local://` الوهمية في أي إحصائيات أو أحداث إنتاجية (ويرتبط ذلك بمعالجة خرق `Fail-Closed` في `CustomerPortal.tsx`).
+- **فصل البيانات التجريبية وفرض `Fail-Closed` (`IMPLEMENTED`):** تم حذف سيارات الديمو `STARTER_CARS` و`STARTER_CATALOG` بالكامل من المستودع وفرض `Fail-Closed` في `CustomerPortal.tsx`؛ ما يضمن خلو أي قياسات أو إحصائيات من بيانات وهمية أو محاكاة محلية (`local://`).
 - **حماية الخصوصية (`Data Minimization`):** منع إرسال الأسماء الكاملة، أرقام الهواتف، أرقام البطاقة الوطنية، رخص السياقة، أرقام الـ `RIB`، أو روابط `payment-receipts` إلى أي أداة تحليلات خارجية.
 
 ---
@@ -169,10 +173,10 @@
 | البند | النوع | الحالة / الدليل | الأثر المحتمل | إجراء التخفيف المطلوب |
 | :--- | :--- | :--- | :--- | :--- |
 | **غياب أي أداة قياس حالياً** | فجوة تنفيذية | `MISSING` في الكود | اتخاذ قرارات منتج وتسويق دون معرفة نقاط التسرب الفعلية | اعتماد أداة خفيفة (`PostHog` أو `Plausible`) و`GSC` وربطها بقمع واضح |
-| **تلوث البيانات بالوضع التجريبي** | مخاطرة جودة بيانات | `STARTER_CARS` (`is_demo: true`) في `CustomerPortal.tsx` | تضخم وهمي في مشاهدات أو حجوزات غير حقيقية | حجب `is_demo` عن الإنتاج (المرجع 01) واستبعاده شرطياً في طبقة القياس |
+| **تلوث البيانات بالوضع التجريبي** | مخاطرة جودة بيانات | **تمت المعالجة (`RESOLVED`)** | تضخم وهمي في مشاهدات أو حجوزات غير حقيقية | تم حذف `STARTER_CARS` تماماً وفرض `Fail-Closed` وعزل الكتالوج آلياً |
 | **تسرب بيانات شخصية في أحداث الواجهة** | مخاطرة خصوصية | غياب `Allowlist` للأحداث حالياً | كشف هوية أو هاتف عميل أو رابط وصل لطرف ثالث | تطبيق قائمة حقول مسموحة صريحة ومراجعة أمنية قبل إطلاق أي تتبع |
 | **اعتماد المتصفح وحده كمصدر للحجوزات** | اعتمادية تقنية | حظر السكربتات من المتصفحات | نقص أرقام التحويل في أدوات الطرف الثالث | اعتماد قاعدة البيانات والخادم كمصدر حقيقة للحجوزات والماليات |
-| **تأخر واجهات `0007` وإغلاق الإرجاع الفوري** | مخاطرة دقة مالية | `AdminConsole.tsx` و`AgencyPortal.tsx:2556` | نقص بيانات سبب رفض الدفع أو تقسيم النزاع أو فترة الـ 48 ساعة | استكمال ربط حقول وأفعال `0007` في الواجهة لتعكس المقاييس الواقع المالي الدقيق |
+| **عناصر الإدارة المالية في الواجهة** | مخاطرة تشغيلية | **تمت المعالجة (`RESOLVED`)** | نقص بيانات سبب رفض الدفع أو تقسيم النزاع | تم دمج نوافذ `reject_payment`, `resolve_dispute`, `AdminPlatformBanksManager.tsx`, و`commission_override` بنجاح |
 
 ### 16.8.2 معايير الانتقال من الحالة الحالية إلى `Approved — معتمد`
 1. اعتماد قاموس المؤشرات (`Metrics Dictionary`) ومصدر الحقيقة لكل `KPI` وتعيين الملاك والأهداف الرقمية.

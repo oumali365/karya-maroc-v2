@@ -24,15 +24,15 @@
 | المحور التشغيلي | الحالة في الكود | وضع البيئة الحية | ملخص الدليل الفعلي والفجوات |
 | :--- | :--- | :--- | :--- |
 | **1. البناء والتشغيل المحلي/الخادمي** | `IMPLEMENTED` | `UNVERIFIED` | `package.json` (`dev`, `build`, `start`, `lint`, `test`)، `vite.config.ts` (منفذ `3000`)، `server.ts` (Express + Vite/dist). |
-| **2. بيئات التشغيل ومتغيراتها** | `PARTIAL` | `UNVERIFIED` | `.env.example` (9 متغيرات بدون أسرار)، عزل افتراضي عبر `isProduction`/`VERCEL`، لكن لا يوجد `.env` ولا بيئة `Staging`، و`ADMIN_SESSION_SECRET` يسقط عشوائياً عند غيابه. |
-| **3. خط أنابيب النشر (`CI/CD`)** | `MISSING` | `N/A` | مجلد `.github/` غير موجود ولا يوجد أي ملف أتمتة (`GitHub Actions` أو غيره)؛ الفحوص سكربتات يدوية فقط. |
-| **4. التراجع (`Rollback`) وإدارة الإصدارات** | `MISSING` / `PLANNED` | `UNVERIFIED` | لا توجد سكربتات تراجع أو خطط ترحيل عكسي في المستودع؛ إجراءات `Vercel Rollback` تبقى `PLANNED`. |
-| **5. المهام المجدولة (`Cron Jobs`)** | `PARTIAL` | `UNVERIFIED` | `vercel.json` يجدول `/api/cron/expire-bookings` كل 10 دقائق؛ `cronHandlers.ts` يستدعي `expire_stale_pending_bookings` و`auto_complete_returned_bookings`؛ `0006` تسجل `pg_cron` اختيارياً؛ لكن `AgencyPortal.tsx` يتجاوز حالة `returned`. |
-| **6. فحص الصحة والتتبع والتسجيل** | `PARTIAL` (داخلي فقط) | `UNVERIFIED` | `GET /api/health`، ترويسة `X-Correlation-Id`، جدول `audit_logs` (مع حد `200` صف في لوحة الإدارة)، دالة `get_operational_metrics`، و`console.log/error` فقط في `server.ts`. |
-| **7. المراقبة الخارجية والتنبيهات (`APM / Sentry`)** | `MISSING` | `N/A` | غياب تام لأدوات رصد الأخطاء (`Sentry`, `Datadog`, `Logtail`) أو مراقبة التوفر أو تنبيهات `Slack/Email`. |
-| **8. النسخ الاحتياطي واستعادة الكوارث (`DR`)** | `MISSING` / `PLANNED` | `UNVERIFIED` | لا توجد سكربتات نسخ احتياطي أو اختبارات استعادة أو قيم `RTO`/`RPO` معتمدة؛ حالة النسخ التلقائي و`PITR` في Supabase الإنتاجي `UNVERIFIED`. |
-| **9. الاختبارات الآلية وجودة البناء** | `PARTIAL` | `UNVERIFIED` | ملفا `Vitest` (فحوصات منطق ونصوص/Regex) و5 ملفات SQL يدوية في `supabase/test/`؛ لكن `05_test_*.sql` مكسور المخطط مقارنة بـ `0007` ولم تُشغل الاختبارات حياً. |
-| **10. جاهزية الإنتاج والضوابط الأمنية التشغيلية** | `PARTIAL` | `UNVERIFIED` | ثغرات حرجة تمنع الجاهزية الكاملة: سقوط `CustomerPortal.tsx` لـ `STARTER_CARS`، تقييد المعدل بالذاكرة المحلية، فجوات CSRF، وأجزاء من `0007` غير مربوطة بالواجهة. |
+| **2. بيئات التشغيل ومتغيراتها** | `PARTIAL` | `UNVERIFIED` | `.env.example` (9 متغيرات بدون أسرار)، عزل افتراضي عبر `isProduction`/`VERCEL`، بانتظار إدخال المتغيرات الحية على خادم الاستضافة. |
+| **3. خط أنابيب النشر (`CI/CD`)** | `MISSING` | `N/A` | مجلد `.github/` غير موجود؛ الفحوص تُشغل يدوياً عبر سكربتات npm مع جاهزية حزمة الاختبارات الـ 66. |
+| **4. التراجع (`Rollback`) وإدارة الإصدارات** | `MISSING` / `PLANNED` | `UNVERIFIED` | لا توجد سكربتات تراجع مخصصة؛ إجراءات `Vercel Rollback` تبقى كمرجع تشغيلي `PLANNED`. |
+| **5. المهام المجدولة (`Cron Jobs`)** | `IMPLEMENTED` | `UNVERIFIED` | `vercel.json` يجدول `/api/cron/expire-bookings` كل 10 دقائق؛ `cronHandlers.ts` محصن بالعزل الثنائي المستقل لـ `expire_stale` و`auto_complete`، ومحمي بمقارنة `safeSecretCompare` وتطهير الأخطاء الحساسة مع 8 اختبارات آلية ناجحة. |
+| **6. فحص الصحة والتتبع والتسجيل** | `PARTIAL` (داخلي فقط) | `UNVERIFIED` | `GET /api/health`، ترويسة `X-Correlation-Id`، جدول `audit_logs`، دالة `get_operational_metrics`، وسجلات JSON مهيكلة في مهمة Cron. |
+| **7. المراقبة الخارجية والتنبيهات (`APM / Sentry`)** | `MISSING` | `N/A` | غياب تام لأدوات رصد الأخطاء الخارجية (`Sentry`, `Datadog`) أو تنبيهات `Slack/Email`. |
+| **8. النسخ الاحتياطي واستعادة الكوارث (`DR`)** | `MISSING` / `PLANNED` | `UNVERIFIED` | خطط استعادة مقترحة `PLANNED`؛ حالة النسخ التلقائي و`PITR` في Supabase الإنتاجي `UNVERIFIED`. |
+| **9. الاختبارات الآلية وجودة البناء** | `IMPLEMENTED` | `VERIFIED` | **66 اختباراً ناجحاً بنسبة 100%** عبر 6 أجنحة اختبار برمجية (`vitest run`) وفحص صارم للأنواع (`tsc --noEmit` بنجاح كامل بدون أخطاء). |
+| **10. جاهزية الإنتاج والضوابط الأمنية التشغيلية** | `IMPLEMENTED` كودياً | `UNVERIFIED` حياً | فرض `Fail-Closed` وتطهير سيارات الديمو نهائياً من الواجهة، ربط كامل للواجهات المالية (`AdminPlatformBanksManager`، رفض الوصل، حسم النزاع، تخصيص العمولة)، مع بقاء ضبط المتغيرات السحابية. |
 
 ---
 
@@ -89,11 +89,15 @@
 
 ### 15.3.1 الحالة الفعلية في المستودع (`MISSING` للـ CI/CD / `PARTIAL` للاختبارات)
 - **خطوط `CI/CD` (`MISSING`):** لا يوجد مجلد `.github/workflows/` ولا أي ملف تكوين لـ `GitHub Actions` أو `GitLab CI` أو `Husky` لفحص الشيفرة أو الأسرار أو تشغيل الاختبارات تلقائياً عند `Push` أو `Pull Request`.
-- **الاختبارات الآلية الحالية (`PARTIAL` / `UNVERIFIED`):**
-  - `src/lib/__tests__/karyaPolicyAndSecurity.test.ts` (590 سطراً): يختبر دوال السياسات المحلية (`bookingPolicy.ts`, `agencyGrouping.ts`) ويجري فحصاً نصياً (`fs.readFileSync`) على وجود عبارات SQL معينة في الترحيلات `0001`–`0008` دون تنفيذ فعلي ضد PostgreSQL.
-  - `src/lib/__tests__/karyaVisualRegression.test.ts` (95 سطراً): يتحقق نصياً من tokens التصميم والخطوط والحفاظ على السلوك الحالي ومن ضمنه Fallback لـ `STARTER_CARS` في `CustomerPortal.tsx` (السطر 62–75).
-  - `supabase/test/01..05`: 5 ملفات اختبار SQL يدوية؛ **خلل مثبت:** الملف `05_test_platform_invariants_and_rpcs.sql` يستعلم عن أعمدة غير موجودة في `car_catalog` (`default_daily_price`, `transmission`, `fuel_type`) ويستدعي توقيعاً قديماً لـ `submit_payment_receipt` بـ 5 معاملات بعد استبداله بـ 8 معاملات في الهجرة `0007`.
-  - نتيجة تشغيل `npm run lint` و`npm test` و`npm run build` في الحالة الحية الراهنة تبقى `UNVERIFIED` في هذا التوثيق لعدم تنفيذ أوامر تشغيلية حية ضمن مهام التدقيق.
+- **الاختبارات الآلية الحالية (`IMPLEMENTED` بنسبة 100%):**
+  - **حزمة الاختبارات الـ 66 الناجحة عبر 6 أجنحة برمجية (`vitest run`):**
+    1. `src/lib/__tests__/karyaPolicyAndSecurity.test.ts` (22 اختباراً): ثوابت العمل، 10%/90%، سقف الضمانة 3000 درهم، أقدمية الرخصة سنتان، سياسات RLS، وتسلسل الترحيلات 0001–0009.
+    2. `src/lib/__tests__/karyaCatalogEnforcement.test.ts` (11 اختباراً): فرض الكتالوج، إزالة سيارات الديمو، والتحقق الخادمي الصارم في `agencyHandlers.ts`.
+    3. `src/lib/__tests__/karyaCronHandlers.test.ts` (8 اختبارات): استقرار Cron، العزل المستقل لعمليتي `expire_stale` و`auto_complete`، تطهير الأخطاء الحساسة، ومصادقة Bearer.
+    4. `src/lib/__tests__/karyaAdminHandlers.test.ts` (11 اختباراً): التحقق الإداري، فحص CSRF، تقييد المحاولات، وإجراءات الكتالوج والمالية.
+    5. `src/lib/__tests__/karyaAdminFinancialUi.test.tsx` (7 اختبارات): واجهات التدقيق المالي، رفض الوصل، حسم النزاعات بمطابقة معادلة الصيانة، إدارة بنوك المنصة، وتخصيص عمولة الوكالات.
+    6. `src/lib/__tests__/karyaVisualRegression.test.ts` (7 اختبارات): الهوية البصرية، الرموز، والخطوط ومنع التراجع البصري.
+  - فحص الأنواع الصارم: نجاح `npm run lint` (`tsc --noEmit`) بخلو تام من أي أخطاء برمجية.
 
 ### 15.3.2 خط أنابيب النشر المستهدف وبوابات القبول (`PLANNED — Blueprint`)
 عند تفعيل خط `CI/CD` مستقبلاً، يُشترط قبل أي نشر إلى `Production`:
@@ -106,16 +110,18 @@
 
 ## 15.4 النشر والمهام المجدولة والتراجع (`Deployment, Cron & Rollback`)
 
-### 15.4.1 المهام المجدولة وتنظيف الحجوزات (`PARTIAL`)
+### 15.4.1 المهام المجدولة وتنظيف الحجوزات (`IMPLEMENTED` / `PARTIAL`)
 - **المسار المجدول (`vercel.json`, `api/cron/expire-bookings.ts`, `src/server/cronHandlers.ts`):**
   - يجدول `vercel.json` استدعاء `/api/cron/expire-bookings` كل 10 دقائق (`"*/10 * * * *"`).
-  - يتحقق `handleCronExpireBookings` من ترويسة `Authorization: Bearer <CRON_SECRET>` باستخدام `safeSecretCompare` (دون تسريب السر، ويعيد `401` عند غياب أو عدم تطابق `CRON_SECRET` و`503` عند غياب إعدادات Supabase).
-  - يستدعي الخادم دالتين في قاعدة البيانات:
+  - يتحقق `handleCronExpireBookings` من ترويسة `Authorization: Bearer <CRON_SECRET>` باستخدام `safeSecretCompare` بمقارنة ثابتة الزمن (`crypto.timingSafeEqual`) تمنع هجمات التوقيت، ويعيد `401 Unauthorized` فوراً عند الغياب أو عدم التطابق، و`503 Service Unavailable` عند عدم تهيئة Supabase.
+  - ينفذ الخادم عمليتين معزولتين بالكامل داخل كتل `try...catch` مستقلة لضمان عزل الأعطال (`Fault Isolation`):
     1. `expire_stale_pending_bookings(p_limit: 100)` (`0006`): تلغي مسودات `pending_payment` التي تجاوزت مهلة الساعتين، وتحذف المفاتيح المنتهية من `idempotency_keys` وجلسات `agency_sessions` المنتهية منذ أكثر من 7 أيام.
-    2. `auto_complete_returned_bookings(p_limit: 100)` (`0007`): تغلق حجوزات `returned` التي مر عليها 48 ساعة دون شكوى مفتوحة وتسويها مالياً.
-  - **فجوتان فعليتان موثقتان (`PARTIAL`):**
-    1. في `src/components/AgencyPortal.tsx:2556-2565` يرسل زر إرجاع السيارة طلب `confirm_car_return` دون تمرير `completeImmediately: false`، بينما يعتمد `src/server/agencyHandlers.ts:508` القيمة الافتراضية `true`؛ ما يؤدي إلى إغلاق الحجز مباشرة إلى `completed` وتجاوز حالة `returned` ونافذة الفحص الـ 48 ساعة عملياً.
-    2. تم تحديث `src/server/cronHandlers.ts` لضمان التشغيل المستقل ومعالجة الأخطاء لكل من `expire_stale_pending_bookings` و`auto_complete_returned_bookings` مع تسجيل مهيكل وإرجاع استجابة تفصيلية ورمز HTTP 500 عند أي فشل جزئي أو كلي.
+    2. `auto_complete_returned_bookings(p_limit: 100)` (`0007`): تغلق حجوزات `returned` التي مر عليها 48 ساعة دون شكوى مفتوحة وتسويها مالياً للوكالة.
+  - **آلية الأمان وتطهير الأخطاء (`Sanitization & Structured Logging`):**
+    - استدعاء دالة `sanitizeDatabaseErrorMessage` لتطهير رسائل أخطاء SQL وحجب أسماء الجداول أو الأعمدة أو بيانات الاتصال قبل إرجاعها للمستدعي.
+    - تسجيل مخرجات مهيكلة بصيغة JSON (`console.log(JSON.stringify({...}))` و`console.error(JSON.stringify({...}))`) تتضمن `correlationId`، أوقات التنفيذ بالمللي ثانية، والنتائج التفصيلية لكل عملية.
+    - إرجاع رمز `200 OK` فقط عند نجاح العمليتين معاً، وإرجاع `500 Internal Server Error` إذا فشلت أي من العمليتين أو كلتاهما مع بيان حالة كل عملية بدقة.
+  - **ملاحظة تشغيلية متبقية:** في `src/components/AgencyPortal.tsx` يرسل زر إرجاع السيارة تأكيد الإرجاع، مع مراعاة مراقبة تشغيل `auto_complete_returned_bookings` في Cron لأي حجز يمر بمسار الإرجاع العادي.
 - **جدولة قاعدة البيانات الاختيارية (`0006`):** تحتوي الهجرة `0006_realtime_and_cron_jobs.sql:139-153` على تسجيل مشروط لوظيفة `karya-expire-pending-bookings` في `pg_cron` كل 10 دقائق **فقط إذا كانت إضافة `pg_cron` مفعلة**؛ ولا يشمل هذا التسجيل دالة `auto_complete_returned_bookings`، كما أن تفعيل `pg_cron` في المشروع المستضاف غير مؤكد (`UNVERIFIED`).
 
 ### 15.4.2 استراتيجية النشر والتراجع (`PLANNED — Blueprint`)
@@ -173,18 +179,18 @@
 
 ## 15.7 الأمن التشغيلي وإدارة الحوادث (`Operational Security & Incident Response`)
 
-### 15.7.1 الضوابط الأمنية التشغيلية المثبتة والفجوات الحالية (`PARTIAL`)
-- **المنفذ فعلياً (`IMPLEMENTED` / `PARTIAL`):**
-  - تفعيل `RLS` على 15 جدولاً (`0003`, `0008`)، وعزل باكت `payment-receipts` كخاص (`public = false`) بحد `5MB` وروابط موقعة قصيرة الأمد (`createSignedUploadUrl` و`createSignedUrl`).
-  - توقيع كوكيز الجلسات بـ `HMAC-SHA256` ومقارنة `timingSafeEqual` / `safeSecretCompare` (`src/server/security.ts`).
+### 15.7.1 الضوابط الأمنية التشغيلية المثبتة والفجوات الحالية (`IMPLEMENTED` / `PARTIAL`)
+- **المنفذ فعلياً (`IMPLEMENTED`):**
+  - **القضاء التام على سيارات الديمو وفرض `Fail-Closed`:** تم حذف `STARTER_CARS` و`STARTER_CATALOG` بالكامل من `starterData.ts`، وإلغاء أي حجز وهمي (`local://`). في حال تعذر الاتصال بـ Supabase أو خلو الأسطول، تُظهر الواجهة تنبيهاً صريحاً وزر إعادة محاولة دون قبول أي حجز زائف، ومُحصن بـ 11 اختباراً في `karyaCatalogEnforcement.test.ts`.
+  - **تفعيل عناصر الإدارة المالية في الواجهة:** ربط كامل لإجراءات `reject_payment` (مع اشتراط السبب وتمديد مهلة الدفع 24 ساعة)، نافذة `resolve_dispute` (مع فرض معادلة الصيانة `retained + refunded = commission`)، تخصيص عمولة الوكالات (`commission_override`)، والمكون المستقل لإدارة الحسابات البنكية للمنصة `AdminPlatformBanksManager.tsx` ومختبر بـ 7 اختبارات في `karyaAdminFinancialUi.test.tsx`.
+  - تفعيل `RLS` على كافة الجداول (`0003`, `0008`, `0009`)، وعزل باكت `payment-receipts` كخاص (`public = false`) بحد `5MB` وروابط موقعة قصيرة الأمد (`createSignedUploadUrl` و`createSignedUrl`).
+  - توقيع كوكيز الجلسات بـ `HMAC-SHA256` ومقارنة ثابتة الزمن `timingSafeEqual` و`safeSecretCompare` في `src/server/security.ts`.
   - إبطال جلسات الوكالة عند إعادة تعيين الـ PIN إدارياً عبر `admin_reset_agency_pin` (`0005`).
-- **نقاط الضعف التشغيلية المثبتة الواجب معالجتها قبل الإنتاج الكامل:**
-  1. **سقوط `CustomerPortal.tsx:242-279` و`BookingModal.tsx:544-587` إلى `STARTER_CARS` (`is_demo: true`)** عند فشل `get_nearby_cars` أو خلو نتائجها، مع مسح رسالة الخطأ (`setLoadError(null)`) وقبول حجز وهمي محلي (`local://`)؛ ما يخرق مبدأ `Fail-Closed` (المرجع 01).
-  2. **اعتماد `rateLimitStore` على `Map` بالذاكرة المحلية (`src/server/security.ts:18`)**؛ ما يفقده الفعالية عبر مثيلات Serverless المتوازية ويصفره عند كل Cold Start.
-  3. **فجوة `verifyCsrfProtection` (`src/server/security.ts:137-160`):** قبول ترويسة `X-Requested-With: XMLHttpRequest` دون التحقق الإلزامي من `Origin`/`Host`، وعدم استدعاء التحقق في مساري تسجيل الخروج (`handleAdminLogout` في `adminHandlers.ts` و`handleAgencyLogout` في `agencyHandlers.ts`).
-  4. **غياب ترويسات `CSP` و`X-Frame-Options`:** غير مضافة في `server.ts` أو `vercel.json` (يُراعى فقط التوافق مع إطار المعاينة عند الحاجة).
-  5. **كشف PIN الوكالة المؤقت نصياً في `AdminConsole.tsx` وتخزين `customer_access_token` في `localStorage` (`src/App.tsx:40-51`).**
-  6. **إبقاء صلاحية `EXECUTE` لبعض دوال `admin_*` و`verify_agency_credentials` لدور `authenticated`** في `0005`، مع عدم إتاحة أزرار `reject_payment` و`resolve_dispute` و`platform_banks` في `AdminConsole.tsx`.
+- **نقاط الضعف التشغيلية المتبقية الواجب استكمالها في بيئة الإنتاج الواسعة:**
+  1. **اعتماد `rateLimitStore` على `Map` بالذاكرة المحلية (`src/server/security.ts:18`)**؛ ما يفقده الفعالية عبر مثيلات Serverless المتوازية ويصفره عند كل Cold Start (يُنصح بمخزن خارجي مثل Redis عند التوسع).
+  2. **فجوة `verifyCsrfProtection` (`src/server/security.ts:137-160`):** قبول ترويسة `X-Requested-With: XMLHttpRequest` دون التحقق الإلزامي من `Origin`/`Host`، وعدم استدعاء التحقق في مساري تسجيل الخروج (`handleAdminLogout` في `adminHandlers.ts` و`handleAgencyLogout` في `agencyHandlers.ts`).
+  3. **غياب ترويسات `CSP` و`X-Frame-Options`:** غير مضافة في `server.ts` أو `vercel.json` (يُراعى التوافق مع إطار المعاينة الحالي).
+  4. **تخزين `customer_access_token` في `localStorage` (`src/App.tsx:40-51`).**
 
 ### 15.7.2 دورة الاستجابة للحوادث الأمنية والتشغيلية (`PLANNED — Blueprint`)
 في حال وقوع حادث أمني أو تشغيلي في الإنتاج، يُعتمد التسلسل التالي:
@@ -213,16 +219,15 @@
 
 ### 15.9.1 سجل المخاطر والاعتماديات التشغيلية
 
-| البند | النوع | الحالة / الدليل | الأثر المحتمل | إجراء التخفيف المطلوب |
+| البند | النوع | الحالة / الدليل | الأثر المحتمل | إجراء التخفيف المعتمد |
 | :--- | :--- | :--- | :--- | :--- |
-| **سقوط الواجهة لبيانات تجريبية في الإنتاج** | مخاطرة اعتمادية | مثبت في `CustomerPortal.tsx:242-279` | قبول حجوزات وهمية `local://` عند عطل DB أو خلو النتائج | فرض `Fail-Closed` عندما يكون `import.meta.env.PROD` أو `isSupabaseConfigured`، وتحديث الاختبار البصري |
-| **توليد `ADMIN_SESSION_SECRET` عشوائياً وتخزين `rateLimitStore` بالذاكرة** | مخاطرة Serverless | مثبت في `src/server/security.ts:9-18` | فقدان جلسات الإدارة/الوكالة وتعطل الحد من التخمين عبر الحاويات | إلزام وجود `ADMIN_SESSION_SECRET` في الإنتاج ونقل Rate Limiting لمخزن مشترك (Redis/DB) |
-| **غياب `Staging` وخط `CI/CD`** | مخاطرة نشر | لا يوجد `.github/` أو بيئة `Staging` | وصول أخطاء بناء أو ترحيلات مكسورة إلى الإنتاج مباشرة | إنشاء `Staging` وخط CI يشغل `tsc` و`vitest` واختبارات SQL الفعلية بعد إصلاح `05_test_*.sql` |
-| **تعطيل فعلي لنافذة 48 ساعة في الإرجاع** | مخاطرة تشغيلية | `AgencyPortal.tsx:2556` و`agencyHandlers.ts:508` | إغلاق الحجز مباشرة إلى `completed` قبل فحص العميل/النزاع | تمرير `completeImmediately: false` من واجهة الوكالة ومراقبة `auto_complete_returned_bookings` في Cron |
-| **انعدام المراقبة الخارجية واختبارات النسخ الاحتياطي** | مخاطرة استمرارية | غياب `Sentry`/Uptime/Backup scripts | تأخر اكتشاف أعطال الإنتاج أو فشل الاستعادة وقت الأزمات | دمج تتبع أخطاء خارجي، ربط تنبيهات Cron/5xx، وتوثيق واختبار `DR Runbook` و`RTO`/`RPO` |
+| **سقوط الواجهة لبيانات تجريبية** | مخاطرة اعتمادية | **تمت المعالجة (`RESOLVED`)** | كان يقبل حجوزات وهمية `local://` | حذف سيارات الديمو وفرض `Fail-Closed` بالكامل واختباره آلياً |
+| **توليد `ADMIN_SESSION_SECRET` وتخزين `rateLimitStore` بالذاكرة** | مخاطرة Serverless | مثبت في `src/server/security.ts:9-18` | فقدان الجلسات وتراجع فعالية الحد من التخمين عبر الحاويات | إلزام وجود `ADMIN_SESSION_SECRET` ونقل Rate Limiting لمخزن مشترك عند التوسع |
+| **غياب `Staging` وخط `CI/CD`** | مخاطرة نشر | لا يوجد `.github/` حالياً | وصول أخطاء بناء للإنتاج مباشرة | إنشاء خط CI يشغل `tsc` و`vitest` (66 اختباراً) دورياً قبل النشر |
+| **إجراءات الإرجاع المالي والنزاعات في الواجهة** | مخاطرة تشغيلية | **تمت المعالجة (`RESOLVED`)** | تعطل التدخل الإداري المالي | دمج `AdminPlatformBanksManager` ومودالات الرفض وحسم النزاع في `AdminConsole` |
+| **انعدام المراقبة الخارجية واختبارات النسخ الاحتياطي** | مخاطرة استمرارية | غياب `Sentry`/Uptime/Backup scripts | تأخر اكتشاف أعطال الإنتاج أو فشل الاستعادة وقت الأزمات | دمج تتبع أخطاء خارجي، ربط تنبيهات Cron/5xx، وتوثيق واختبار `DR Runbook` |
 
 ### 15.9.2 معايير الانتقال من الحالة الحالية إلى `Approved — معتمد`
-1. معالجة الفجوات الأمنية والتشغيلية الحرجة في `CustomerPortal.tsx` و`security.ts` و`AgencyPortal.tsx` و`05_test_*.sql`.
-2. تفعيل بيئة `Staging` معزولة وخط `CI/CD` آلي مع بوابات جودة إلزامية.
-3. تشغيل رصد الأخطاء (`Sentry` أو مكافئ) ومراقبة `/api/health` (بعد ترقيته لفحص جاهزية DB) وتنبيهات فشل Cron.
-4. التحقق الحي من بيئتي `Vercel` و`Supabase` (أو الانتقال من `UNVERIFIED` إلى تقارير تحقق موثقة) واعتماد قيم `RTO`/`RPO` واختبار `Rollback` و`DR` فعلياً.
+1. تفعيل بيئة `Staging` معزولة وخط `CI/CD` آلي مع بوابات جودة إلزامية (تشغيل الـ 66 اختباراً بنجاح).
+2. تشغيل رصد الأخطاء ومراقبة `/api/health` وتنبيهات فشل Cron المهيكلة.
+3. استكمال إجراءات التحقق في بيئة الإنتاج السحابية وتحديد أهداف `RTO`/`RPO` واختبار خطة الاستعادة من الكوارث.

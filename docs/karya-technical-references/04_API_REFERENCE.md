@@ -1,11 +1,11 @@
 # 🔌 مرجع واجهات البرمجة (API Reference) — Karya
 
-> **الوثيقة الرسمية** لنقاط `/api/*` — تعمل جميعها عبر منطق مشترك في `src/server/` متوافق مع **Vercel Serverless Functions** (`api/**/*.ts`) و**خادم Express** (`server.ts`).
+> **الوثيقة الرسمية** لنقاط `/api/*` — تعمل جميعها عبر منطق مشترك في `src/server/` متوافق مع **Vercel Serverless Functions** (`api/**/*.ts`) و**خادم Express** (`server.ts`)، محدثة بتفاصيل التحقق الخلفي من السيارات (الترحيل 0009)، وعزل أخطاء Cron، والأدوات المالية.
 
 <table>
 <tr><td><b>المشروع</b></td><td>Karya</td><td><b>الحالة</b></td><td><code>✅ معتمد</code></td></tr>
-<tr><td><b>الإصدار</b></td><td><code>1.0</code></td><td><b>آخر تحقق</b></td><td><code>2026-12-01</code></td></tr>
-<tr><td><b>مصدر الحقيقة</b></td><td colspan="3">الكود الفعلي: <code>src/server/*</code> · <code>api/**/*.ts</code> · <code>server.ts</code></td></tr>
+<tr><td><b>الإصدار</b></td><td><code>1.2</code></td><td><b>آخر تحقق</b></td><td><code>2026-12-03</code></td></tr>
+<tr><td><b>مصدر الحقيقة</b></td><td colspan="3">الكود الفعلي: <code>src/server/*</code> · <code>api/**/*.ts</code> · <code>server.ts</code> · <code>karyaCronHandlers.test.ts</code></td></tr>
 <tr><td><b>الإجمالي</b></td><td colspan="3"><b>14 نقطة API</b> — موزعة على 4 مجموعات</td></tr>
 </table>
 
@@ -17,11 +17,11 @@
 |:-:|:------|:------|
 | [1](#1-المصادقة-والحماية-المشتركة) | المصادقة والحماية | جلسات · CSRF · Rate Limit |
 | [2](#2-قائمة-النقاط-الـ-14) | النقاط الـ 14 | 4 مجموعات |
-| [2-أ](#2-أ-الصحة-والنظام) | الصحة والنظام | 2 نقطة |
+| [2-أ](#2-أ-الصحة-والنظام) | الصحة والنظام والـ Cron | 2 نقطة (فحص الصحة + جدولة Cron المعزولة) |
 | [2-ب](#2-ب-الحجوزات-والوصولات) | الحجوزات والوصولات | 1 نقطة |
-| [2-ج](#2-ج-بوابة-الوكالة) | بوابة الوكالة | 5 نقاط + 14 إجراءً |
-| [2-د](#2-د-لوحة-الإدارة) | لوحة الإدارة | 6 نقاط + 15 إجراءً |
-| [3](#3-بطاقة-المرجع-السريع) | المرجع السريع | أهم 12 معلومة |
+| [2-ج](#2-ج-بوابة-الوكالة) | بوابة الوكالة | 5 نقاط + 14 إجراءً مع فحص الكتالوج |
+| [2-د](#2-د-لوحة-الإدارة) | لوحة الإدارة | 6 نقاط + 15 إجراءً تشمل العمليات المالية |
+| [3](#3-بطاقة-المرجع-السريع) | المرجع السريع | أهم 12 معلومة محدثة |
 
 ---
 
@@ -57,12 +57,25 @@
 
 ## 2. قائمة النقاط الـ 14
 
-### 2.أ 🏥 الصحة والنظام
+### 2.أ 🏥 الصحة والنظام والـ Cron
 
-| المسار | Method | الحماية | الوظيفة |
+| المسار | Method | الحماية | الوظيفة والمعالجة الهندسية |
 |:---|:---:|:---|:---|
 | `/api/health` | `GET` | 🌐 **عام** | يعيد حالة الخادم والطابع الزمني — `{ status: 'ok', service: 'karya-morocco-spa' }` |
-| `/api/cron/expire-bookings` | `GET` / `POST` | 🔑 `Authorization: Bearer <CRON_SECRET>` | يستدعي `expire_stale_pending_bookings` و`auto_complete_returned_bookings` بمعالجة مستقلة للأخطاء، سجلات مهيكلة، واستجابة دقيقة (200 عند النجاح، 500 عند الفشل الجزئي أو الكلي) |
+| `/api/cron/expire-bookings` | `GET` / `POST` | 🔑 `Authorization: Bearer <CRON_SECRET>` | **المهمة المجدولة المحصنة بالعزل الثنائي المستقل**: تنفّذ عمليتين معزولتين تماماً مع تطهير الأخطاء وسجلات JSON مهيكلة. |
+
+#### تفاصيل نقطة `/api/cron/expire-bookings` الهندسية:
+1. **المصادقة:** مقارنة آمنة بالزمن الثابت `safeSecretCompare(bearer, process.env.CRON_SECRET)`. غياب المفتاح أو عدم تطابقه يرجع `401 Unauthorized`.
+2. **العملية الأولى (A): إلغاء المسودات المنتهية (`expire_stale_pending_bookings`):** تلغي الحجوزات في `pending_payment` التي تجاوزت مهلة الساعتين وتحرر السيارات لقيد GiST.
+3. **العملية الثانية (B): الإتمام التلقائي للكراء المعار (`auto_complete_returned_bookings`):** تحول الحجوزات المستقرة في `returned` لأكثر من 48 ساعة إلى `completed` وتسوي عمولاتها.
+4. **العزل المستقل للأخطاء (Fault Isolation):** كل عملية محاطة بكتلة `try...catch` وحساب مدة زمني مستقل. تعثر عملية لا يوقف الأخرى.
+5. **تطهير الأخطاء (`sanitizeDatabaseErrorMessage`):** حجب نصوص الاتصال الداخلية وبيانات الاعتماد من السجلات والاستجابات.
+6. **رموز الاستجابة:**
+   - `HTTP 200`: نجاح العمليتين (`status: 'success'`).
+   - `HTTP 500`: فشل جزئي (`status: 'partial_failure'`) أو فشل كلي (`status: 'failure'`).
+   - `HTTP 401`: رفض المصادقة (`[Cron Auth Failure]`).
+   - `HTTP 503`: عدم تهيئة عميل Supabase الخادمي.
+   - `HTTP 405`: طريقة HTTP غير مدعومة (يقبل `GET` و`POST` حصراً).
 
 ---
 
@@ -92,12 +105,19 @@
 | 4 | `/api/agency/data` | `GET` | 🔐 جلسة الوكالة | جلب الأسطول والحجوزات عبر `agency_get_cars` و`agency_get_bookings` |
 | 5 | `/api/agency/action` | `POST` | 🔐 جلسة الوكالة + 🛡️ `CSRF` | تنفيذ **14 إجراءً** (`action` + `payload`) |
 
-#### قائمة إجراءات `/api/agency/action` (14)
-
-| المجموعة | الإجراءات |
-|:---|:---|
-| **الأسطول والحساب** (6) | `add_car` · `update_car` · `delete_car` · `update_profile` · `change_pin` · `delete_account` |
-| **دورة الحجز والتسليم** (8) | `respond_precheck` · `confirm_booking` · `reject_booking` · `ready_for_pickup` · `report_customer_issue` · `confirm_car_delivery` · `mark_rental_in_progress` · `confirm_car_return` |
+#### تفاصيل إجراءات الأسطول في `/api/agency/action` بعد الترحيل 0009:
+- **`add_car` (إضافة سيارة من الكتالوج):**
+  - فحص `catalogId`: إلزامي بنمط UUID سليم وموجود في `public.car_catalog`.
+  - السعر اليومي `dailyPrice`: رقم محدود وموجب (> 0 وحتى 100,000 درهم).
+  - الضمانة المالية `depositAmount`: بين 0 و3000 درهم بحد أقصى.
+  - سنة الصنع `modelYear`: عدد صحيح بين 2015 والعام الحالي + 2.
+  - نوع الوقود `fuelType`: حصراً ضمن القائمة المسموحة (`diesel`, `essence`, `hybrid`, `electric`).
+  - ناقل الحركة `transmission`: حصراً ضمن القائمة المسموحة (`manual`, `automatic`).
+  - المقاعد `seats`: بين 2 و9 مقاعد.
+  - **اشتقاق الهوية المركزية:** تُهمل أي قيم للماركة أو الموديل أو الصورة يرسلها العميل، وتُشتق العلامة والموديل والصورة الافتراضية حصراً من `car_catalog`.
+- **`update_car` (تحديث سيارة):** فحص UUID للسيارة، والنطاقات الرقمية للسعر اليومي والضمانة، والحالة (`available` / `unavailable`).
+- **`delete_car` (حذف سيارة):** فحص UUID للسيارة واستدعاء `agency_delete_car` (محمي من الحذف إذا كان هناك حجز نشط).
+- **إجراءات دورة الحجز (8):** `respond_precheck`, `confirm_booking`, `reject_booking`, `ready_for_pickup`, `report_customer_issue`, `confirm_car_delivery`, `mark_rental_in_progress`, `confirm_car_return`.
 
 ---
 
@@ -112,13 +132,14 @@
 | 5 | `/api/admin/receipt-url` | `GET` | 🔐 جلسة الإدارة | إصدار `Signed Download URL` مؤقت (**90 ثانية**) لمعاينة وصل دفع من `payment-receipts` |
 | 6 | `/api/admin/action` | `POST` | 🔐 جلسة الإدارة + 🛡️ `CSRF` | تنفيذ **15 إجراءً** إدارياً (`action` + `payload`) |
 
-#### قائمة إجراءات `/api/admin/action` (15)
-
-| المجموعة | الإجراءات |
-|:---|:---|
-| **الحجوزات، التحقق، والنزاعات** (6) | `verify_payment` · `reject_payment` · `resolve_dispute` · `allow_refund` · `mark_payout_sent` · `reassign_booking` |
-| **الوكالات والشكاوى** (4) | `verify_agency` · `reset_agency_pin` · `manage_agency_perks` · `handle_complaint` |
-| **المنصة، البنوك، والكتالوج** (5) | `upsert_platform_bank` · `toggle_platform_bank` · `update_platform_settings` · `upsert_catalog_car` · `delete_catalog_car` |
+#### تفاصيل إجراءات الإدارة المالية في `/api/admin/action`:
+- **`reject_payment`:** رفض وصل الدفع غير المطابق مع تدوين سبب الرفض الإلزامي في `payment_rejection_reason`، وتحويل الحجز إلى `pending_payment` وتمديد صلاحيته 24 ساعة.
+- **`resolve_dispute`:** حسم النزاع المالي باختيار أحد الأنماط الثلاثة المدعومة (`full_refund` / `full_agency_payout` / `split_custom`) مع التحقق الصارم من معادلة الصيانة `retained + refunded = commission`.
+- **`upsert_platform_bank`:** إضافة أو تعديل بنك/وكالة أداء للمنصة مع رفع الشعار عبر الخادم ودعم رقم الحساب المرن.
+- **`toggle_platform_bank`:** تفعيل أو تعطيل حساب بنكي للمنصة.
+- **`manage_agency_perks`:** منح شارة الثقة، تعديل أولوية الظهور، وتخصيص نسبة العمولة `commission_override` لوكالة محددة (أو تصفيرها للعودة للنسبة الافتراضية).
+- **`mark_payout_sent`:** تأكيد صرف مستحقات الوكالة أو استرداد الزبون مع فرض مرجع التحويل البنكي `bankTransferReference`.
+- **`upsert_catalog_car` & `delete_catalog_car`:** إدارة الكتالوج مع حظر حذف أي موديل مرتبط بسيارات لدى الوكالات.
 
 ---
 
@@ -129,6 +150,7 @@
 | **كم عدد النقاط الإجمالي؟** | **14 نقطة** |
 | **كم نقطة عامة؟** | 1 (`/api/health`) |
 | **كم نقطة محمية بـ `CRON_SECRET`؟** | 1 (`/api/cron/expire-bookings`) |
+| **كم عملية تنفذها نقطة Cron؟** | **عمليتان معزولتان** (`expire_stale` + `auto_complete_returned`) |
 | **كم نقطة للعملاء؟** | 1 (`/api/bookings/receipt-upload`) |
 | **كم نقطة للوكالة؟** | 5 (`session` · `auth` · `logout` · `data` · `action`) |
 | **كم نقطة للإدارة؟** | 6 (`session` · `verify-pin` · `logout` · `dashboard` · `receipt-url` · `action`) |
@@ -139,10 +161,9 @@
 | **مدة رابط معاينة الوصل؟** | **90 ثانية** |
 | **حد رفع الوصل؟** | `JPG`/`PNG`/`PDF` — **5 MB** |
 | **حد محاولات الدخول؟** | **8 محاولات / 15 دقيقة** |
-| **حد طلب رفع الوصل؟** | **20 طلباً / 10 دقائق** |
 | **هل `PIN` يُخزن في المتصفح؟** | ❌ **ممنوع مطلقاً** |
 | **ما حماية CSRF المطلوبة؟** | `X-Requested-With` **أو** مطابقة `Origin` مع `Host` |
 
 ---
 
-> **حالة الوثيقة**: `✅ APPROVED` — `v1.0` · `2026-12-01` · مصدر الحقيقة: الكود الفعلي.
+> **حالة الوثيقة**: `✅ APPROVED` — `v1.2` · `2026-12-03` · مصدر الحقيقة: الكود الفعلي.

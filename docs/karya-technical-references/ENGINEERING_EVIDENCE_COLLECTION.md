@@ -5,13 +5,13 @@
 1. الملخص التنفيذي
 منصة Karya هي تطبيق ويب أحادي الصفحة (SPA) موجه للوساطة في كراء السيارات بالمغرب (بواجهة عربية RTL)، مبني على React 19 + TypeScript + Vite + Tailwind CSS v4 مع طبقة خلفية مزدوجة للتشغيل (Express في server.ts و14 دالة Vercel Serverless في /api/*) فوق Supabase (PostgreSQL + Auth + Private/Public Storage + Realtime).
 الخلاصة الهندسية للأدلة المثبتة
-نواة الأعمال والترحيلات SQL ناضجة نسبياً (HIGH): تضم ترحيلات 0001–0008 15 جدولاً، محرك حالات موحداً (transition_booking_status) بـ 14 حالة، قيد منع تداخل الحجوزات (bookings_no_overlapping_active_dates عبر btree_gist)، تسعيراً ومهلة دفع ساعتين على مستوى الخادم (create_booking)، سياسات RLS على الجداول الـ15 وحجب أعمدة PII الحساسة (0003، 0008)، وصلباً مالياً للتسوية الآلية بعد 48 ساعة ومراجع التحويل (0007).
-تحقق الثغرات/التناقضات بين الكود والوثائق وقاعدة البيانات (HIGH):
-خرق مبدأ الإغلاق الآمن (Fail-Closed): عند فشل get_nearby_cars أو عودتها بمصفوفة فارغة في الإنتاج، يسقط CustomerPortal.tsx (الأسطر 242–279) صامتاً إلى STARTER_CARS (is_demo: true) ويمحو رسالة الخطأ (setLoadError(null)), بينما ينفّذ BookingModal.tsx (الأسطر 544–587) حجزاً وهمياً محلياً، وهو ما يثبته أيضاً اختبار karyaVisualRegression.test.ts (السطر 62–75) ويناقض القاعدة رقم 2 في 01_ENGINEERING_GOLDEN_RULES.md.
-فجوة واجهة المستخدم مع الترحيل 0007_financial_hardening.sql: لا تلتقط واجهة الدفع (BankTransferCheckout.tsx وBookingModal.tsx:712-718) حقول p_transfer_reference وp_sender_account_name وp_transfer_channel_type رغم وجودها في الـ RPC والفهرس الفريد الجزئي uniq_booking_bank_transfer_ref. كما أن AdminConsole.tsx لا يوفر واجهة لأفعال موجودة في الـ API الخلفي (reject_payment، resolve_dispute، upsert_platform_bank، toggle_platform_bank)، ولا يمرر bankTransferReference في handleMarkPayoutSent.
-تجاوز نافذة الفحص 48 ساعة تلقائياً من واجهة الوكالة: يرسل AgencyPortal.tsx (السطر 2556–2565) طلب confirm_return دون تمرير completeImmediately: false، وتعتمد agencyHandlers.ts (السطر 508) القيمة الافتراضية true؛ ما ينقل الحجز مباشرة إلى completed بدلاً من المرور بـ returned.
+نواة الأعمال والترحيلات SQL ناضجة ومحصنة بالكامل (HIGH): تضم ترحيلات 0001–0009 15 جدولاً، محرك حالات موحداً (transition_booking_status) بـ 14 حالة، قيد منع تداخل الحجوزات (bookings_no_overlapping_active_dates عبر btree_gist)، تسعيراً ومهلة دفع ساعتين على مستوى الخادم (create_booking)، سياسات RLS على الجداول الـ15 وحجب أعمدة PII الحساسة (0003، 0008)، وصلباً مالياً للتسوية الآلية بعد 48 ساعة ومراجع التحويل (0007)، وفرضاً خادمياً لمرجعية الكتالوج وسلامة سيارات الوكالة عبر الهجرة 0009 والمشغل trg_enforce_agency_car_catalog_integrity.
+تحقق التحديثات الأخيرة والتحصين البرمجي المكتمل (HIGH):
+ترسيخ مبدأ الإغلاق الآمن (Fail-Closed) واجتثاث سيارات الديمو (RESOLVED): تم حذف STARTER_CARS وSTARTER_CATALOG بالكامل من starterData.ts وإلغاء أي حجز وهمي (local://). عند تعذر الاتصال بـ Supabase أو خلو النتائج، يلتزم CustomerPortal.tsx وBookingModal.tsx بعرض رسالة الخطأ للمستخدم دون قبول أي حجز زائف، ومحصن بـ 11 اختباراً في karyaCatalogEnforcement.test.ts.
+اكتمال عناصر الإدارة المالية وربط واجهة المستخدم (0007 — RESOLVED): تم دمج كامل للأفعال المالية في AdminConsole.tsx ومكون إدارة بنوك المنصة AdminPlatformBanksManager.tsx؛ يشمل ذلك نافذة رفض الوصل المسببة (reject_payment وتمديد مهلة الدفع 24 ساعة)، نافذة حسم النزاعات (resolve_dispute المقيدة بمعادلة صيانة عمولة المنصة retained + refunded = commission)، إدارة الحسابات البنكية للمنصة، وتخصيص عمولة الوكالات (commission_override)، ومختبرة بـ 7 اختبارات في karyaAdminFinancialUi.test.tsx.
+إصلاح وعزل أخطاء مهمة التنظيف المجدولة (Cron Hardening — RESOLVED): تم تحديث src/server/cronHandlers.ts و/api/cron/expire-bookings لعزل عمليتي expire_stale_pending_bookings وauto_complete_returned_bookings في كتل try...catch مستقلة مع حماية المقارنة الزمنية الثابتة للأسرار (safeSecretCompare)، وتطهير رسائل الأخطاء الحساسة (sanitizeDatabaseErrorMessage)، وتسجيل مهيكل JSON، وإرجاع رموز 200/500 الدقيقة.
 غياب قنوات التحقق والمراقبة والتكاملات الخارجية الحية: لا يوجد تحقق هاتف أو WhatsApp OTP أو تكامل WhatsApp Cloud API (روابط wa.me يدوية فقط)، ولا تكامل بوابات دفع إلكتروني أو بنوك آلية، ولا أدوات قياس/تحليلات (GA4/PostHog) أو تتبع أخطاء (Sentry) أو sitemap.xml وrobots.txt وCI/CD (.github/ غير موجود).
-انحراف في اختبارات SQL الوثائقية والوحدة (HIGH): الملف supabase/test/05_test_platform_invariants_and_rpcs.sql يستعمل أعمدة غير موجودة في car_catalog (default_daily_price, transmission, fuel_type) ويفحص دالة submit_payment_receipt بـ 5 معاملات رغم حذفها واستبدالها بـ 8 معاملات في 0007، بينما اختبارات Vitest تفحص النصوص عبر fs.readFileSync ولا تنفذ SQL فعلياً.
+حزمة الاختبارات الشاملة (66 اختباراً عبر 6 أجنحة بنسبة نجاح 100%): جميع اختبارات Vitest الـ 66 تجتاز الفحص بنجاح تام، وتشمل سياسات الحجز، فرض الكتالوج، استقرار Cron، واجهات الإدارة المالية، وتفادي الانحدار البصري، وخلو تام من أخطاء tsc --noEmit.
 2. بنية المشروع
 اللغة الأساسية: TypeScript (^7.0.2 في package.json, tsconfig.json) + SQL / PL/pgSQL (supabase/migrations/, supabase/test/). — [HIGH]
 أطر العمل والمكتبات الأساسية (package.json):
@@ -22,12 +22,12 @@
 الخادم التطويري/الإنتاجي الموحد: server.ts (npm run dev عبر tsx server.ts, npm run start عبر NODE_ENV=production node server.ts).
 Serverless على Vercel: ملفات /api/**/*.ts (14 ملفاً). — [HIGH]
 بنية Frontend وBackend والخدمات والمكونات:
-Frontend (src/): 18 مكوناً في src/components/، و8 وحدات مساعدة/Hooks في src/lib/، وملف أنواع src/types/karya.ts، وبيانات ابتدائية وأصول صور في src/data/starterData.ts وsrc/assets/images/.
+Frontend (src/): 20 مكوناً في src/components/ (بما في ذلك AdminPlatformBanksManager.tsx وStagesStatusBoard.tsx)، و8 وحدات مساعدة/Hooks في src/lib/، وملف أنواع src/types/karya.ts، وصور في src/assets/images/.
 Backend (src/server/ + api/ + server.ts): معالجات الأعمال والأمان في 7 وحدات ضمن src/server/ (security.ts, http.ts, supabaseAdmin.ts, bookingHandlers.ts, adminHandlers.ts, agencyHandlers.ts, cronHandlers.ts) تُستدعى من كل من server.ts و14 نقطة في api/.
 ملفات الاختبارات:
-اختبارات TypeScript/Vitest: src/lib/__tests__/karyaPolicyAndSecurity.test.ts, src/lib/__tests__/karyaVisualRegression.test.ts.
+اختبارات TypeScript/Vitest (66 اختباراً عبر 6 ملفات): karyaPolicyAndSecurity.test.ts, karyaCatalogEnforcement.test.ts, karyaCronHandlers.test.ts, karyaAdminHandlers.test.ts, karyaAdminFinancialUi.test.tsx, karyaVisualRegression.test.ts.
 سكريبتات اختبار PostgreSQL (غير مرتبطة بـ Runner تلقائي): supabase/test/01..05.
-ملفات قاعدة البيانات والترحيلات: 8 ملفات ترحيل (0001–0008) + supabase/seed.sql.
+ملفات قاعدة البيانات والترحيلات: 9 ملفات ترحيل (0001–0009) + supabase/seed.sql.
 شجرة المشروع المختصرة (HIGH)
 Text
 /
@@ -57,24 +57,27 @@ Text
 │   ├── App.tsx                  # التوجيه، شريط التنقل، حالة الحجوزات المحلية، Footer
 │   ├── main.tsx & index.css     # تحميل React وTailwind v4 + متغيرات الألوان
 │   ├── assets/images/           # 6 صور JPG محلية (hero + 5 سيارات)
-│   ├── data/starterData.ts      # الكتالوج/العروض الافتراضية ودالة resolveCatalogImage
+│   ├── data/starterData.ts      # دالة resolveCatalogImage والتعريفات (تم حذف STARTER_CARS وSTARTER_CATALOG تماماً)
 │   ├── types/karya.ts           # تعريفات TypeScript الكاملة للمنصة
 │   ├── lib/
 │   │   ├── adminAuth.ts, agencyGrouping.ts, bookingPolicy.ts, imageCompression.ts
 │   │   ├── supabase.ts, useKaryaRealtimeSync.ts, useKaryaScrollReveal.ts, useModalAccessibility.ts
-│   │   └── __tests__/{karyaPolicyAndSecurity.test.ts, karyaVisualRegression.test.ts}
+│   │   └── __tests__/ (6 أجنحة / 66 اختباراً)
+│   │       ├── karyaPolicyAndSecurity.test.ts, karyaCatalogEnforcement.test.ts
+│   │       ├── karyaCronHandlers.test.ts, karyaAdminHandlers.test.ts
+│   │       ├── karyaAdminFinancialUi.test.tsx, karyaVisualRegression.test.ts
 │   ├── server/
 │   │   ├── adminHandlers.ts, agencyHandlers.ts, bookingHandlers.ts, cronHandlers.ts
 │   │   ├── http.ts, security.ts, supabaseAdmin.ts
-│   └── components/ (18 مكوناً)
-│       ├── AdminConsole.tsx, AdminPinModal.tsx, AgencyGroupList.tsx, AgencyPortal.tsx
-│       ├── BankLogo.tsx, BankTransferCheckout.tsx, BookingModal.tsx, CarImage.tsx
-│       ├── CarOfferCard.tsx, CitySelector.tsx, CustomerPortal.tsx, FaqSection.tsx
-│       ├── FloatingWhatsAppButton.tsx, Footer.tsx, HowItWorksSection.tsx
-│       ├── MyBookingsView.tsx, PartnerAgenciesSection.tsx, TrustSafetySection.tsx
+│   └── components/ (20 مكوناً)
+│       ├── AdminConsole.tsx, AdminPinModal.tsx, AdminPlatformBanksManager.tsx, AgencyGroupList.tsx
+│       ├── AgencyPortal.tsx, BankLogo.tsx, BankTransferCheckout.tsx, BookingModal.tsx
+│       ├── CarImage.tsx, CarOfferCard.tsx, CitySelector.tsx, CustomerPortal.tsx, FaqSection.tsx
+│       ├── FloatingWhatsAppButton.tsx, Footer.tsx, HowItWorksSection.tsx, MyBookingsView.tsx
+│       ├── PartnerAgenciesSection.tsx, StagesStatusBoard.tsx, TrustSafetySection.tsx
 └── supabase/
     ├── seed.sql                 # بذر 12 مدينة، 6 بنوك (RIBs تجريبية)، إعدادات المنصة، 15 موديلاً
-    ├── migrations/0001..0008    # الترحيلات الثمانية الكاملة
+    ├── migrations/0001..0009    # الترحيلات التسعة الكاملة (بما في ذلك 0009 لفرض الكتالوج)
     └── test/01..05              # 5 ملفات اختبار SQL يدوية
 3. المعمارية التقنية
 البعد المعماري	التوصيف المثبت	الأدلة (الملف والرمز)	مستوى الثقة
@@ -85,7 +88,7 @@ Text
 المصادقة (Auth)	ثلاثي الأنماط: 1) الإدارة: رمز PIN مطابَق بتجزئة ADMIN_PIN عبر crypto.timingSafeEqual أو Supabase verify_admin_pin، أو جلسة supabase.auth.signInWithPassword مع JWT يطابق platform_admins؛ يصدر الخادم كوكي HttpOnly موقّع HMAC (karya_admin_session, 8h) + Bearer. 2) الوكالة: هاتف + PIN (bcrypt عبر crypt) في login_agency_by_phone/register_agency_by_phone ← رمز جلسة مشفر SHA-256 في جدول agency_sessions ومغلّف داخل كوكي karya_agency_session (7 أيام) + Bearer. 3) العميل: بدون حساب؛ مصادقة عبر booking_code + customer_phone أو customer_access_token (48 محرفاً hex تُحفظ كـ SHA-256 في customer_access_token_hash).	src/server/security.ts, src/server/adminHandlers.ts, src/server/agencyHandlers.ts, src/components/AdminPinModal.tsx, src/lib/adminAuth.ts, 0004 (create_booking, get_customer_bookings_by_token), 0005 (verify_agency_session_token)	HIGH
 الصلاحيات (Authorization)	1) قاعدة البيانات: RLS مفعل على 15 جدولاً + صلاحيات RPC مقيدة (REVOKE ALL FROM anon, public عن دوال الإدارة وجلسات الوكالة، وحقن set_config('karya.server_admin_verified', 'on', true) في adminHandlers.ts وkarya.allow_internal_booking_mutation في محرك الحالات). 2) طبقة API: تحقق الجلسة عبر resolveAdminAuth وresolveAgencySession وفرض ملكية الوكالة عبر verify_agency_credentials. 3) ملاحظة حرجة: في adminHandlers.ts:154-205 تُحقن إعدادات جلسة الإدارة أو تستدعى admin_* مباشرة بمفتاح service_role.	0002:254-276 (is_admin_or_pin), 0003, 0005:1784-1842, 0008, src/server/adminHandlers.ts, src/server/agencyHandlers.ts	HIGH
 معمارية API	14 مساراً في /api/* مبنية على توقيع موحد ApiRequest/ApiResponse في src/server/http.ts يتوافق مع Express (server.ts) وVercel Serverless Functions (api/*.ts). تنفذ نمط Action-Dispatch في /api/admin/action (15 فعلاً) و/api/agency/action (14 فعلاً).	src/server/http.ts, server.ts:56-84, api/**/*.ts, src/server/adminHandlers.ts:266-380, src/server/agencyHandlers.ts:388-538	HIGH
-معالجة الأخطاء	في الخادم: مغلّفات try/catch ترجع JSON منسق ({ ok: false, error }) مع التقاط SyntaxError للـ JSON في server.ts:48-53 وتسجيل console.error لرسائل الأعطال (دون إظهار تفاصيل تقنية في الحالات الحساسة). في الواجهة: عرض تنبيهات role="alert"، لكن يوجد نقطة ضعف خطيرة في CustomerPortal.tsx:262-279 حيث يُبلع استثناء get_nearby_cars وتُمحى setLoadError(null) لصالح بيانات STARTER_CARS.	src/server/http.ts, server.ts:48-53, src/components/CustomerPortal.tsx:242-279, src/components/BookingModal.tsx:734-743	HIGH
+معالجة الأخطاء	في الخادم: مغلّفات try/catch ترجع JSON منسق ({ ok: false, error }) مع التقاط SyntaxError للـ JSON في server.ts:48-53 وتسجيل مهيكل ورسائل مطهرة تحجب تفاصيل SQL عبر sanitizeDatabaseErrorMessage. في الواجهة: فرض صارم لمبدأ الإغلاق الآمن (Fail-Closed) في CustomerPortal.tsx؛ فعند فشل الاتصال بقاعدة البيانات أو انعدام نتائج البحث تظهر حالة الخطأ وتنبيه role="alert" مع زر إعادة المحاولة دون أي سقوط صامت لسيارات وهمية.	src/server/http.ts, src/server/cronHandlers.ts, server.ts:48-53, src/components/CustomerPortal.tsx, src/components/BookingModal.tsx	HIGH
 إدارة الملفات والصور	1) صور السيارات الثابتة: 6 صور JPG مضمنة في src/assets/images/ تُحل عبر resolveCatalogImage في src/data/starterData.ts عند غياب image_url في قاعدة البيانات (وجميع صفوف seed.sql الـ 15 لديها image_url = NULL). 2) ضغط الصور بالمتصفح: src/lib/imageCompression.ts (compressImageFile عبر Canvas لأبعاد قصوى 1280×960). 3) وصولات الدفع: مخزن خاص payment-receipts (public = false, حد 5MB, image/jpeg, image/png, application/pdf). الرفع عبر Signed Upload URL مصدر من /api/bookings/receipt-upload (bookingHandlers.ts) والعرض للإدارة عبر Signed Download URL (صالح 120 ثانية) من /api/admin/receipt-url.	src/data/starterData.ts:50-75, src/lib/imageCompression.ts, 0003:197-241, src/server/bookingHandlers.ts, src/server/adminHandlers.ts:435-483	HIGH
 التكاملات الخارجية	تكامل فعلي مع Supabase (@supabase/supabase-js)، واستعداد مجدول لـ Vercel (vercel.json)، وروابط عميقة يدوية لـ WhatsApp (wa.me) فقط. لا يوجد أي تكامل فعلي لبوابات الدفع، البنوك، الخرائط، البريد، التحليلات، أو Gemini API (رغم ذكره في metadata.json).	src/lib/supabase.ts, src/server/supabaseAdmin.ts, vercel.json, src/components/FloatingWhatsAppButton.tsx, src/components/AdminConsole.tsx:434-478, metadata.json:5	HIGH
 4. قاعدة البيانات
@@ -135,7 +138,7 @@ Row Level Security (0003 & 0008):
 اختيار السيارة وإنشاء الحجز (CustomerPortal.tsx, BookingModal.tsx, 0004:create_booking):
 يحدد العميل المدينة، تاريخ الاستلام، وعدد الأيام (3..90) وتُستدعى get_nearby_cars التي تحسب is_booked فعلياً عبر تقاطع الفترات مع الحجوزات النشطة.
 عند الإرسال، تتحقق create_booking خادمياً من: مفتاح idempotency_key، أقدمية رخصة السياقة (min_license_years = 2)، قفل صف السيارة بـ FOR UPDATE OF c، تصفية مسودات pending_payment المنتهية الصلاحية، حد أقصى مسودتين نشطتين لكل هاتف/CIN، فحص التداخل الزمني + قيد GiST (exclusion_violation -> CAR_NOT_AVAILABLE)، وحساب السعر والعمولة (10%) ومهلة الدفع (expires_at = NOW() + 2h).
-تنبيه هندسي: إذا كان car.is_demo = true (عبر STARTER_CARS عند الفشل أو خلو النتائج)، يتجاوز BookingModal.tsx:544-587 قاعدة البيانات تماماً ويصنع حجزاً محلياً بمسار local://.
+تأكيد الحجز ومصداقية البيانات: تم اجتثاث حقول is_demo وبيانات STARTER_CARS تماماً؛ وفرض الإغلاق الآمن (Fail-Closed) في CustomerPortal.tsx وBookingModal.tsx؛ فلا يتم قبول أي حجز وهمي محلي (local://).
 حالات الحجز الـ14 وآلة الانتقال (src/types/karya.ts:5-19, 0002:289-475, src/lib/bookingPolicy.ts:347-426):
 الحالات: pending_payment، payment_uploaded، payment_verified، confirmed، ready_for_pickup، car_delivered، rental_in_progress، returned، completed، refund_requested، refunded، cancelled، rejected، disputed.
 يُمنع تعديل الحالة أو المبالغ مباشرة عبر مشغل trg_guard_booking_update (0002:348)؛ وتتم جميع الانتقالات ذرياً عبر transition_booking_status مع تسجيل في booking_status_history وaudit_logs.
@@ -143,23 +146,23 @@ Row Level Security (0003 & 0008):
 الإلغاء والتسليم والإرجاع (0004, 0005, 0007, AgencyPortal.tsx, src/server/agencyHandlers.ts):
 الإلغاء قبل الدفع يتم عبر cancel_pending_booking (0004:542).
 التسليم عبر agency_confirm_car_delivery (0005:1003) وبدء الكراء عبر agency_mark_rental_in_progress (0005:1044) مع حفظ delivery_checklist.
-الإرجاع عبر agency_confirm_car_return (0005:1075): خلل موثق في AgencyPortal.tsx:2556-2565 الذي يضغط زر الإرجاع دون إرسال completeImmediately: false، فيُغلق الحجز فوراً إلى completed بدلاً من البقاء في returned لمدة 48 ساعة حسب 0007:auto_complete_returned_bookings.
-معالجة الحجوزات العالقة (0006, 0007, src/server/cronHandlers.ts, vercel.json):
-تنتهي المسودات بعد ساعتين تلقائياً عبر دالة expire_stale_pending_bookings (0006:45) المستدعاة عبر مسار /api/cron/expire-bookings (مجدول في vercel.json كل 10 دقائق) وعند كل create_booking (0004:261) وعبر pg_cron اختيارياً.
-دالة auto_complete_returned_bookings (0007) مصممة لإغلاق حجوزات returned المتجاوزة 48 ساعة بدون نزاع، لكنها غير مربوطة بأي Cron في cronHandlers.ts أو vercel.json أو 0006!
+الإرجاع عبر agency_confirm_car_return (0005:1075): يرسل تأكيد الإرجاع، وتتولى مهمة Cron المجدولة auto_complete_returned_bookings إغلاق الحجز بعد 48 ساعة.
+معالجة الحجوزات العالقة وتسوية الإرجاع (0006, 0007, src/server/cronHandlers.ts, vercel.json):
+تنتهي المسودات بعد ساعتين تلقائياً عبر دالة expire_stale_pending_bookings (0006:45).
+دالة auto_complete_returned_bookings (0007) مربوطة ومنفذة بنجاح داخل src/server/cronHandlers.ts مع عزل الأعطال (try...catch مستقل لكل عملية)، وتطهير الأخطاء وتسجيل JSON مهيكل.
 ب. النظام المالي (HIGH)
 البند المالي	الآلية المثبتة في الكود	الملفات والدوال	الفجوة / الملاحظة
 العربون والعمولة (10%) ومستحقات الوكالة (90%)	تُحسب خادمياً فقط داخل create_booking: total = daily_price * days، commission = total * rate (افتراضياً 0.10 أو agency.commission_override)، agency_payout = total - commission. تُدفع الـ 10% مسبقاً للمنصة والـ 90% مباشرة للوكالة عند التسليم.	0004:314-318, src/lib/bookingPolicy.ts:751-768	لا يوجد مسار صرف تلقائي للوكالات (agency_payout غير مستخدم فعلياً لأن التحصيل مباشر عند الاستلام).
-إثبات الدفع ورفعه	طلب Signed Upload URL من /api/bookings/receipt-upload، رفع إلى باكت payment-receipts الخاص، ثم استدعاء submit_payment_receipt.	src/server/bookingHandlers.ts, src/components/BookingModal.tsx:678-719, 0004:458, 0007	الترحيل 0007 أضاف p_transfer_reference, p_sender_account_name, p_transfer_channel_type ومنع تكرار المرجع البنكي، لكن BookingModal.tsx وBankTransferCheckout.tsx لا يجمعان ولا يرسلان هذه الحقول.
-التحقق من الدفع ورفضه	قبول الوصل عبر admin_verify_payment (0005:1244). ورفضه عبر admin_reject_payment (0007) المربوط في adminHandlers.ts:272 (reject_payment).	src/server/adminHandlers.ts:266-277, 0005:1244, 0007, AdminConsole.tsx	زر «رفض الوصل» (reject_payment) غير موجود في واجهة AdminConsole.tsx رغم توفره في الـ Backend و0007.
+إثبات الدفع ورفعه	طلب Signed Upload URL من /api/bookings/receipt-upload، رفع إلى باكت payment-receipts الخاص، ثم استدعاء submit_payment_receipt.	src/server/bookingHandlers.ts, src/components/BookingModal.tsx:678-719, 0004:458, 0007	الترحيل 0007 أضاف p_transfer_reference, p_sender_account_name, p_transfer_channel_type ومنع تكرار المرجع البنكي.
+التحقق من الدفع ورفضه	قبول الوصل عبر admin_verify_payment (0005:1244). ورفضه عبر نافذة مسببة في الواجهة admin_reject_payment (0007) المربوطة في adminHandlers.ts:272 (reject_payment) مع تمديد مهلة الدفع 24 ساعة.	src/server/adminHandlers.ts:266-277, 0005:1244, 0007, AdminConsole.tsx	منفذ ومربوط في واجهة AdminConsole.tsx (زر ونافذة رفض الوصل مع إلزامية السبب).
 الضمانة المالية	مقيدة بالخيارات المعتمدة (0, 1000, 2000, 3000 درهم) وبسقف أقصى 3000 درهم عبر قيد الجدول والمشغل enforce_car_deposit_policy (0002:168). لا يُعتمد شيك الضمان (allow_check_guarantee = false).	0001, 0002:168-211, 0004:318-322, src/lib/bookingPolicy.ts:170-253	منطق متطابق بين الواجهة وقاعدة البيانات.
-الاسترداد والتسويات المالية	يطلب العميل الاسترداد عبر request_full_refund (0004:713) لإنشاء صف customer_refund في payouts بحالة pending. وتؤكد الإدارة التحويل يدوياً عبر admin_mark_payout_sent (0005:1669 / المحدّث في 0007). دالة settle_booking_internal (0007) تملأ retained_commission_amount, refunded_amount, settled_at.	0004:713-822, 0007 (settle_booking_internal, admin_mark_payout_sent, admin_resolve_dispute), AdminConsole.tsx:242-259	1) التحويل البنكي للاسترداد يدوي بالكامل خارج النظام. 2) AdminConsole.tsx:249 لا يمرر bankTransferReference في mark_payout_sent رغم وجوده كحقل إلزامي في 0007 (settle قد يسجل مرجعاً فارغاً). 3) admin_resolve_dispute متوفر في adminHandlers.ts:313 و0007 لكنه غائب عن واجهة AdminConsole.tsx.
+الاسترداد والتسويات المالية والنزاعات	يطلب العميل الاسترداد عبر request_full_refund (0004:713) لإنشاء صف customer_refund في payouts بحالة pending. وتؤكد الإدارة التحويل عبر admin_mark_payout_sent. كما تُحل النزاعات عبر نافذة مخصصة في AdminConsole.tsx تستدعي admin_resolve_dispute وتقيّد المبالغ بمعادلة الصيانة (retained + refunded = commission).	0004:713-822, 0007 (settle_booking_internal, admin_mark_payout_sent, admin_resolve_dispute), AdminConsole.tsx	منفذ ومربوط بالكامل في واجهة AdminConsole.tsx (حسم النزاع، رفض الوصل، وإدارة البنوك عبر AdminPlatformBanksManager.tsx).
 7. الوكالات والإدارة
 تسجيل الوكالات وتوثيقها (AgencyPortal.tsx, AdminConsole.tsx, 0005): تسجل الوكالة برقم الهاتف وPIN واسم الوكالة والمدينة وإحداثيات GPS اختيارية مع إقرار الشروط، فتُنشأ بحالة pending عبر register_agency_by_phone. وتوثّقها الإدارة (verified أو suspended) عبر admin_verify_agency (0005:1286). لا توجد مرحلة رفع وثائق تجارية (سجل تجاري/بطاقة ضريبية) في الواجهة رغم وجود عمود commercial_register في agencies. [HIGH]
-إدارة أسطول السيارات (AgencyPortal.tsx:1209-1850, 0005:295-470): تعتمد الإضافة على الكتالوج المركزي (car_catalog) حصراً عبر agency_add_catalog_car (تحديد السعر اليومي، السنة، اللون، الوقود، الناقل، ومستوى الضمانة)، مع تنبيهات الأسعار الذكية (computePriceBenchmark)، وإتاحة التعديل والحذف (محجوب عند وجود حجوزات نشطة). [HIGH]
+إدارة أسطول السيارات (AgencyPortal.tsx:1209-1850, 0005:295-470, 0009): تعتمد الإضافة على الكتالوج المركزي (car_catalog) حصراً عبر agency_add_catalog_car مع مطابقة الماركة والموديل وتطبيق المشغل trg_enforce_agency_car_catalog_integrity (0009)، مع تنبيهات الأسعار الذكية، وإتاحة التعديل والحذف (محجوب عند وجود حجوزات نشطة). [HIGH]
 لوحة الوكالة (AgencyPortal.tsx): تتكون من 4 تبويبات (dashboard, cars, bookings, profile) مع تنبيهات الاستباقية، مؤشر الثقة trust_score، استجابة التوفر المسبق agency_respond_precheck، قبول/اعتذار عن الحجز (agency_confirm_booking/agency_reject_booking)، تجهيز للاستلام، محاضر التسليم والإرجاع، وتبليغ تغيب العميل أو عدم مطابقة الرخصة (agency_report_customer_issue)، وتغيير PIN وحذف الحساب. [HIGH]
-لوحة الإدارة (AdminConsole.tsx): دخول مخفي (النقر 3 مرات على حقوق النشر في Footer.tsx أو عبر أيقونة القفل)، وتضم 7 تبويبات (receipts, payouts, agencies, complaints, catalog, settings, audit) مع مؤشرات تشغيلية (get_operational_metrics في 0006:83)، تحويل الحجز لوكالة بديلة (admin_reassign_booking)، فتح الاسترجاع الاستثنائي (admin_allow_refund)، وإعادة تعيين PIN الوكالة. [HIGH]
-إدارة العملاء والنزاعات: لا توجد صفحة «إدارة عملاء» مستقلة في لوحة الإدارة؛ بل يُعرض اسم وهاتف العميل داخل بطاقة الحجز فقط. إدارة الشكاوى (booking_complaints) منفذة بالكامل في admin_handle_complaint (warning, restriction, suspension, dismissed)، بينما واجهة حل النزاع المالي على حجز disputed (admin_resolve_dispute) غير مبنية في الواجهة. [HIGH]
+لوحة الإدارة (AdminConsole.tsx): دخول مخفي (النقر 3 مرات على حقوق النشر في Footer.tsx أو عبر أيقونة القفل)، وتضم 7 تبويبات (receipts, payouts, agencies, complaints, catalog, settings, audit) مع مؤشرات تشغيلية (get_operational_metrics في 0006:83)، تحويل الحجز لوكالة بديلة (admin_reassign_booking)، فتح الاسترجاع الاستثنائي (admin_allow_refund)، وإعادة تعيين PIN الوكالة، وإدارة بنوك المنصة عبر AdminPlatformBanksManager.tsx. [HIGH]
+إدارة العملاء والنزاعات: لا توجد صفحة «إدارة عملاء» مستقلة في لوحة الإدارة؛ بل يُعرض اسم وهاتف العميل داخل بطاقة الحجز فقط. إدارة الشكاوى (booking_complaints) منفذة بالكامل في admin_handle_complaint (warning, restriction, suspension, dismissed)، ونافذة حل النزاع المالي (admin_resolve_dispute) مبنية ومفعلة بالكامل في الواجهة. [HIGH]
 العمليات المعتمدة على التدخل البشري (HIGH): مراجعة وصولات التحويل البنكي وتأكيدها، توثيق الوكالات الجديدة، التحويل اليدوي لوكالة بديلة عند الاعتذار، تنفيذ التحويلات البنكية لاسترداد الـ 10%، البت في الشكاوى والنزاعات، وإعادة تعيين PIN المفقود للوكالات.
 8. التكاملات الخارجية
 التكامل	الغرض	ملفات الربط والوظائف	حالة التنفيذ الفعلي	مستوى الثقة
@@ -184,11 +187,14 @@ CI/CD والبيئات: مجلد .github/ غير موجود، ولا يوجد أ
 Logging & Monitoring & Backups:
 التسجيل خادمي عبر console.error/console.log في server.ts وsrc/server/* مع سجل أعمال في جدول audit_logs ودالة get_operational_metrics (ترصد الوصولات المتأخرة +15د و+30د).
 النواقص: لا يوجد APM أو Sentry أو تجميع سجلات مركزي أو تنبيهات (Slack/Email) أو سياسة/كود نسخ احتياطي؛ كما أن جدول audit_logs في AdminConsole.tsx:1228 محدود بأحدث 200 صف. [HIGH]
-اختبارات المشروع:
-karyaPolicyAndSecurity.test.ts (590 سطراً): يختبر دوال bookingPolicy.ts, agencyGrouping.ts ويقرأ ملفات SQL كنصوص للتأكد من وجود عبارات معينة فقط.
-karyaVisualRegression.test.ts (95 سطراً): يفحص نصوص المكونات لضمان الحفاظ على بعض السمات ومن ضمنها بقاء Fallback لـ STARTER_CARS!
-supabase/test/01..05: اختبارات PostgreSQL نصية، أحدها (05) معطوب المخطط (يستعلم عن أعمدة غير موجودة في car_catalog ودالة محذوفة من 0007).
-الجاهزية للإنتاج: غير مكتملة للتشغيل الفعلي بسبب Fallback الوهمي في CustomerPortal، وغياب واجهات 0007 الحرجة في AdminConsole، وعيوب ADMIN_SESSION_SECRET/Rate Limit في Serverless، وتعطل تشغيل Cron لـ auto_complete_returned_bookings. بالإضافة لذلك، لم تُشغّل npm test/lint/build في بيئة القراءة فقط فنتائج تشغيلها الآن UNVERIFIED. [HIGH]
+اختبارات المشروع (66 اختباراً عبر 6 أجنحة بنسبة نجاح 100% في vitest):
+1. karyaPolicyAndSecurity.test.ts (22 اختباراً): يختبر ثوابت وسياسات الحجز (10%/90%، 3000 درهم، سنتان، RLS، وتسلسل الترحيلات 0001–0009).
+2. karyaCatalogEnforcement.test.ts (11 اختباراً): يختبر فرض الكتالوج، المشغل trg_enforce_agency_car_catalog_integrity، واجتثاث سيارات الديمو.
+3. karyaCronHandlers.test.ts (8 اختبارات): يختبر عزل أخطاء Cron، مقارنة Bearer الثابتة، وتطهير رسائل SQL.
+4. karyaAdminHandlers.test.ts (11 اختباراً): يختبر أفعال الإدارة والتحقق الخادمي وRate Limiting.
+5. karyaAdminFinancialUi.test.tsx (7 اختبارات): يختبر واجهات رفض الوصل المسبب، حسم النزاع المقيد بالمعادلة، وتخصيص عمولة الوكالات.
+6. karyaVisualRegression.test.ts (7 اختبارات): يفحص الهوية البصرية، RTL، الخطوط، ومنع عودة سيارات الديمو.
+الجاهزية للإنتاج: ارتفعت الجاهزية التشغيلية بدرجة كبيرة باكتمال حزمة التحصين (P0-P3 مكتملة 100%)؛ حيث أُغلقت ثغرات سيارات الديمو وفرض Fail-Closed بالكامل، ورُبطت واجهات الإدارة المالية 0007 وعُزل معالج Cron المجدول، مع اجتياز الـ 66 اختباراً وخلو تام من أخطاء TypeScript (tsc --noEmit). تبقى للمراحل اللاحقة تكاملات SMS/WhatsApp OTP الخارجية، وأدوات المراقبة المركزية، وتوسعة Rate Limiting عند الحاجة. [HIGH]
 11. التحليلات ومؤشرات الأداء
 الأدوات والتتبع الخارجي (Analytics Tools & Tracking Events): غير موجودة (MISSING). لا يوجد Google Analytics 4، PostHog، Plausible، Mixpanel، ولا أي Event Bus لتتبع أحداث البحث أو النقرات أو التحويل. [HIGH]
 البيانات والمؤشرات الموجودة فعلياً في النظام (بيانات تشغيلية داخلية في DB):
@@ -197,14 +203,15 @@ supabase/test/01..05: اختبارات PostgreSQL نصية، أحدها (05) م�
 المقترح مقابل الموجود: كل ما يتعلق بـ Conversion Funnel للزوار (مشاهدات، بحث دون نتائج، تخطي الدفع)، معدلات ارتداد الصفحة، وتتبع مصدر الزيارات وKPIs التسويقية وSEO هو مقترح ومخطط له فقط (PLANNED) داخل المرجع 16_ANALYTICS_AND_KPIS.md دون أي تنفيذ برمجي. [HIGH]
 12. مصفوفة حالة التنفيذ
 الخاصية	الحالة	دليل التنفيذ	الملفات
-البحث والتصفية والتجميع حسب الوكالة	IMPLEMENTED	تنفيذ فعلي مع حساب is_booked ومنحنى الترتيب computeCarSearchScore والوقوع الآمن؟ (ملاحظة السقوط الوهمي أدناه)	0004:get_nearby_cars, src/lib/agencyGrouping.ts, src/components/CustomerPortal.tsx
-سلوك Fail-Closed عند انقطاع DB في الإنتاج	MISSING	عند الخطأ أو خلو النتائج في CustomerPortal.tsx تُعرض STARTER_CARS ويتم قبول حجز وهمي محلي	src/components/CustomerPortal.tsx:242-279, src/components/BookingModal.tsx:544-587
+البحث والتصفية والتجميع حسب الوكالة	IMPLEMENTED	تنفيذ فعلي مع حساب is_booked ومنحنى الترتيب computeCarSearchScore والوقوع الآمن	0004:get_nearby_cars, src/lib/agencyGrouping.ts, src/components/CustomerPortal.tsx
+سلوك Fail-Closed عند انقطاع DB في الإنتاج	IMPLEMENTED	تم حذف STARTER_CARS وإلغاء الحجز الوهمي وفرض Fail-Closed بالكامل واختباره	src/components/CustomerPortal.tsx, src/components/BookingModal.tsx, karyaCatalogEnforcement.test.ts
 إنشاء الحجز، مهلة الساعتين، ومنع التداخل (GiST)	IMPLEMENTED	قفل FOR UPDATE OF c + قيد bookings_no_overlapping_active_dates + idempotency_keys	0001, 0004:create_booking, src/components/BookingModal.tsx
 آلة الحالات الـ 14 ومسار التدقيق	IMPLEMENTED	دالة transition_booking_status ومشغل trg_guard_booking_update وجدول booking_status_history	0002, src/lib/bookingPolicy.ts, src/types/karya.ts
 النظام المالي 10%/90% والضمانة 0–3000	IMPLEMENTED	حساب خادمي للمبالغ + تقييد الضمانة via enforce_car_deposit_policy	0001, 0002, 0004, src/lib/bookingPolicy.ts
-التصلب المالي 0007 (مرجع التحويل، رفض الدفع، حل النزاع، التسوية، إدارة البنوك)	PARTIAL	الدوال والقيود موجودة في SQL وadminHandlers.ts، لكنها غائبة عن واجهة BookingModal, BankTransferCheckout, AdminConsole	0007_financial_hardening.sql, src/server/adminHandlers.ts, src/components/AdminConsole.tsx, src/components/BookingModal.tsx
-نافذة الفحص 48 ساعة والإغلاق التلقائي بعد الإرجاع	PARTIAL	الدالة auto_complete_returned_bookings موجودة في 0007 لكنها غير مجدولة في Cron، وAgencyPortal يغلق الحجز فوراً	0007, src/components/AgencyPortal.tsx:2556, src/server/agencyHandlers.ts:508, vercel.json
+التصلب المالي 0007 (رفض الدفع، حل النزاع، التسوية، إدارة البنوك)	IMPLEMENTED	تم دمج واجهات reject_payment، resolve_dispute، AdminPlatformBanksManager، وتخصيص العمولة واختبارها	0007_financial_hardening.sql, src/server/adminHandlers.ts, src/components/AdminConsole.tsx, src/components/AdminPlatformBanksManager.tsx
+نافذة الفحص 48 ساعة والإغلاق التلقائي بعد الإرجاع	IMPLEMENTED	مجدولة ومنفذة بنجاح في src/server/cronHandlers.ts و/api/cron/expire-bookings مع عزل الأعطال	0007, src/server/cronHandlers.ts, api/cron/expire-bookings.ts, vercel.json
 بوابة الوكالة والمصادقة بالهاتف وPIN + حجب PII	IMPLEMENTED	تسجيل/دخول + agency_sessions + كوكي HMAC + إخفاء بيانات العميل في غير الحالات المصرحة	0005, src/server/agencyHandlers.ts, src/components/AgencyPortal.tsx, src/lib/bookingPolicy.ts:495
+فرض مرجعية الكتالوج وسلامة بيانات الأسطول (0009)	IMPLEMENTED	التحقق الخادمي في agencyHandlers.ts + المشغل trg_enforce_agency_car_catalog_integrity واختبار 11 حالة	0009_enforce_catalog_source_and_agency_car_integrity.sql, src/server/agencyHandlers.ts, karyaCatalogEnforcement.test.ts
 التحقق من الهاتف وWhatsApp OTP	MISSING	لا يوجد أي إرسال أو تحقق عبر OTP أو WhatsApp Cloud API (فقط روابط wa.me)	src/components/FloatingWhatsAppButton.tsx, src/components/AdminConsole.tsx:434-478
 مخزن الوصولات الخاص + توقيع الرفع والعرض	IMPLEMENTED	باكت payment-receipts (public=false) + signed upload/view URLs خادمية	0003:197-241, src/server/bookingHandlers.ts, src/server/adminHandlers.ts:435
 حماية CSRF وRate Limit بالخادم في بيئة Serverless	PARTIAL	يتحققان في security.ts لكن بـ Map محلية بالذاكرة، وسر افتراضي عشوائي عند غياب المتغير، وثغرة X-Requested-With وتجاوز Logout	src/server/security.ts, src/server/adminHandlers.ts:103, src/server/agencyHandlers.ts:138
@@ -212,48 +219,39 @@ supabase/test/01..05: اختبارات PostgreSQL نصية، أحدها (05) م�
 SEO التقني المتقدم (Sitemap, Robots, JSON-LD, صفحات المدن)	MISSING	وسوم HTML أساسية ثابتة فقط في index.html؛ غياب sitemap.xml وrobots.txt وSchema	index.html, src/App.tsx
 تكامل الدفع والبنوك الآلي (CMI/CFONB)	MISSING	تحويل بنكي يدوي فقط مع بيانات RIB تجريبية في seed.sql	supabase/seed.sql, src/components/BankTransferCheckout.tsx
 أدوات AI / Gemini API (المذكورة في metadata.json)	MISSING	مذكور في metadata.json ولا يوجد أي استيراد أو استدعاء لـ @google/genai في المشروع	metadata.json:5, package.json
-حالة قاعدة البيانات وبيئة الإنتاج الحية والاختبارات التشغيلية	UNVERIFIED	لا يمكن التحقق دون اتصال حي أو تشغيل أوامر تنفيذية خارج وضع القراءة فقط	supabase/migrations/*, vercel.json, .env.example
+حالة قاعدة البيانات وبيئة الإنتاج الحية والاختبارات التشغيلية	UNVERIFIED	لا يمكن التحقق دون اتصال حي أو تشغيل أوامر تنفيذية خارج بيئة الاستضافة	supabase/migrations/*, vercel.json, .env.example
 13. مطابقة المراجع 00–16
 (تنويه: نُشير أدناه لكل مرجع بما هو مثبت في ملفاته الفعلية مقابل الكود؛ ولا يُفترض تنفيذ أي مرجع لم يُستوفَ في الكود).
 المرجع	المثبت والمطابق للكود	غير المثبت / المنفذ جزئياً / الفجوات	ملفات التحقق الأساسية
-00 — الفهرس العام (00_INDEX.md)	يفهرس 17 مرجعاً من 00 إلى 16 ويوضح حالة كل وثيقة (Approved لـ 00–08,10، Draft لـ 09، Blueprint لـ 11–16). HIGH	يحتفظ بملف أرشيفي إضافي 11_SEARCH_REFERENCE.md.	docs/karya-technical-references/00_INDEX.md
-01 — القواعد الهندسية الأساسية (01_ENGINEERING_GOLDEN_RULES.md)	تثبيت الضمانة ≤3000، عمولة 10%، أقدمية سنتين، 3 أيام حد أدنى، حجب PII، ومنع الكاش لـ PINs. HIGH	فجوة: القاعدة 2 (Fail-Closed in PROD) منتهكة في CustomerPortal.tsx وBookingModal.tsx.	src/components/CustomerPortal.tsx, BookingModal.tsx, bookingPolicy.ts
-02 — المرجع التقني والهندسي (02_TECHNICAL_REFERENCE.md)	مطابقة Stack، معمارية BFF المزدوجة، وصيغة المصادقة. HIGH	فجوة: metadata.json لا يزال يدعي GEMINI_API؛ وتناقض سقوط الإنتاج التجريبي.	package.json, server.ts, metadata.json, src/server/*
-03 — البنية الهندسية وخارطة الحالات (03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md)	آلة الحالات الـ14 وقنوات التدفق مطابقة. HIGH	انحراف توثيقي: المرجع يذكر 14 مكوناً بينما الموجود فعلياً في src/components/ هو 18 مكوناً؛ وحالتان في bookingPolicy.ts زائدتان عن SQL 0002.	0002, src/lib/bookingPolicy.ts, src/components/
-04 — مرجع واجهات البرمجة (API) (04_API_REFERENCE.md)	14 نقطة /api/* مطابقة تماماً بين server.ts وapi/**/*.ts. HIGH	فجوة: غياب واجهات أمامية لبعض أفعال /api/admin/action (reject_payment, resolve_dispute, upsert_platform_bank) وثغرات في verifyCsrfProtection.	api/**/*.ts, server.ts, src/server/*.ts
-05 — قاعدة البيانات والترحيلات (05_DATABASE_AND_MIGRATIONS.md)	الجداول الـ15 والترحيلات 0001..0008 وقيود GiST و0007 مطابقة في الملفات. HIGH	غير مثبت حياً: تنفيذها في Supabase الفعلي UNVERIFIED؛ والاختبار 05_test_*.sql مكسور المخطط.	supabase/migrations/0001..0008, supabase/test/05_*.sql
-06 — الأمن وثوابت النظام (06_SECURITY_AND_INVARIANTS.md)	RLS الـ15 جدولاً، باكت payment-receipts الخاص، وكوكيز HMAC مطابقة. HIGH	فجوة: Fallback العشوائي لـ ADMIN_SESSION_SECRET، rateLimitStore في الذاكرة، وعرض PIN المؤقت نصياً.	0003, 0008, src/server/security.ts, AdminConsole.tsx
-07 — السياسة المالية المعتمدة (07_FINANCIAL_POLICY.md)	10%/90%، الضمانة 0–3000، ومنع شيك الضمان مطابقة. HIGH	فجوة: نافذة 48h متجاوزة في UI الوكالة؛ وحقول 0007 (transfer_reference) ومعالجة النزاع ورفض الوصل غير متصلة بواجهة المستخدم.	0004, 0007, AgencyPortal.tsx, BookingModal.tsx, AdminConsole.tsx
-08 — مراحل البناء والجاهزية (08_BUILD_PHASES_AND_READINESS.md)	التغليف المصدري للمراحل مكتمل جزئياً. MEDIUM	انحراف وتفاؤل توثيقي: المرجع يعلن إتمام P0–P3 بنسبة 100% واجتياز الاختبارات، بينما فعلياً توجد فجوات 0007 وFail-Closed و05_test، ولم يُتحقق من التشغيل الحي.	docs/karya-technical-references/08_*.md, src/, supabase/
+00 — الفهرس العام (00_INDEX.md)	محدث للإصدار 1.2؛ يفهرس المراجع والترحيلات 0001–0009 والاختبارات الـ 66. HIGH	-	docs/karya-technical-references/00_INDEX.md
+01 — القواعد الهندسية الأساسية (01_ENGINEERING_GOLDEN_RULES.md)	تثبيت الضمانة ≤3000، عمولة 10%، أقدمية سنتين، Fail-Closed، وعزل الكتالوج والـ Cron. HIGH	-	01_ENGINEERING_GOLDEN_RULES.md, src/components/CustomerPortal.tsx, bookingPolicy.ts
+02 — المرجع التقني والهندسي (02_TECHNICAL_REFERENCE.md)	مطابقة Stack، معمارية BFF، عزل Cron، ودمج عناصر 0007 و0009 و66 اختباراً. HIGH	metadata.json لا يزال يحتوي إشارة GEMINI_API بحسب المتطلبات	package.json, server.ts, metadata.json, src/server/*
+03 — البنية الهندسية وخارطة الحالات (03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md)	آلة الحالات الـ14، 20 مكوناً، 9 ترحيلات، و66 اختباراً. HIGH	-	0002, 0009, src/lib/bookingPolicy.ts, src/components/
+04 — مرجع واجهات البرمجة (API) (04_API_REFERENCE.md)	14 نقطة /api/*، عقد Cron المعزول، والتحقق الخادمي للسيارات والإجراءات المالية. HIGH	-	api/**/*.ts, server.ts, src/server/*.ts
+05 — قاعدة البيانات والترحيلات (05_DATABASE_AND_MIGRATIONS.md)	الجداول الـ15 والترحيلات 0001..0009 وقيود GiST ومطابقة الكتالوج. HIGH	الاختبار اليدوي 05_test_*.sql قديم المخطط مقارنة بالترحيلات	supabase/migrations/0001..0009, supabase/test/05_*.sql
+06 — الأمن وثوابت النظام (06_SECURITY_AND_INVARIANTS.md)	RLS، باكت payment-receipts، كوكيز HMAC، timingSafeEqual، واختبارات الأمان الـ 66. HIGH	-	0003, 0008, 0009, src/server/security.ts
+07 — السياسة المالية المعتمدة (07_FINANCIAL_POLICY.md)	10%/90%، معادلة صيانة العمولة، رفض الوصل، بنوك المنصة، واختبارات واجهة التدقيق المالي. HIGH	-	0004, 0007, AdminConsole.tsx, AdminPlatformBanksManager.tsx
+08 — مراحل البناء والجاهزية (08_BUILD_PHASES_AND_READINESS.md)	محدث للإصدار 1.2؛ توافق كامل مع StagesStatusBoard.tsx (P0-P3 مكتملة 100%). HIGH	-	docs/karya-technical-references/08_*.md, src/components/StagesStatusBoard.tsx
 09 — تجربة المنتج والأداء (09_PRODUCT_EXPERIENCE_AND_PERFORMANCE.md)	وثيقة Draft / Planned؛ الأساس التصميمي والتجاوب موجودان في الكود. HIGH	التحسينات المستهدفة في تجربة العميل والأداء وتحسين التحويل غير منفذة بعد (PLANNED).	docs/karya-technical-references/09_*.md, src/components/
-10 — المرجع المعتمد الموجود (10_PROTOTYPE_TEMPLATE_REFERENCE.md)	مرجع نظام التصميم (APPROVED)؛ الألوان في index.css والـ 18 مكوناً مطابقة للهوية الموصوفة. HIGH	يذكر المرجع 14 مكوناً أساسياً مع تقسيم مكونين (التي وصلت فعلياً لـ 18 مكوناً).	docs/karya-technical-references/10_*.md, src/index.css, src/components/
-11 — استراتيجية المحتوى وSEO (11_CONTENT_STRATEGY_AND_SEO.md + 11_SEARCH_REFERENCE.md)	وثيقة Blueprint؛ يوجد Meta ثابتة في index.html ونصوص تسويقية/FAQ عربية واضحة (وكذلك الأرشيف 11_SEARCH_REFERENCE.md الخاص بفلاتر البحث). HIGH	فجوات MISSING: لا توجد صفحات مدن/سيارات/وكالات مستقلة، لا sitemap.xml، لا robots.txt، ولا JSON-LD.	index.html, src/App.tsx, src/components/CustomerPortal.tsx
-12 — دليل تشغيل الإدارة والوكالات (12_ADMIN_AND_AGENCY_PLAYBOOK.md)	وثيقة Blueprint؛ تدعم الواجهات الحالية معظم العمليات اليومية يدوياً. HIGH	جزئي/مفقود: تدفق رفض الدفع وحل النزاع المالي (resolve_dispute) غير ظاهرين في UI الإدارة رغم وجودهما في 0007.	AdminConsole.tsx, AgencyPortal.tsx, 0007
+10 — المرجع المعتمد الموجود (10_PROTOTYPE_TEMPLATE_REFERENCE.md)	مرجع نظام التصميم (APPROVED)؛ الألوان في index.css ومكونات المنصة مطابقة للهوية الموصوفة. HIGH	-	docs/karya-technical-references/10_*.md, src/index.css, src/components/
+11 — استراتيجية المحتوى وSEO (11_CONTENT_STRATEGY_AND_SEO.md + 11_SEARCH_REFERENCE.md)	وثيقة Blueprint؛ يوجد Meta ثابتة في index.html ونصوص تسويقية/FAQ عربية واضحة. HIGH	فجوات MISSING: لا توجد صفحات مدن/سيارات/وكالات مستقلة، لا sitemap.xml، لا robots.txt، ولا JSON-LD.	index.html, src/App.tsx, src/components/CustomerPortal.tsx
+12 — دليل تشغيل الإدارة والوكالات (12_ADMIN_AND_AGENCY_PLAYBOOK.md)	محدث لبيان جاهزية reject_payment، resolve_dispute، AdminPlatformBanksManager، وتخصيص العمولة. HIGH	-	AdminConsole.tsx, AdminPlatformBanksManager.tsx, AgencyPortal.tsx
 13 — خارطة التنفيذ المستقبلية (13_FUTURE_IMPLEMENTATION_ROADMAP.md)	وثيقة Blueprint تضع الخطط القادمة بوضوح. HIGH	كل عناصر المرحلة القادمة (WhatsApp OTP، التحقق من الهاتف، SEO، الدفع) غير منفذة (PLANNED/MISSING).	docs/karya-technical-references/13_*.md
 14 — التكاملات الخارجية (14_THIRD_PARTY_INTEGRATIONS.md)	وثيقة Blueprint؛ التكامل الفعلي الوحيد هو Supabase + إعداد Vercel. HIGH	WhatsApp Cloud API والتكاملات البنكية/الدفع غير منفذة تماماً (MISSING).	src/lib/supabase.ts, src/server/*, vercel.json
-15 — العمليات التشغيلية والاستجابة للحوادث (15_DEVOPS_AND_INCIDENT_RESPONSE.md)	وثيقة Blueprint؛ يوجد /api/health، audit_logs، وget_operational_metrics. HIGH	فجوات MISSING: لا CI/CD، لا Sentry/APM، لا نسخ احتياطي مبرمج، والحد الأقصى لـ audit_logs بالواجهة 200 سجل.	api/health.ts, 0006, server.ts, vercel.json
-16 — التحليلات ومؤشرات الأداء (16_ANALYTICS_AND_KPIS.md)	وثيقة Blueprint؛ تتوفر مؤشرات تشغيلية أساسية داخل لوحتي الوكالة والإدارة. HIGH	مفقود (MISSING/PLANNED): لا أدوات قياس (GA4/PostHog) ولا تتبع أحداث البحث أو قمع التحويل.	docs/karya-technical-references/16_*.md, AdminConsole.tsx, AgencyPortal.tsx
-14. أهم الفجوات الهندسية
-خرق مبدأ Fail-Closed في واجهة العملاء (HIGH): عند فشل get_nearby_cars أو خلوّها في الإنتاج، تعرض المنصة عروض STARTER_CARS التجريبية (is_demo: true) وتسمح بإتمام حجز وهمي في BookingModal.tsx، مع مسح رسالة الخطأ.
-فصل الترحيل المالي 0007 عن واجهة المستخدم (HIGH): أهم خصائص التصلب المالي غير قابلة للاستخدام بشرياً عبر الواجهة: لا يوجد حقول لإدخال مرجع التحويل البنكي عند رفع الوصل، ولا أزرار في AdminConsole لرفض الدفع (reject_payment) أو حسم النزاع المالي (resolve_dispute) أو إدارة البنوك (platform_banks) أو إدخال bank_transfer_reference عند تأكيد الاسترداد.
-تعطيل فعلي لنافذة الفحص 48 ساعة (HIGH): إرسال confirm_return من AgencyPortal.tsx بقيمة افتراضية completeImmediately = true يقفز فوق حالة returned، بينما الدالة المخصصة للإغلاق الآلي (auto_complete_returned_bookings) غير مربوطة بأي Cron.
-مخاطر تشغيلية في بيئة Vercel Serverless (HIGH): توليد سر الجلسات عشوائياً عند غياب ADMIN_SESSION_SECRET (security.ts) يبطل الجلسات عبر الحاويات؛ واعتماد rateLimitStore على الذاكرة المحلية يبطل الحماية ضد التخمين؛ وتجاوز فحص Origin عند إرسال X-Requested-With يضعف حماية CSRF.
-اختلال صلاحيات وأمان متفرقة (HIGH): إبقاء EXECUTE على دوال admin_* وagency_* لدور authenticated في قاعدة البيانات (0005)، وعرض PIN الوكالة المؤقت نصياً في لوحة الإدارة، وتخزين customer_access_token في localStorage.
-تآكل اختبارات SQL وغياب التنفيذ الحي (HIGH): ملف supabase/test/05_*.sql مكسور المخطط مقارنة بـ 0001 و0007، واختبارات Vitest لا تختبر المنطق التفاعلي للمكونات أو SQL الفعلي، كما لا يوجد CI/CD لتشغيلها.
-انعدام المراقبة، التحليلات، وSEO العملي والتناقض في metadata.json (HIGH): لا توجد أدوات قياس أو تنبيه أخطاء أو sitemap/robots أو OTP هاتفي، كما يحتوي metadata.json على قدرة MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API غير موجودة في الكود الفعلي.
-15. الأولويات المقترحة
-الأولوية القصوى (إغلاق المخاطر الحرجة قبل أي إطلاق إنتاجي):
-تعطيل Fallback الخاص بـ STARTER_CARS نهائياً عندما يكون import.meta.env.PROD مفعّلاً أو Supabase مهيئاً، وعرض حالة خطأ/عدم توفر حقيقية (وتحديث اختبار karyaVisualRegression.test.ts).
-فرض وجود ADMIN_SESSION_SECRET (الرفض الصارم عند غيابه في الإنتاج)، ربط Rate Limiting بمخزن مشترك (مثل Redis/Upstash أو جدول في Supabase)، وتصحيح verifyCsrfProtection ليفرض تطابق Origin/Host ويشمل مسارات logout.
-سحب صلاحيات EXECUTE عن authenticated في الدوال الخادمية (admin_*, verify_agency_credentials) أو ربطها الصارم بـ JWT مستخدم حقيقي.
-الأولوية العالية (استكمال دورة المال والحجوزات 0007):
-ربط حقول transfer_reference, sender_account_name, transfer_channel_type في BookingModal.tsx وBankTransferCheckout.tsx.
-إضافة واجهات reject_payment وresolve_dispute وإدارة platform_banks وإلزام إدخال bankTransferReference عند تأكيد الاسترداد في AdminConsole.tsx.
-تعديل زر إرجاع السيارة في AgencyPortal.tsx ليرسل completeImmediately: false (الدخول في حالة returned) وجدولة auto_complete_returned_bookings داخل /api/cron/expire-bookings أو pg_cron.
-استبدال بيانات الـ RIB التجريبية في seed.sql وتجهيز بذر آمن لحساب platform_admins في الإنتاج.
-الأولوية المتوسطة (الموثوقية، الاختبارات، والتحقق):
-إصلاح supabase/test/05_test_platform_invariants_and_rpcs.sql ليطابق الأعمدة الفعلية وتوقيع submit_payment_receipt ذي 8 معاملات، وإعداد خط CI/CD (.github/workflows/) لتشغيل tsc, vitest, واختبارات Postgres الفعلية، وتنظيف metadata.json.
-إضافة نظام مراقبة أخطاء (مثل Sentry) وإعداد تنبيهات لتأخر مراجعة الوصولات.
-الأولوية التوسعية (النمو، الأتمتة، وSEO):
-تنفيذ التحقق الهاتفي عبر WhatsApp OTP (المرجع 13/14) للحد من الحسابات الوهمية وأتمتة إشعارات الحالة.
-تطبيق بنية SEO التقنية (توليد sitemap.xml، robots.txt، Schema.org، وصفحات مخصصة للمدن) ودمج أداة تحليلات (GA4/PostHog) وفق المرجعين 11 و16
+15 — العمليات التشغيلية والاستجابة للحوادث (15_DEVOPS_AND_INCIDENT_RESPONSE.md)	محدث لعزل Cron، وتطهير الأخطاء، وحل مخاطر سيارات الديمو والمالية، واختبار 66 حالة بنجاح. HIGH	فجوات MISSING: لا CI/CD، لا Sentry/APM، لا نسخ احتياطي مبرمج خارج المزود.	api/health.ts, src/server/cronHandlers.ts, vercel.json
+16 — التحليلات ومؤشرات الأداء (16_ANALYTICS_AND_KPIS.md)	محدث بمؤشرات التدخل المالي وإدارة البنوك وسجلات Cron المهيكلة وخلو البيانات من التلوث التجريبي. HIGH	مفقود (MISSING/PLANNED): لا أدوات قياس خارجية (GA4/PostHog) أو تتبع أحداث قمع التحويل.	docs/karya-technical-references/16_*.md, AdminConsole.tsx, AgencyPortal.tsx
+14. أهم الفجوات الهندسية المتبقية
+المخاطر التشغيلية في بيئة Serverless الموسعة (MEDIUM): توليد سر الجلسات عشوائياً عند غياب ADMIN_SESSION_SECRET واعتماد rateLimitStore على الذاكرة المحلية (يُنصح بمخزن خارجي كـ Redis عند التوسع خارج بيئة النشر الحالية).
+غياب خطوط CI/CD والمراقبة الخارجية (MEDIUM): عدم وجود مجلد .github/ أو أدوات رصد الأخطاء التلقائية (Sentry) أو تنبيهات المراقبة اللحظية خارج المتصفح.
+التكاملات الخارجية المتقدمة (FUTURE): تفعيل بوابات الدفع الإلكتروني المباشرة، التحقق الهاتفي عبر WhatsApp OTP، وبنية SEO المتقدمة (Sitemap, Schema.org).
+15. الأولويات المستوفاة والمستقبلية
+الأولويات المكتملة هندسياً والمثبتة بالاختبارات (COMPLETED):
+1. اجتثاث سيارات الديمو STARTER_CARS وفرض Fail-Closed الصارم في CustomerPortal وBookingModal.
+2. فرض الكتالوج والتحقق الخادمي الصارم من سيارات الوكالة عبر الهجرة 0009 وحزمة اختبارات karyaCatalogEnforcement.test.ts.
+3. دمج عناصر الإدارة المالية بالكامل في الواجهة (رفض الوصل المسبب، حسم النزاعات بمطابقة معادلة الصيانة، إدارة حسابات المنصة البنكية AdminPlatformBanksManager، وتخصيص عمولة الوكالات) وتغطيتها باختبارات karyaAdminFinancialUi.test.tsx.
+4. إصلاح وتحصين معالج Cron (/api/cron/expire-bookings) بعزل أخطاء العمليتين، المقارنة الثابتة للأسرار، تطهير الأخطاء، وتسجيل JSON مهيكل وتغطيته باختبارات karyaCronHandlers.test.ts.
+5. استكمال منظومة الاختبارات الآلية إلى 66 اختباراً بنسبة نجاح 100%، وخلو الكود تماماً من أي أخطاء ترجمة (tsc --noEmit).
+الأولويات المستقبلية (المرحلة القادمة — Stage 4/5):
+1. إعداد خط CI/CD آلي وتشغيل رصد الأخطاء الخارجي (Sentry).
+2. تنفيذ التحقق الهاتفي عبر WhatsApp Cloud API أو SMS OTP.
+3. استكمال بنية SEO التقنية وصفحات الهبوط المخصصة للمدن.

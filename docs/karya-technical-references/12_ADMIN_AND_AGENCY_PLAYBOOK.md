@@ -78,7 +78,7 @@
 | **توثيق وكالة / تعليقها / إعادة تفعيلها** | `IMPLEMENTED` | إجراء `verify_agency` -> `admin_verify_agency` (`0005`) يبدل `verification_status` بين `'pending'`, `'verified'`, و`'suspended'`، ويحدث `restriction_level` تلقائياً ويعيد حساب `trust_score` مع التسجيل في `audit_logs`. |
 | **منح/سحب شارة الثقة ورفع الأولوية** | `IMPLEMENTED` | في `AdminConsole.tsx` يوجد زر تبديل يستدعي `manage_agency_perks` بضبط `is_trusted_badge` و`boost_priority` (قيمة ثابتة `10` أو `0`). |
 | **رفع التقييد وتصفير التحذيرات** | `IMPLEMENTED` | زر `رفع التقييد` يستدعي `manage_agency_perks` مع `restriction_level = 'none'` و`reset_warnings = true` (يصفر `warning_count` و`strike_count`). |
-| **تخصيص نسبة العمولة `commission_override` وأولوية رقمية مخصصة لـ `boost_priority`** | `PARTIAL` | مدعومان في SQL (`admin_manage_agency_perks`) وفي `adminHandlers.ts` وفي نوع Payload في `AdminConsole.tsx` (الأسطر 334–368) وفي حساب السعر في `create_booking` (`0004`)، **لكن لا يوجد أي حقل إدخال لهما في واجهة `AdminConsole.tsx`**. |
+| **تخصيص نسبة العمولة `commission_override` وأولوية رقمية مخصصة لـ `boost_priority`** | `IMPLEMENTED` | مدعومان بالكامل في SQL (`admin_manage_agency_perks`)، في الخادم `adminHandlers.ts`، وفي واجهة `AdminConsole.tsx` مع حقل إدخال النسبة المئوية المخصصة، واحتساب الفرق مع العمولة العامة، وخيار استعادة النسبة الافتراضية بنقرة واحدة، ومختبرة في `karyaAdminFinancialUi.test.tsx`. |
 | **إعادة تعيين الرمز السري للوكالة (`Reset PIN`)** | `IMPLEMENTED` | إجراء `reset_agency_pin` -> `admin_reset_agency_pin` (`0005`) يتيح للمدير إدخال PIN مؤقت (`>= 4`)، يبطل جميع `agency_sessions` النشطة للوكالة، ويطلب من المدير إبلاغ الوكالة يدوياً (`resetFeedback`). |
 | **رفع ومراجعة الوثائق القانونية (KYC / السجل التجاري / الهوية)** | `MISSING` | لا يوجد bucket تخزين لوثائق الوكالات ولا واجهة رفع في `AgencyPortal.tsx` ولا شاشة فحص وثائق في `AdminConsole.tsx`. |
 | **رفض تسجيل وكالة مع تدوين سبب رسمي وطلب استكمال** | `MISSING` | الخيارات المتاحة في `admin_verify_agency` هي `pending` / `verified` / `suspended` فقط، دون حالة `rejected` أو عمود سبب الرفض. |
@@ -116,8 +116,9 @@
    - `/api/cron/expire-bookings` (مجدول كل 10 دقائق في `vercel.json`، محمي بـ `CRON_SECRET`) يشغّل بالتسلسل:
      - `expire_stale_pending_bookings`: يلغي المسودات التي تجاوزت ساعتين وينظف `idempotency_keys` و`agency_sessions` المنتهية.
      - `auto_complete_returned_bookings`: يغلق الحجوزات في حالة `returned` التي مر عليها أكثر من **48 ساعة** دون شكوى مفتوحة (`open`/`under_review`) ويثبت تسويتها المالية عبر `settle_booking_internal`.
-5. **إدارة الحسابات البنكية للمنصة (`platform_banks` — `PARTIAL`):**
-   - أضافت `0007` و`adminHandlers.ts` إجراءي `upsert_platform_bank` و`toggle_platform_bank` لتعديل حسابات المنصة البنكية وقنوات الأداء (`bank` / غيرها)، **لكن لا توجد أي شاشة أو تبويب لإدارة `platform_banks` داخل `AdminConsole.tsx`**.
+5. **إدارة الحسابات البنكية للمنصة (`platform_banks` — `IMPLEMENTED`):**
+   - أضافت `0007` و`adminHandlers.ts` إجراءي `upsert_platform_bank` و`toggle_platform_bank` لتعديل حسابات المنصة البنكية وقنوات الأداء (`bank` / غيرها).
+   - دُمج مكون الإدارة المتخصص `AdminPlatformBanksManager.tsx` داخل تبويب الإعدادات في `AdminConsole.tsx` لإدارة الحسابات، إضافة قنوات وبنوك جديدة، تبديل حالة التفعيل، ورفع الشعارات خادمياً، وهي مختبرة وشغالة بنسبة 100% في `karyaAdminFinancialUi.test.tsx`.
 
 ---
 
@@ -128,13 +129,14 @@
 - **المعاينة في لوحة الإدارة:** عند النقر على معاينة الوصل، تطلب اللوحة `GET /api/admin/receipt-url?bookingId=...`. يتحقق الخادم من الجلسة الإدارية، ويفحص أن المسار يبدأ بـ `receipts/` ولا يحتوي على `..`، ثم يصدر رابط تنزيل مؤقت (`Signed URL`) صالحاً لمدة **90 ثانية** فقط لعرض الصورة أو PDF داخل نافذة منبثقة.
 - **اعتماد الوصل:** زر الاعتماد يرسل `verify_payment` بمفتاح عدم التكرار `admin-verify:${bookingId}` -> `admin_verify_payment` (`0005`)، فينتقل الحجز من `payment_uploaded` إلى `payment_verified` (مع تسجيل `payment_verified_at` و`booking_status_history` و`audit_logs`).
 
-### 12.4.2 رفض الوصل والفجوات الحالية (`PARTIAL` و`MISSING`)
-- **رفض الوصل (`PARTIAL` — منقطع في الواجهة):**
-  - وفرت الهجرة `0007` دالة `admin_reject_payment(p_booking_id, p_reason, p_admin_pin)` وربطها `src/server/adminHandlers.ts` بإجراء `reject_payment`. عند التنفيذ، تلزم الدالة إدخال سبب واضح، تمدد `expires_at` بمقدار **24 ساعة**، وتحفظ `payment_rejection_reason`، وتعيد الحجز إلى `pending_payment` لإتاحة رفع وصل جديد من العميل.
-  - **الفجوة الفعلية:** مكون `AdminConsole.tsx` **لا يحتوي على أي زر أو نموذج لاستدعاء `reject_payment`**؛ ما يجعله متاحاً عبر الخادم/API فقط وغير قابل للتنفيذ من واجهة المشرفين الحالية.
+### 12.4.2 رفض الوصل والتحقق المحاسبي (`IMPLEMENTED`)
+- **رفض الوصل الإداري (`IMPLEMENTED`):**
+   - توفر لوحة `AdminConsole.tsx` نافذة رفض منبثقة مخصصة تفرض تدوين سبب واضح ومفصل (`reason`) وتمنع الإرسال الفارغ.
+   - ترسل اللوحة طلب `POST /api/admin/action` بإجراء `reject_payment` ليستدعي الخادم دالة `admin_reject_payment` (`0007`).
+   - عند التنفيذ، تمدد الدالة مهلة الحجز `expires_at` بمقدار **24 ساعة** لتصحيح الدفع، تحفظ سبب الرفض في `payment_rejection_reason`، وتعيد الحجز تلقائياً من `payment_uploaded` إلى `pending_payment` لإتاحة رفع وصل جديد، مع تسجيل الحدث في `audit_logs` وعكس الحالة فورياً بالواجهة، ومختبرة في `karyaAdminFinancialUi.test.tsx`.
 - **كشف تكرار الوصولات والمطابقة البنكية الآلية (`PARTIAL` / `MISSING`):**
-  - فهرس منع تكرار `transfer_reference` لكل بنك موجود في `0007` (`uniq_booking_bank_transfer_ref`) لكنه معطل عملياً لغياب حقل إدخال المرجع في `BookingModal.tsx`.
-  - التحقق البصري/الآلي من التلاعب بالصور (OCR / pHash) ومطابقة كشوفات الحساب (`CFONB`) ومراقبة الاطلاع على الوصولات (`audit_logs` عند استدعاء `/api/admin/receipt-url`) جميعها **`MISSING`**.
+   - فهرس منع تكرار `transfer_reference` لكل بنك موجود في `0007` (`uniq_booking_bank_transfer_ref`) ويدعم الحماية من إعادة استخدام نفس مرجع التحويل.
+   - التحقق البصري الآلي المتقدم (OCR / pHash) ومطابقة كشوفات الحساب البنكية الآلية (`CFONB`) مصنفة ضمن خارطة الطريق للمرحلة P5.
 
 ---
 
@@ -144,20 +146,22 @@
 
 ### 12.5.1 مسار تبليغات وشكاوى العملاء (`IMPLEMENTED`)
 - **التقديم (`MyBookingsView.tsx` -> `submit_booking_complaint` في `0004`):**
-  - يرسل العميل (بعد التحقق برقم الهاتف ورمز الحجز) بلاغاً في جدول `booking_complaints` بأحد الأنواع الخمسة: `off_platform_solicitation`, `deposit_mismatch`, `car_condition`, `hidden_fees`, `other`.
+   - يرسل العميل (بعد التحقق برقم الهاتف ورمز الحجز) بلاغاً في جدول `booking_complaints` بأحد الأنواع الخمسة: `off_platform_solicitation`, `deposit_mismatch`, `car_condition`, `hidden_fees`, `other`.
 - **المعالجة الإدارية (`AdminConsole.tsx` تبويب `complaints` -> `handle_complaint` -> `admin_handle_complaint` في `0005`):**
-  - يستطيع المشرف إغلاق التبليغ بأحد أربعة إجراءات: `dismissed` (إغلاق بدون مخالفة)، `warning` (تنبيه)، `restriction` (تقييد مؤقت)، أو `suspension` (تعليق الحساب).
-  - **الردع التلقائي في SQL (`0005`):** كل إجراء عقابي يزيد `warning_count` و`strike_count` للوكالة؛ وعند بلوغ `warning_count >= 2` تتحول الوكالة تلقائياً إلى `restriction_level = 'restricted'` وتفقد شارة الثقة، وعند `warning_count >= 3` تُعلق تلقائياً (`suspended`).
+   - يستطيع المشرف إغلاق التبليغ بأحد أربعة إجراءات: `dismissed` (إغلاق بدون مخالفة)، `warning` (تنبيه)، `restriction` (تقييد مؤقت)، أو `suspension` (تعليق الحساب).
+   - **الردع التلقائي في SQL (`0005`):** كل إجراء عقابي يزيد `warning_count` و`strike_count` للوكالة؛ وعند بلوغ `warning_count >= 2` تتحول الوكالة تلقائياً إلى `restriction_level = 'restricted'` وتفقد شارة الثقة، وعند `warning_count >= 3` تُعلق تلقائياً (`suspended`).
 
-### 12.5.2 مسار نزاعات الاستلام التي تبلغ عنها الوكالة (`PARTIAL` — واجهة الحسم `MISSING`)
+### 12.5.2 مسار نزاعات الاستلام وحسم النزاعات المالية (`IMPLEMENTED`)
 - **التبليغ من الوكالة (`AgencyPortal.tsx` -> `report_customer_issue` -> `agency_report_customer_issue`):**
-  - للحجوزات في الحالات `payment_verified`, `confirmed`, أو `ready_for_pickup`، يمكن للوكالة تسجيل تبليغ `customer_no_show` (تغيب العميل) أو `invalid_license` (رخصة غير مستوفية للأقدمية).
-  - يسجل الحدث في `dispute_flag` ويمنع العميل من طلب الاسترداد الذاتي عبر `request_full_refund`.
-- **الظهور في لوحة الإدارة والخلل المعماري بين الواجهة والخادم (`PARTIAL` / `MISSING`):**
-  - تظهر هذه الحجوزات في تبويب `receipts` تحت مرشح `نزاعات (disputes)`.
-  - **الفجوة 1 (غياب الواجهة):** نفذت `0007` و`adminHandlers.ts` إجراء `resolve_dispute` -> `admin_resolve_dispute` لثلاثة قرارات (`resolved_agency`، `resolved_customer` باسترداد كامل، و`resolved_split` بتقسيم العربون)، **ولكن `AdminConsole.tsx` لا يملك أي أزرار أو نماذج لاستدعاء `resolve_dispute`**.
-  - **الفجوة 2 (تعارض انتقال الحالة):** دالة `agency_report_customer_issue` تضبط `dispute_flag` دون نقل `bookings.status` إلى `'disputed'`، بينما تشترط `admin_resolve_dispute` (`0007`) أن يكون `status = 'disputed'`! بالتالي حتى عند استدعاء API `resolve_dispute` لن يعمل للحجوزات المبلغ عنها بالوضع الحالي ما لم يُنقل الحجز إلى `disputed` أولاً (وهو انتقال غير متاح أيضاً في واجهة الإدارة).
-- **مسارات مفقودة (`MISSING` / `PLANNED`):** توثيق أضرار المركبات وحوادث السير، إرفاق صور/فيديوهات كأدلة نزاع داخل المنصة، مصفوفة التصعيد L1/L2/L3.
+   - للحجوزات في الحالات `payment_verified`, `confirmed`, أو `ready_for_pickup`، يمكن للوكالة تسجيل تبليغ `customer_no_show` (تغيب العميل) أو `invalid_license` (رخصة غير مستوفية للأقدمية).
+   - يسجل الحدث في `dispute_flag` ويمنع العميل من طلب الاسترداد الذاتي عبر `request_full_refund`.
+- **حسم النزاع المالي في لوحة الإدارة (`AdminConsole.tsx` -> `resolve_dispute`):**
+   - تظهر الحجوزات المتنازع عليها في تبويب الوصولات مع شارة تنبيه خاصة بمرشح `disputes`.
+   - توفر لوحة `AdminConsole.tsx` نافذة منبثقة مخصصة لحسم النزاع تدعم حصراً الأنماط الثلاثة المعتمدة في SQL (`0007`):
+     1. استرداد كامل للعميل (`full_refund`).
+     2. صرف كامل للوكالة / المنصة (`full_agency_payout`).
+     3. تقسيم مالي مخصص (`split_custom`) مع تحقق تفاعلي يفرض تطابق مجموع المبالغ المقسمة مع عمولة الحجز (`retained + refunded = commission`).
+   - عند التأكيد، يستدعي الخادم `admin_resolve_dispute` وتُحدث حالة الحجز والتسوية المالية وسجل التدقيق، ومختبرة في `karyaAdminFinancialUi.test.tsx`.
 
 ---
 

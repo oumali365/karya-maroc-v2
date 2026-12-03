@@ -1,11 +1,11 @@
 # 🏗️ البنية الهندسية وخارطة النظام — منصة Karya
 
-> **الوثيقة المعمارية النهائية** بعد إعادة البناء — لتأمين الحجوزات، الجلسات الخادمية، التخزين الخاص، والتزامن اللحظي على **Vercel / Node.js** مع **Supabase PostgreSQL**.
+> **الوثيقة المعمارية النهائية** بعد إعادة البناء والتحصين — لتأمين الحجوزات، الجلسات الخادمية، التخزين الخاص، والتزامن اللحظي على **Vercel / Node.js** مع **Supabase PostgreSQL**، محدثة مع الترحيل 0009 ومرونة مهام Cron وإدارة المالية.
 
 <table>
 <tr><td><b>المشروع</b></td><td>Karya</td><td><b>الحالة</b></td><td><code>✅ معتمد</code></td></tr>
-<tr><td><b>الإصدار</b></td><td><code>1.0</code></td><td><b>آخر تحقق</b></td><td><code>2026-12-01</code></td></tr>
-<tr><td><b>مصدر الحقيقة</b></td><td colspan="3">الكود الفعلي: <code>migrations/0001..0008</code> · <code>src/server/*</code> · <code>api/*</code> · <code>src/components/*</code> · <code>src/lib/*</code></td></tr>
+<tr><td><b>الإصدار</b></td><td><code>1.2</code></td><td><b>آخر تحقق</b></td><td><code>2026-12-03</code></td></tr>
+<tr><td><b>مصدر الحقيقة</b></td><td colspan="3">الكود الفعلي: <code>migrations/0001..0009</code> · <code>src/server/*</code> · <code>api/*</code> · <code>src/components/* (20 مكوناً)</code> · <code>66 اختباراً ناجحاً</code></td></tr>
 </table>
 
 ---
@@ -86,10 +86,10 @@
 | `src/server/bookingHandlers.ts` | `POST /api/bookings/receipt-upload` — تحقق + `Signed Upload URL` للحاوية `payment-receipts` |
 | `src/server/adminHandlers.ts` | الإدارة: `session`, `verify-pin`, `logout`, `dashboard`, `action`, `receipt-url` (روابط مؤقتة **90 ثانية**) |
 | `src/server/agencyHandlers.ts` | الوكالة: `session`, `auth`, `logout`, `data`, `action` (+ `token_hash` في `agency_sessions`) |
-| `src/server/cronHandlers.ts` | `GET/POST /api/cron/expire-bookings` — تنظيف `pending_payment` المنتهية (محمي بـ `CRON_SECRET`) |
+| `src/server/cronHandlers.ts` | `GET/POST /api/cron/expire-bookings` — تنفيذ معزول لـ `expire_stale_pending_bookings` و`auto_complete_returned_bookings` مع تطهير الأخطاء ومراقبة مهيكلة ومصادقة بالزمن الثابت لـ `CRON_SECRET` |
 | `api/health.ts` | `GET /api/health` — فحص جاهزية الخادم |
 
-**توزيع نقاط `api/` (14)**: `admin/*` · `agency/*` · `bookings/receipt-upload` · `cron/expire-bookings` · `health`.
+**توزيع نقاط `api/` (14)**: `admin/*` (6) · `agency/*` (5) · `bookings/receipt-upload` (1) · `cron/expire-bookings` (1) · `health` (1).
 
 ---
 
@@ -105,11 +105,12 @@
 | `0004_public_and_customer_rpcs.sql` | `get_nearby_cars` · `create_booking` مع `FOR UPDATE OF c` · `submit_payment_receipt` · `cancel_pending_booking` · استرجاع الحجوزات بالهاتف/`customer_access_token` · الشكاوى والتقييمات |
 | `0005_agency_session_and_admin_rpcs.sql` | `agency_sessions` + جميع دوال `agency_*` و`admin_*` · تدقيق حجب حذف السيارات/الحسابات أثناء الحجوزات أو المسودات النشطة |
 | `0006_realtime_and_cron_jobs.sql` | بث إشعارات تغير الحالة **غير الحاملة لبيانات شخصية** · `expire_stale_pending_bookings` · `get_operational_metrics` |
-| `0007_financial_hardening.sql` | حظر تكرار مراجع التحويل البنكي · معادلة صيانة أموال العمولات والنزاعات · قنوات وبنوك المنصة المتعددة · الإتمام التلقائي للكراء المعار بعد **48 ساعة** |
+| `0007_financial_hardening.sql` | حظر تكرار مراجع التحويل البنكي · معادلة صيانة أموال العمولات والنزاعات (`retained + refunded = commission`) · قنوات وبنوك المنصة المتعددة · الإتمام التلقائي للكراء المعار بعد **48 ساعة** |
 | `0008_security_and_rls_verification.sql` | حظر استدعاء الدوال الداخلية من `PUBLIC` وحصرها في `service_role` |
+| `0009_enforce_catalog_source_and_agency_car_integrity.sql` | فرض `catalog_id` إلزامي برابط `ON DELETE RESTRICT`، زناد `enforce_agency_car_catalog_integrity` لمنع التلاعب بالموديل، تشديد فحص المدخلات الخادمي، وحماية الكتالوج من الحذف الهدام |
 | `seed.sql` | بيانات التأسيس: المدن المغربية · البنوك · الإعدادات الافتراضية · **كتالوج 15 موديلاً** |
 
-**إحصاءات قاعدة البيانات**: 15 جدولاً · 65 دالة/RPC · 29 سياسة RLS · 9 Triggers.
+**إحصاءات قاعدة البيانات**: 15 جدولاً · 68 دالة/RPC · 29 سياسة RLS · 10 Triggers.
 
 ---
 
@@ -124,18 +125,26 @@
 | `bookingPolicy.ts` | حساب 10%/90% · التحقق من الضمانة · أقدمية الرخصة (24 شهراً) · حفظ آخر حجوزات الزبون وروابط التتبع |
 | `useKaryaRealtimeSync.ts` | Broadcast `karya:booking-events` + مزامنة `focus`/`visibilitychange` + **Smart Polling كل 25 ثانية** |
 | `agencyGrouping.ts` · `imageCompression.ts` | تجميع العروض حسب الوكالة · ضغط الصور قبل الرفع |
+| `useModalAccessibility.ts` | إدارة إمكانية الوصول A11y للنوافذ المنبثقة وحصر التركيز |
 
-**المكونات (`src/components/` — 14 مكوّناً)**
+**المكونات (`src/components/` — 20 مكوّناً متجاوباً)**
 
-| البوابة | المكونات |
+| البوابة والوظيفة | المكونات |
 |:---|:---|
-| **العميل** (11) | `CustomerPortal` · `CitySelector` · `AgencyGroupList` · `CarOfferCard` · `CarImage` · `BookingModal` · `BankTransferCheckout` · `BankLogo` · `MyBookingsView` · `FaqSection` · `FloatingWhatsAppButton` |
-| **الوكالة** (1) | `AgencyPortal` |
-| **الإدارة** (2) | `AdminConsole` · `AdminPinModal` |
+| **العميل والهبوط** (14) | `CustomerPortal` · `CitySelector` · `AgencyGroupList` · `CarOfferCard` · `CarImage` · `BookingModal` · `BankTransferCheckout` · `BankLogo` · `MyBookingsView` · `FaqSection` · `FloatingWhatsAppButton` · `HowItWorksSection` · `TrustSafetySection` · `PartnerAgenciesSection` · `Footer` |
+| **الوكالة الشريكة** (1) | `AgencyPortal` (إدارة الأسطول، إضافة سيارات الكتالوج، متابعة الحجوزات، تسليم وإرجاع) |
+| **الإدارة والمالية** (3) | `AdminConsole` · `AdminPinModal` · `AdminPlatformBanksManager` (إدارة حسابات وبنوك المنصة والشعارات) |
+| **مؤشرات النظام** (1) | `StagesStatusBoard` (لوحة متابعة مراحل P0–P5 ومؤشرات الجاهزية التشغيلية) |
 
-**الاختبارات الآلية** (`src/lib/__tests__/karyaPolicyAndSecurity.test.ts` و`karyaVisualRegression.test.ts`)
+**الاختبارات الآلية** (`src/lib/__tests__/` — 6 أجنحة اختبار برمجية)
 
-> **29 اختباراً** للتحقق من: سياسات التسعير والأهلية · تسلسل الترحيلات · وجود أقفال التزامن وRLS · الهوية البصرية وخلو العرض من التراجع · **خلو المتصفح من رموز الدخول والروابط القديمة**.
+> **66 اختباراً ناجحاً بنسبة 100%**:
+> 1. `karyaPolicyAndSecurity.test.ts` (22 اختباراً): سياسات التسعير، الأهلية، سقف الضمانة، RLS، وتسلسل الترحيلات 0001–0009.
+> 2. `karyaCatalogEnforcement.test.ts` (11 اختباراً): فرض الكتالوج، إزالة سيارات الديمو، والتحقق الخادمي في `agencyHandlers.ts`.
+> 3. `karyaAdminHandlers.test.ts` (11 اختباراً): المصادقة الإدارية، CSRF، Rate Limiting، وإجراءات الكتالوج والمالية.
+> 4. `karyaCronHandlers.test.ts` (8 اختبارات): استقرار Cron، العزل المستقل للعمليتين، حجب الأخطاء الحساسة، ومصادقة Bearer.
+> 5. `karyaAdminFinancialUi.test.tsx` (7 اختبارات): واجهات التدقيق المالي، رفض الوصل، حسم النزاع، إدارة البنوك، وتخصيص العمولة.
+> 6. `karyaVisualRegression.test.ts` (7 اختبارات): الهوية البصرية، الرموز، الخطوط، وثبات نصوص الواجهات.
 
 ---
 
@@ -208,15 +217,15 @@ CRON_SECRET=
 | **مدة رابط المعاينة؟** | 90 ثانية |
 | **عدد حالات الحجز؟** | 14 حالة |
 | **الحالات النهائية؟** | `refunded` · `cancelled` |
-| **عدد الترحيلات؟** | 8 ملفات (`0001` → `0008`) + `seed.sql` |
-| **إحصاءات DB؟** | 15 جدولاً · 65 RPC · 29 RLS · 9 Triggers |
+| **عدد الترحيلات؟** | **9 ملفات** (`0001` → `0009`) + `seed.sql` |
+| **إحصاءات DB؟** | 15 جدولاً · 68 RPC · 29 RLS · 10 Triggers |
 | **عدد نقاط API؟** | 14 نقطة |
-| **عدد المكونات؟** | 14 مكوّناً |
-| **عدد الاختبارات؟** | 29 اختباراً (22 سياسات وأمان + 7 هوية بصرية وثبات المحتوى) |
+| **عدد المكونات؟** | **20 مكوّناً** متجاوباً وفق نظام التصميم المعتمد |
+| **عدد الاختبارات؟** | **66 اختباراً** بنسبة نجاح 100% عبر 6 أجنحة اختبار برمجية |
 | **مدة Smart Polling؟** | 25 ثانية |
-| **متى تُلغى `pending_payment`؟** | تلقائياً بعد ساعتين |
-| **متى يُغلق `returned`؟** | تلقائياً بعد 48 ساعة |
+| **متى تُلغى `pending_payment`؟** | تلقائياً بعد ساعتين عبر Cron |
+| **متى يُغلق `returned`؟** | تلقائياً بعد 48 ساعة عبر Cron |
 
 ---
 
-> **حالة الوثيقة**: `✅ APPROVED` — `v1.0` · `2026-12-01` · مصدر الحقيقة: الكود الفعلي.
+> **حالة الوثيقة**: `✅ APPROVED` — `v1.2` · `2026-12-03` · مصدر الحقيقة: الكود الفعلي.

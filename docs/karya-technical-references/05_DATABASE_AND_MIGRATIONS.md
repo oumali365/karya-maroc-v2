@@ -1,14 +1,14 @@
 ---
 project: Karya
 document_status: approved
-version: 1.0
-last_verified: 2026-12-01
+version: 1.2
+last_verified: 2026-12-03
 source_of_truth: actual_code
 ---
 
 # مرجع قاعدة البيانات والترحيلات — Karya
 
-تعتمد المنصة على قاعدة بيانات **PostgreSQL (Supabase)** تُنشأ حصراً عبر سلسلة الترحيلات المرتبة في `supabase/migrations/` متبوعة بملف التأسيس `supabase/seed.sql`.
+تعتمد المنصة على قاعدة بيانات **PostgreSQL (Supabase)** تُنشأ حصراً عبر سلسلة الترحيلات المرتبة في `supabase/migrations/` (`0001` إلى `0009`) متبوعة بملف التأسيس `supabase/seed.sql`.
 
 ---
 
@@ -66,16 +66,22 @@ source_of_truth: actual_code
   * `expire_stale_pending_bookings(p_limit)`: يلغي مسودات الدفع المعلقة التي تجاوزت صلاحيتها ويحرر السيارة.
   * `get_operational_metrics()`: يحسب التنبيهات التشغيلية المتأخرة ومؤشرات لوحة الإدارة.
 * **التحصين المالي والمحاسبي (`0007`):**
-  * `admin_reject_payment(...)`: رفض وصل الدفع مع توضيح السبب وتمديد صلاحية الحجز لتصحيح الدفع.
-  * `admin_resolve_dispute(...)`: تسوية النزاعات وفق معادلة الصيانة المحاسبية (`retained + refunded = commission`).
+  * `admin_reject_payment(...)`: رفض وصل الدفع مع توضيح السبب وتمديد صلاحية الحجز لتصحيح الدفع (إعادة إلى `pending_payment` وتمديد +24 ساعة).
+  * `admin_resolve_dispute(...)`: تسوية النزاعات وفق معادلة الصيانة المحاسبية (`retained + refunded = commission`) للأنماط الثلاثة (`full_refund`, `full_agency_payout`, `split_custom`).
   * `admin_upsert_platform_bank(...)` و`admin_toggle_platform_bank(...)`: إدارة ديناميكية لحسابات وبنوك المنصة مع دعم رفع الشعارات وتعدد القنوات.
   * `auto_complete_returned_bookings(...)`: إتمام تلقائي للحجوزات المعادة المستقرة بعد 48 ساعة دون نزاعات مفتوحة.
 * **التحصين الأمني الإلزامي لـ RPCs (`0008`):**
   * إلغاء الصلاحيات العامة (`REVOKE ALL FROM PUBLIC, anon, authenticated`) على دوال الانتقالات، التسوية، الجدولة، والتحقق وحصر تنفيذها بـ `service_role`.
 * **فرض مصدر الكتالوج وسلامة أسطول الوكالات (`0009`):**
-  * ربط `agency_cars.catalog_id` إجبارياً بـ `car_catalog(id)` مع `ON DELETE RESTRICT` وحماية حذف الموديلات المستعملة داخل `admin_delete_catalog_car`.
-  * Trigger `enforce_agency_car_catalog_integrity()` لمنع إدراج `catalog_id` فارغ أو تغيير `brand`/`model` بشكل مستقل عن الكتالوج.
-  * تشديد `agency_add_catalog_car` و`agency_update_car` لاشتقاق الهوية والصورة الافتراضية حصراً من `car_catalog` والتحقق الخادمي من الأسعار والضمانة وسنة الصنع والوقود وناقل الحركة والمقاعد.
+  * **ربط الكتالوج:** ربط `agency_cars.catalog_id` إجبارياً بـ `car_catalog(id)` مع `ON DELETE RESTRICT`، وإنشاء الفهرس `idx_agency_cars_catalog`.
+  * **القيود الهيكلية:** قيود فحص صريحة:
+    - `agency_cars_catalog_id_not_null`: منع أي سجل سيارة بدون موديل كتالوج.
+    - `agency_cars_seats_range_check`: عدد المقاعد بين 2 و9.
+    - `agency_cars_model_year_range_check`: سنة الصنع بين 2015 و2100.
+    - `agency_cars_daily_price_valid_check`: السعر اليومي > 0 وأقل أو يساوي 100,000 درهم وليس NaN.
+  * **زناد النزاهة المركزي:** دالة زناد `enforce_agency_car_catalog_integrity()` مفعلة بـ `BEFORE INSERT OR UPDATE ON public.agency_cars` لمنع تزييف الماركة أو الموديل وتطبيع التسميات الرسمية من الكتالوج.
+  * **حماية الكتالوج من الحذف الهدام:** حظر `admin_delete_catalog_car` حذف أي موديل له سيارات تابعة لدى الوكالات الشريكة.
+  * **تشديد RPCs الإضافة والتعديل:** دالتا `agency_add_catalog_car` و`agency_update_car` تفرضان فحص الهوية والتحقق الخادمي الصارم من الأسعار والضمانة وسنة الصنع والوقود وناقل الحركة والمقاعد مع تجاهل أي محاولات تزييف للماركة أو الموديل.
 
 ---
 
@@ -86,6 +92,7 @@ source_of_truth: actual_code
   * حجب `pin_hash, bank_name, bank_account_holder, bank_rib` من `agencies` عن `anon, authenticated`.
   * حجب `phone, whatsapp_phone, commercial_register` من `agencies` عن `anon`.
   * حجب `pin_hash` من `platform_admins` عن `anon, authenticated`.
+  * حجب `customer_refund_rib` من `bookings` و`recipient_rib` من `payouts` عن `anon, authenticated`.
 * **حاويات التخزين (Storage Buckets):**
   * `payment-receipts`: **خاصة (`public = false`)**، لا يُرفع إليها إلا عبر Signed Upload URL صادر من `/api/bookings/receipt-upload`، ولا تُقرأ إلا عبر Signed URL مؤقت من `/api/admin/receipt-url`.
   * `car-photos`: قراءة عامة، والكتابة والحذف مقصورة على الإدارة والخادم.
