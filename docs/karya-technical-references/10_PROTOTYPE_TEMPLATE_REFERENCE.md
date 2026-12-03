@@ -6,8 +6,8 @@
 |---|---|
 | المشروع | Karya |
 | الحالة | ✅ **APPROVED** |
-| الإصدار | 2.5 (إعادة هيكلة تحريرية — دمج مراحل 06/07/08 في مرجع واحد) |
-| آخر تحقق | 2026-12-01 |
+| الإصدار | 2.6 (تحديث سجل المكونات العشرين ومواءمة الفحوصات) |
+| آخر تحقق | 2026-12-03 |
 | مصدر الحقيقة | الكود الفعلي: `src/` · `index.html` · `src/index.css` · `supabase/migrations/` · `src/lib/__tests__/` |
 | المرجع البصري | `docs/general-tech-references/design_test.html` — للاستلهام التخطيطي فقط (قراءة حصراً) |
 
@@ -20,7 +20,7 @@
 | 1 | الهوية البصرية والرموز | الألوان، الخط، الحظر، الظلال، الاستدارة |
 | 2 | الأنماط التفاعلية والحركة | الأنماط الستة المعتمدة + ضوابط الحركة |
 | 3 | نظام التصميم الموحّد | الطباعة، المسافات، الحاويات، النماذج، الأيقونات، التجاوب |
-| 4 | سجل المكونات | 12 مكوناً + ضابط منع التكرار |
+| 4 | سجل المكونات | 20 مكوّناً + ضابط منع التكرار |
 | 5 | هيكل صفحة الهبوط | 8 أقسام متسلسلة + مضمون الأقسام الحيوية |
 | 6 | معايير القبول | مواصفات كل قسم + معايير القبول |
 | 7 | الوصولية (A11y) | الخطاف الموحّد + تغطية النوافذ + ملاحظات الصيانة |
@@ -212,7 +212,7 @@
 
 ---
 
-# 4. 📦 سجل المكونات
+# 4. 📦 سجل المكونات (`src/components/` — 20 مكوّناً)
 
 | المكوّن | المسار | المستخدِم فيه | المسؤولية |
 |---|---|---|---|
@@ -222,16 +222,22 @@
 | `AdminPinModal` | `src/components/AdminPinModal.tsx` | App.tsx | دخول PIN/Supabase + Escape |
 | `CarOfferCard` | `src/components/CarOfferCard.tsx` | CustomerPortal + AgencyGroupList | بطاقة السيارة الموحدة |
 | `AgencyGroupList` | `src/components/AgencyGroupList.tsx` | CustomerPortal | تجميع حسب الوكالة |
-| `CitySelector` | `src/components/CitySelector.tsx` | CustomerPortal | 6 مدن رئيسية |
+| `CitySelector` | `src/components/CitySelector.tsx` | CustomerPortal | مدن رئيسية وبحث |
 | `BookingModal` | `src/components/BookingModal.tsx` | CustomerPortal | حجز 3 خطوات |
 | `BankTransferCheckout` | `src/components/BankTransferCheckout.tsx` | BookingModal + MyBookingsView | قنوات بنكية + رفع وصل |
 | `BankLogo` | `src/components/BankLogo.tsx` | BankTransferCheckout فقط | 6 شعارات SVG + Building2 |
 | `CustomerPortal` | `src/components/CustomerPortal.tsx` | App.tsx (`/`) | هبوط + بحث + فلاتر |
 | `MyBookingsView` | `src/components/MyBookingsView.tsx` | App.tsx (`/my-bookings`, `/track`) | تتبع + شكاوى + استرجاع |
-| `AgencyPortal` | `src/components/AgencyPortal.tsx` | App.tsx (`/agency`) | لوحة وكالة كاملة |
-| `AdminConsole` | `src/components/AdminConsole.tsx` | App.tsx (`/admin-portal`) | 7 تبويبات إدارة |
+| `AgencyPortal` | `src/components/AgencyPortal.tsx` | App.tsx (`/agency` — lazy) | لوحة وكالة كاملة |
+| `AdminConsole` | `src/components/AdminConsole.tsx` | App.tsx (`/admin-portal` — lazy) | 7 تبويبات إدارة |
+| `AdminPlatformBanksManager` | `src/components/AdminPlatformBanksManager.tsx` | AdminConsole | إدارة بنوك وقنوات المنصة ورفع الشعارات |
+| `HowItWorksSection` | `src/components/HowItWorksSection.tsx` | CustomerPortal | قسم خطوات الحجز الأربع |
+| `TrustSafetySection` | `src/components/TrustSafetySection.tsx` | CustomerPortal | قسم ضمانات الثقة والأمان |
+| `PartnerAgenciesSection` | `src/components/PartnerAgenciesSection.tsx` | CustomerPortal | قسم استقطاب الوكالات الشريكة |
+| `Footer` | `src/components/Footer.tsx` | App.tsx | تذييل المنصة ومدخل الإدارة الخفي |
+| `StagesStatusBoard` | `src/components/StagesStatusBoard.tsx` | AdminConsole / مؤشرات النظام | لوحة متابعة المراحل P0–P5 |
 
-> **Caution — ضابط منع التكرار:** لا مكونات بديلة لـ `FaqSection` · `CarImage` · `CarOfferCard` · `BankTransferCheckout` · `FloatingWhatsAppButton`. يُسمح بفصل `HowItWorksSection` و`TrustAndFeaturesSection` (وقد تم بالفعل).
+> **Caution — ضابط منع التكرار:** لا مكونات بديلة لـ `FaqSection` · `CarImage` · `CarOfferCard` · `BankTransferCheckout` · `FloatingWhatsAppButton`. يُسمح بفصل `HowItWorksSection` و`TrustSafetySection` و`PartnerAgenciesSection` (وقد تم بالفعل).
 
 ---
 
@@ -346,7 +352,7 @@
 | الفحص | الأمر | النتيجة |
 |---|---|---|
 | Lint | `npm run lint` (`tsc --noEmit`) | ✅ exit 0 — صفر أخطاء |
-| Tests | `npm test` (`vitest run`) | ✅ **29/29** ناجح (سياسات وأمان + تراجع بصري) |
+| Tests | `npm test` (`vitest run`) | ✅ **67/67** ناجح (6 أجنحة تشمل التراجع البصري والواجهات والأمان) |
 | Build | `npm run build` (`vite build`) | ✅ exit 0 |
 | Routes | `/`, `/my-bookings`, `/track`, `/agency`, `/admin-portal` | ✅ 200 |
 
@@ -355,11 +361,9 @@
 | البند | التفصيل |
 |---|---|
 | نص التحذير | `(!) Some chunks are larger than 500 kB after minification` |
-| حزمة العميل | `dist/assets/index-CxMILRMA.js` — 1,203.87 kB (gzip: **292.17 kB**) |
-| ملف الأنماط | `dist/assets/index-BTzxkTEX.css` — 90.58 kB (gzip: 14.59 kB) |
-| السبب | حزمة واحدة دون `React.lazy` أو `codeSplitting` / `manualChunks` |
-| الأثر | غير معطِّل — gzip 292 kB ولا يؤثر على البناء أو النشر |
-| المعالجة المقترحة | فصل `AgencyPortal` و`AdminConsole` عبر `React.lazy` (صيانة اختيارية) |
+| السبب | حجم الاعتماديات المشتركة في حزمة الدخول الرئيسية |
+| الأثر | غير معطِّل ولا يؤثر على البناء أو النشر |
+| الحالة | تم فصل `AgencyPortal` و`AdminConsole` عبر `React.lazy` في `App.tsx`، ويبقى تقسيم الحزم الإضافي (`manualChunks`) اختيارياً ضمن المرجع `09` |
 
 ## 8.3 التحقق البصري والتجاوب (Playwright)
 
@@ -373,7 +377,7 @@
 | Desktop | 1280 × 800 | 0 | ❌ لا يوجد | 0 |
 | Large Desktop | 1440 × 900 | 0 | ❌ لا يوجد | 0 |
 
-> **Note** — نتائج §8.3 تعود لفحص المرحلة السادسة قبل صيانة 07.4. لم تُعَد بعد الصيانة لعدم توفر Chromium في بيئة التنفيذ؛ الاختبارات البرمجية (29/29) تغطي التراجع البصري.
+> **Note** — نتائج §8.3 تعود لفحص المرحلة السادسة قبل صيانة 07.4. الاختبارات البرمجية (`67/67`، منها 7 اختبارات تراجع بصري) تغطي ثبات الهوية والرموز.
 
 ---
 
@@ -414,7 +418,7 @@
 |---|---|
 | القرار | ✅ **APPROVED** |
 | الحالة العامة | التطبيق سليم برمجياً ووظيفياً وبصرياً، والهوية مستعادة بالكامل بعد صيانة 07.4 وإغلاق نظام التصميم 08 |
-| الاختبارات | 29/29 ناجح · Lint 0 أخطاء · Build ناجح |
+| الاختبارات | 67/67 ناجح · Lint 0 أخطاء · Build ناجح |
 | الملاحظات المسجلة | تحذير حجم الحزمة (§8.2) · 4 ملاحظات A11y طفيفة (§7.3) |
 
 ## 10.3 بطاقة الوصول السريع
@@ -433,5 +437,5 @@
 
 ---
 
-> **حالة الوثيقة:** ✅ **APPROVED** — الإصدار 2.5 (إعادة هيكلة تحريرية) — 2026-12-01.
+> **حالة الوثيقة:** ✅ **APPROVED** — الإصدار 2.6 — 2026-12-03.
 > **ملاحظة الصيانة:** تُراجع هذه الوثيقة فقط عند اكتشاف خلل حقيقي أو حاجة هندسية يجب توثيقها؛ لا تُحدَّث مع كل تغيير كود طفيف.

@@ -1,11 +1,11 @@
 # 💰 السياسة المالية والمحاسبية المعتمدة — Karya
 
-> **الوثيقة الرسمية** لتعزيز موثوقية المدفوعات، الاستردادات، وحسم النزاعات — مع الالتزام الكامل ببنية الكود الصارمة (`migrations/0001..0009` · `/api/*` · `transition_booking_status` · `karyaPolicyAndSecurity.test.ts` · `karyaAdminFinancialUi.test.tsx`).
+> **الوثيقة الرسمية** لتعزيز موثوقية المدفوعات، الاستردادات، وحسم النزاعات — مع الالتزام الكامل ببنية الكود الصارمة (`migrations/0001..0010` · `/api/*` · `transition_booking_status` · `karyaPolicyAndSecurity.test.ts` · `karyaAdminFinancialUi.test.tsx`).
 
 <table>
 <tr><td><b>المشروع</b></td><td>Karya</td><td><b>الحالة</b></td><td><code>✅ معتمد</code></td></tr>
 <tr><td><b>الإصدار</b></td><td><code>1.2</code></td><td><b>آخر تحقق</b></td><td><code>2026-12-03</code></td></tr>
-<tr><td><b>مصدر الحقيقة</b></td><td colspan="3">الكود الفعلي: <code>migrations/0001..0009</code> · <code>/api/*</code> · <code>src/components/AdminPlatformBanksManager.tsx</code> · <code>AdminConsole.tsx</code></td></tr>
+<tr><td><b>مصدر الحقيقة</b></td><td colspan="3">الكود الفعلي: <code>migrations/0001..0010</code> · <code>/api/*</code> · <code>src/components/AdminPlatformBanksManager.tsx</code> · <code>AdminConsole.tsx</code></td></tr>
 </table>
 
 ---

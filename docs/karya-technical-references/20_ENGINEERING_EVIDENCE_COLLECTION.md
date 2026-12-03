@@ -130,7 +130,7 @@
 │   ├── agency/{action,auth,data,logout,session}.ts
 │   ├── bookings/receipt-upload.ts
 │   └── cron/expire-bookings.ts
-├── docs/karya-technical-references/  # 17 مرجعاً
+├── docs/karya-technical-references/  # 21 وثيقة مرجعية (00–20)
 ├── public/                         # favicon + assets
 ├── src/
 │   ├── App.tsx                     # التوجيه + Navbar + Footer
@@ -143,8 +143,8 @@
 │   └── components/                 # 20 مكوناً
 └── supabase/
     ├── seed.sql                    # 12 مدينة + 6 بنوك + 15 موديلاً
-    ├── migrations/0001..0009       # الترحيلات التسعة
-    └── test/01..05                 # 5 ملفات اختبار SQL يدوية
+    ├── migrations/0001..0010       # الترحيلات العشرة
+    └── test/01..06                 # 6 ملفات اختبار SQL يدوية
 ```
 
 ---
@@ -161,7 +161,7 @@
 | **الصلاحيات (Authorization)** | 1) DB: RLS على 15 جدولاً + `REVOKE ALL FROM anon, public` عن دوال الإدارة + حقن `set_config('karya.server_admin_verified', 'on', true)`. 2) API: `resolveAdminAuth` / `resolveAgencySession` / `verify_agency_credentials`. 3) ⚠️ ملاحظة حرجة: `adminHandlers.ts:154-205` تُحقن إعدادات جلسة الإدارة أو تستدعي `admin_*` مباشرة بـ `service_role`. | 0002:254-276, 0003, 0005:1784-1842, 0008, `adminHandlers.ts`, `agencyHandlers.ts` | 🟢 HIGH |
 | **معمارية API** | 14 مساراً في `/api/*` بتوقيع موحد `ApiRequest/ApiResponse` في `http.ts` يتوافق مع Express وVercel. Action-Dispatch في `/api/admin/action` (15 فعلاً) و`/api/agency/action` (14 فعلاً). | `http.ts`, `server.ts:56-84`, `api/**/*.ts`, `adminHandlers.ts:266-380`, `agencyHandlers.ts:388-538` | 🟢 HIGH |
 | **معالجة الأخطاء** | الخادم: `try/catch` ترجع JSON منسق (`{ ok: false, error }`) + `SyntaxError` للـ JSON + `sanitizeDatabaseErrorMessage`. الواجهة: Fail-Closed صارم في `CustomerPortal.tsx`؛ عند فشل الاتصال تظهر `role="alert"` مع زر إعادة المحاولة دون سقوط صامت. | `http.ts`, `cronHandlers.ts`, `server.ts:48-53`, `CustomerPortal.tsx`, `BookingModal.tsx` | 🟢 HIGH |
-| **إدارة الملفات والصور** | 1) 6 صور JPG في `src/assets/images/` تُحل عبر `resolveCatalogImage`. 2) ضغط بالمتصفح `imageCompression.ts` (Canvas 1280×960). 3) الوصولات في باكت خاص `payment-receipts` (`public=false`, حد 5MB, image/jpeg, image/png, application/pdf) عبر Signed Upload URL من `/api/bookings/receipt-upload` وعرض عبر Signed Download URL (120s) من `/api/admin/receipt-url`. | `starterData.ts:50-75`, `imageCompression.ts`, 0003:197-241, `bookingHandlers.ts`, `adminHandlers.ts:435-483` | 🟢 HIGH |
+| **إدارة الملفات والصور** | 1) 6 صور JPG في `src/assets/images/` تُحل عبر `resolveCatalogImage`. 2) ضغط بالمتصفح `imageCompression.ts` (Canvas 1280×960). 3) الوصولات في باكت خاص `payment-receipts` (`public=false`, حد 5MB, image/jpeg, image/png, application/pdf) عبر Signed Upload URL من `/api/bookings/receipt-upload` وعرض عبر Signed Download URL (90s) من `/api/admin/receipt-url`. | `starterData.ts:50-75`, `imageCompression.ts`, 0003:197-241, `bookingHandlers.ts`, `adminHandlers.ts:615` | 🟢 HIGH |
 | **التكاملات الخارجية** | Supabase (`@supabase/supabase-js`) + إعداد مجدول لـ Vercel (`vercel.json`) + روابط عميقة يدوية لـ WhatsApp (`wa.me`). **لا يوجد** تكامل فعلي لبوابات الدفع، البنوك، الخرائط، البريد، التحليلات، أو Gemini API (رغم ذكره في `metadata.json`). | `supabase.ts`, `supabaseAdmin.ts`, `vercel.json`, `FloatingWhatsAppButton.tsx`, `AdminConsole.tsx:434-478`, `metadata.json:5` | 🟢 HIGH |
 
 ---
@@ -169,7 +169,7 @@
 ## 3. 🗄️ قاعدة البيانات
 
 > [!IMPORTANT]
-> **تصريح إلزامي:** جميع المعطيات التالية مستخرجة حصراً من ملفات المشروع (`supabase/migrations/0001..0009` و`supabase/seed.sql`). لم يتسنَّ الاتصال بقاعدة البيانات الفعلية، لذا تطبيق الترحيلات ووجود البيانات وحالة RLS في البيئة الحية يظل **UNVERIFIED**.
+> **تصريح إلزامي:** جميع المعطيات التالية مستخرجة حصراً من ملفات المشروع (`supabase/migrations/0001..0010`, `supabase/seed.sql`, و`supabase/test/01..06`). لم يتسنَّ الاتصال بقاعدة البيانات الفعلية، لذا تطبيق الترحيلات ووجود البيانات وحالة RLS في البيئة الحية يظل **UNVERIFIED**.
 
 ### 3.1 الجداول الموجودة (15 جدولاً في `0001_extensions_and_core_tables.sql` + تعديلات 0007)
 
@@ -300,7 +300,7 @@
 
 | التكامل | الغرض | ملفات الربط | حالة التنفيذ | الثقة |
 |---|---|---|:---:|:---:|
-| **Supabase** (DB, Auth, Storage, Realtime) | PostgreSQL + مصادقة Admin اختيارية + `payment-receipts` خاص + `car-photos` + Realtime | `supabase.ts`, `supabaseAdmin.ts`, `useKaryaRealtimeSync.ts`, 0001..0009 | 🟡 IMPLEMENTED بالكود، اتصال حي **UNVERIFIED** | 🟢 HIGH |
+| **Supabase** (DB, Auth, Storage, Realtime) | PostgreSQL + مصادقة Admin اختيارية + `payment-receipts` خاص + `car-photos` + Realtime | `supabase.ts`, `supabaseAdmin.ts`, `useKaryaRealtimeSync.ts`, 0001..0010 | 🟡 IMPLEMENTED بالكود، اتصال حي **UNVERIFIED** | 🟢 HIGH |
 | **Vercel** (Hosting, Serverless, Cron) | استضافة SPA + 14 دالة API + Cron كل 10 دقائق | `vercel.json`, `api/**/*.ts`, `cronHandlers.ts` | 🟡 PARTIAL / UNVERIFIED | 🟢 HIGH |
 | **WhatsApp Cloud API & Meta** | إشعارات/OTP آلي | `FloatingWhatsAppButton.tsx`, `AdminConsole.tsx:434-478` | 🔴 MISSING (روابط `wa.me` يدوية فقط) | 🟢 HIGH |
 | **خدمات الدفع والبنوك** (CMI/Stripe/CFONB) | تحقق آلي/دفع بطاقة/استرداد آلي | `BankTransferCheckout.tsx`, `0007_financial_hardening.sql` | 🔴 MISSING (تحويل يدوي لـ 6 بنوك بـ RIB افتراضية) | 🟢 HIGH |
@@ -332,11 +332,11 @@
 | **CI/CD** | ❌ `.github/` غير موجود · لا GitHub Actions/GitLab CI · `.env.example` فقط دون `.env`. | 🟢 HIGH |
 | **Logging & Monitoring** | `console.error/log` في `server.ts` و`src/server/*` + `audit_logs` + `get_operational_metrics`. ❌ لا APM/Sentry/تجميع مركزي/تنبيهات/نسخ احتياطي مبرمج. `audit_logs` في `AdminConsole.tsx:1228` محدود بـ 200 صف. | 🟢 HIGH |
 
-### 9.2 اختبارات المشروع (66 اختباراً عبر 6 أجنحة — 100%)
+### 9.2 اختبارات المشروع (67 اختباراً عبر 6 أجنحة — 100%)
 
 | الجناح | العدد | التغطية |
 |---|:---:|---|
-| `karyaPolicyAndSecurity.test.ts` | 22 | سياسات الحجز (10%/90%، 3000 درهم، سنتان، RLS، تسلسل 0001–0009) |
+| `karyaPolicyAndSecurity.test.ts` | 23 | سياسات الحجز (10%/90%، 3000 درهم، سنتان، RLS، تسلسل 0001–0010) |
 | `karyaCatalogEnforcement.test.ts` | 11 | فرض الكتالوج + `trg_enforce_agency_car_catalog_integrity` + اجتثاث الديمو |
 | `karyaCronHandlers.test.ts` | 8 | عزل أخطاء Cron + مقارنة Bearer الثابتة + تطهير SQL |
 | `karyaAdminHandlers.test.ts` | 11 | أفعال الإدارة + التحقق الخادمي + Rate Limiting |
@@ -351,7 +351,7 @@
 | Fail-Closed + اجتثاث الديمو | ✅ مغلقة |
 | ربط الإدارة المالية 0007 | ✅ مكتمل |
 | عزل Cron | ✅ مكتمل |
-| 66 اختباراً | ✅ 100% ناجح |
+| 67 اختباراً | ✅ 100% ناجح |
 | `tsc --noEmit` | ✅ صفر أخطاء |
 | **المتبقي** | تكاملات SMS/WhatsApp OTP · مراقبة مركزية · توسعة Rate Limiting |
 
@@ -398,11 +398,11 @@
 
 | المرجع | المثبت والمطابق للكود | غير المثبت / الفجوات | الثقة |
 |---|---|---|:---:|
-| **00 — الفهرس العام** | محدث للإصدار 1.2؛ يفهرس المراجع والترحيلات 0001–0009 والاختبارات الـ66 | — | 🟢 HIGH |
-| **01 — القواعد الهندسية الأساسية** | الضمانة ≤3000 · عمولة 10% · أقدمية سنتان · Fail-Closed · عزل الكتالوج والـCron | — | 🟢 HIGH |
-| **02 — المرجع التقني والهندسي** | مطابقة Stack · معمارية BFF · عزل Cron · دمج 0007 و0009 و66 اختباراً | `metadata.json` لا يزال يحتوي إشارة `GEMINI_API` | 🟢 HIGH |
-| **03 — البنية وخارطة الحالات** | آلة الحالات الـ14 · 20 مكوناً · 9 ترحيلات · 66 اختباراً | — | 🟢 HIGH |
-| **04 — مرجع API** | 14 نقطة `/api/` · عقد Cron معزول · تحقق خادمي | — | 🟢 HIGH |
+| **00 — الفهرس العام** | محدث للإصدار 1.3؛ يفهرس المراجع 00–20 والترحيلات 0001–0010 والاختبارات الـ67 | — | 🟢 HIGH |
+| **01 — القواعد الهندسية الأساسية** | الضمانة ≤3000 · عمولة 10% · أقدمية سنتان · Fail-Closed · عزل الكتالوج والـCron · 67 اختباراً | — | 🟢 HIGH |
+| **02 — المرجع التقني والهندسي** | مطابقة Stack · معمارية BFF · عزل Cron · دمج 0007 و0009 و0010 و67 اختباراً | `metadata.json` لا يزال يحتوي إشارة `GEMINI_API` | 🟢 HIGH |
+| **03 — البنية وخارطة الحالات** | آلة الحالات الـ14 · 20 مكوناً · 10 ترحيلات · 67 اختباراً | — | 🟢 HIGH |
+| **04 — مرجع API** | 14 نقطة `/api/` · عقد Cron معزول · حدود Rate Limit الموثقة (`6/15m`, `10/15m`, `20/10m`) | — | 🟢 HIGH |
 | **05 — قاعدة البيانات والترحيلات** | 15 جدولاً · 0001..0010 · `GiST` · إقفال الصلاحيات (`0010`) + جناح `06` · الحي `UNVERIFIED` | المسار B (`0011` دفتر الأستاذ وإعادة التشغيل المحاسبي) مؤجل لحين الاعتماد؛ و`05_test.sql` لم يختبر `agency_update_car` | 🟢 HIGH |
 | **06 — الأمن وثوابت النظام** | RLS · إقفال `0010` · `payment-receipts` · كوكيز HMAC · `timingSafeEqual` · 67 اختباراً | — | 🟢 HIGH |
 | **07 — السياسة المالية** | 10%/90% · معادلة الصيانة · رفض الوصل · بنوك المنصة · اختبارات واجهة التدقيق المالي | — | 🟢 HIGH |

@@ -26,12 +26,12 @@ source_of_truth: actual_code
 | **06** | [`06_SECURITY_AND_INVARIANTS.md`](./06_SECURITY_AND_INVARIANTS.md) | الأمن وثوابت النظام | معتمدة (`Approved — v1.2`) | RLS، إقفال صلاحيات `0010`، سياسات التخزين الخاص، وحجب `PII`. |
 | **07** | [`07_FINANCIAL_POLICY.md`](./07_FINANCIAL_POLICY.md) | السياسة المالية المعتمدة | معتمدة (`Approved — v1.2`) | نسبة `10%`/`90%`، سقف الضمانة، وحسم النزاعات المحاسبي. |
 | **08** | [`08_BUILD_PHASES_AND_READINESS.md`](./08_BUILD_PHASES_AND_READINESS.md) | مراحل البناء والجاهزية وبوابة الإطلاق الخماسية | معتمدة (`Approved — v1.2`) | متابعة المراحل الست وبوابة الإطلاق الخماسية للإنتاج. |
-| **09** | [`09_PRODUCT_EXPERIENCE_AND_PERFORMANCE.md`](./09_PRODUCT_EXPERIENCE_AND_PERFORMANCE.md) | تجربة المنتج والأداء | مستهدف مستقبلي (`Draft`) | خطة المرحلة القادمة لتحسين تدفقات العميل والوكالة والإدارة. |
-| **10** | [`10_PROTOTYPE_TEMPLATE_REFERENCE.md`](./10_PROTOTYPE_TEMPLATE_REFERENCE.md) | مرجع نظام التصميم وهيكلة الصفحة | معتمدة (`Approved — v1.2`) | المرجع الرسمي لنظام التصميم الموحد وسجل المكونات العشرين. |
+| **09** | [`09_PRODUCT_EXPERIENCE_AND_PERFORMANCE.md`](./09_PRODUCT_EXPERIENCE_AND_PERFORMANCE.md) | تجربة المنتج والأداء | مستهدف مستقبلي (`Draft — v1.1`) | خطة المرحلة القادمة لتحسين تدفقات العميل والوكالة والإدارة والأداء دون المساس بنظام التصميم (`10`). |
+| **10** | [`10_PROTOTYPE_TEMPLATE_REFERENCE.md`](./10_PROTOTYPE_TEMPLATE_REFERENCE.md) | مرجع نظام التصميم وهيكلة الصفحة | معتمدة (`Approved — v2.6`) | المرجع الرسمي لنظام التصميم الموحد وسجل المكونات العشرين. |
 | **11** | [`11_CONTENT_STRATEGY_AND_SEO.md`](./11_CONTENT_STRATEGY_AND_SEO.md) | استراتيجية المحتوى وتحسين محركات البحث | مستهدف (`Blueprint`) | الإطار المرجعي لبناء المحتوى المحلي ومتطلبات `SEO`. |
-| **12** | [`12_ADMIN_AND_AGENCY_PLAYBOOK.md`](./12_ADMIN_AND_AGENCY_PLAYBOOK.md) | دليل تشغيل الإدارة والوكالات | معتمدة (`IMPLEMENTED`) | التشغيل الفعلي لوحة الإدارة وبوابة الوكالات. |
-| **13** | [`13_FUTURE_IMPLEMENTATION_ROADMAP.md`](./13_FUTURE_IMPLEMENTATION_ROADMAP.md) | خارطة التنفيذ المستقبلية | مستهدف (`Blueprint`) | خارطة الطريق الاستراتيجية للمراحل القادمة. |
-| **14** | [`14_THIRD_PARTY_INTEGRATIONS.md`](./14_THIRD_PARTY_INTEGRATIONS.md) | التكاملات الخارجية وواجهات الربط | حالة مزدوجة | تدقيق الحالة الفعلية للتكاملات وبنوك المنصة. |
+| **12** | [`12_ADMIN_AND_AGENCY_PLAYBOOK.md`](./12_ADMIN_AND_AGENCY_PLAYBOOK.md) | دليل تشغيل الإدارة والوكالات | معتمدة (`IMPLEMENTED`) | التشغيل الفعلي للوحة الإدارة وبوابة الوكالات. |
+| **13** | [`13_FUTURE_IMPLEMENTATION_ROADMAP.md`](./13_FUTURE_IMPLEMENTATION_ROADMAP.md) | خارطة التنفيذ المستقبلية | مستهدف (`Blueprint`) | خارطة الطريق الاستراتيجية للمراحل القادمة (`M1.1`–`M4`). |
+| **14** | [`14_THIRD_PARTY_INTEGRATIONS.md`](./14_THIRD_PARTY_INTEGRATIONS.md) | التكاملات الخارجية وواجهات الربط | حالة مزدوجة | تدقيق الحالة الفعلية للتكاملات وبنوك المنصة (`5 PARTIAL`). |
 | **15** | [`15_DEVOPS_AND_INCIDENT_RESPONSE.md`](./15_DEVOPS_AND_INCIDENT_RESPONSE.md) | العمليات التشغيلية والاستجابة للحوادث | معتمدة (`IMPLEMENTED`) | البناء، استقرار مهام Cron، ونجاح الـ 67 اختباراً. |
 | **16** | [`16_ANALYTICS_AND_KPIS.md`](./16_ANALYTICS_AND_KPIS.md) | التحليلات ومؤشرات الأداء | حالة مزدوجة | تدقيق المؤشرات التشغيلية والمالية. |
 | **17** | [`17_EXECUTIVE_ADMIN_PLAYBOOK.md`](./17_EXECUTIVE_ADMIN_PLAYBOOK.md) | الدليل التنفيذي الإداري السريع | معتمدة (`Executive`) | دليل المدير والمطور اليومي لإدارة الحجوزات والوصولات والمالية. |

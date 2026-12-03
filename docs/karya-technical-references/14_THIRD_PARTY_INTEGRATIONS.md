@@ -10,7 +10,7 @@
 | **الجمهور** | المطورون · مهندسو البنية التحتية · مسؤولو الأمن · فريق التشغيل |
 | **الغرض** | توثيق الحالة الفعلية لكل تكامل خارجي في مشروع Karya استناداً إلى الشيفرة المصدرية وإعدادات النشر وهجرات قاعدة البيانات فقط |
 | **النطاق** | Supabase · Vercel · WhatsApp · خدمات الدفع والبنوك · الخرائط · البريد · التحليلات · AI |
-| **تنبيه مرجعي** | التقرير الهندسي رقم 17 غير متوفر داخل المستودع — حالته **UNVERIFIED / غير متوفر** |
+| **تنبيه مرجعي** | تقرير الأدلة في المرجع [`20_ENGINEERING_EVIDENCE_COLLECTION.md`](./20_ENGINEERING_EVIDENCE_COLLECTION.md) ومصفوفة المرجع `05` يؤكدان أن حالة التشغيل في البيئة الحية لا تزال مصنفة كـ `UNVERIFIED`. |
 
 ---
 
@@ -29,18 +29,18 @@
 | 8 | التحليلات والمراقبة | داخلي فقط |
 | 9 | الذكاء الاصطناعي | تعارض Metadata |
 | 10 | متغيرات البيئة | 12 متغيراً |
-| 11 | Fallback والاختبارات | Fail-Closed + 66 اختباراً |
+| 11 | Fallback والاختبارات | Fail-Closed + 67 اختباراً |
 
 ---
 
 ## 0. 🚦 لوحة حالة التكاملات
 
 > [!TIP]
-> **8 تكاملات:** 1 IMPLEMENTED (Supabase) · 4 PARTIAL (Vercel · WhatsApp · الدفع · الخرائط · التحليلات) · 2 MISSING (البريد · AI) — **Supabase هو التكامل الوحيد المكتمل برمجياً**.
+> **8 تكاملات:** 1 IMPLEMENTED (Supabase) · 5 PARTIAL (Vercel · WhatsApp · الدفع · الخرائط · التحليلات) · 2 MISSING (البريد · AI) — **Supabase هو التكامل الوحيد المكتمل برمجياً**.
 
 | # | التكامل | الحالة في الكود | البيئة الحية | الملخص |
 |:---:|---|:---:|:---:|---|
-| 1 | **Supabase** (DB, Auth, Storage, Realtime) | 🟢 IMPLEMENTED | ⚠️ UNVERIFIED | `@supabase/supabase-js ^2.119.0` · 0001..0009 + `seed.sql` · 2 Buckets · قناة `karya:booking-events` |
+| 1 | **Supabase** (DB, Auth, Storage, Realtime) | 🟢 IMPLEMENTED | ⚠️ UNVERIFIED | `@supabase/supabase-js ^2.119.0` · 0001..0010 + `seed.sql` · 2 Buckets · قناة `karya:booking-events` |
 | 2 | **Vercel** (Hosting, Serverless, Cron) | 🟡 PARTIAL | ⚠️ UNVERIFIED | `vercel.json` (SPA + Cron كل 10د) · 14 مساراً في `api/` · كوكيز Partitioned · Rate Limit بالذاكرة |
 | 3 | **WhatsApp** | 🟡 PARTIAL (`wa.me` فقط) | N/A (يدوي) | روابط `https://wa.me/...` فقط · غياب كامل لـ Meta Cloud API وOTP |
 | 4 | **خدمات الدفع والبنوك** | 🟡 PARTIAL (تحويل يدوي) | ⚠️ UNVERIFIED | `platform_banks` (6 قنوات) · رفع وصولات موقّع · `payouts` · فجوات UI في 0007 · لا بوابات آلية |
@@ -101,7 +101,7 @@
 |---|---|
 | **الإضافات** | `pgcrypto` (تجزئة/رموز/PINs) + `btree_gist` (منع تداخل الحجوزات) |
 | **RLS** | 15 جدولاً (0003) · `REVOKE SELECT` عن `pin_hash`, `bank_rib`, `customer_refund_rib`, `recipient_rib`, `customer_access_token_hash` |
-| **حصر الدوال الحرجة** | `transition_booking_status`, `settle_booking_internal`, `verify_admin_pin`, دوال `agency_sessions` وCron — على `service_role` (0008) |
+| **حصر الدوال الحرجة** | `transition_booking_status`, `settle_booking_internal`, `verify_admin_pin`, دوال `agency_*`/`admin_*`/الجلسات وCron — على `service_role` (`0008`, `0010`) |
 
 #### التخزين (Storage Buckets)
 
@@ -221,9 +221,8 @@
 
 | # | الفجوة |
 |:---:|---|
-| 1 | أعمدة `transfer_reference`, `sender_account_name`, `transfer_channel_type`, وفهرس `uniq_booking_bank_transfer_ref` **مضافة في SQL 0007** — لكن `BookingModal.tsx` **لا يرسلها** |
-| 2 | إجراءات `upsert_platform_bank`, `toggle_platform_bank`, `bankTransferReference` عند `mark_payout_sent`, `reject_payment` — **موجودة في SQL 0007 و`adminHandlers.ts` دون واجهة أمامية** |
-| 3 | بيانات حساب الوكالة البنكي (`agencies.bank_name`, `agencies.bank_rib`) **غير مستخدمة** — لأن الوكالة تحصل 90% مباشرة من العميل |
+| 1 | أعمدة `transfer_reference`, `sender_account_name`, `transfer_channel_type`, وفهرس `uniq_booking_bank_transfer_ref` **مضافة في SQL 0007** وتُعرض في لوحة الإدارة — لكن `BookingModal.tsx` **لا يرسلها** بعد |
+| 2 | بيانات حساب الوكالة البنكي (`agencies.bank_name`, `agencies.bank_rib`) **غير مستخدمة** — لأن الوكالة تحصل 90% مباشرة من العميل (بينما إدارة بنوك المنصة `AdminPlatformBanksManager` ورفض الوصولات ومرجع صرف الاسترجاع `bankTransferReference` كلها منفذة بالكامل في لوحة الإدارة) |
 
 ### 5.2 🔴 المفقود والمتطلبات المستقبلية (MISSING / PLANNED)
 
@@ -379,7 +378,7 @@
 |---|---|
 | **Fail-Safe Supabase** | غياب إعدادات Supabase في الإنتاج → `isSupabaseConfigured = false` → الواجهة تتجنب البيانات التجريبية وتعرض رسائل خطأ عربية دون كشف الأسرار · خادمياً 503 `notConfigured` |
 | **منع التكرار** | `idempotency_keys` لـ: `create_booking`, `submit_payment_receipt`, `request_full_refund`, `admin_verify_payment`, `admin_mark_payout_sent` |
-| **الاختبارات** | `karyaPolicyAndSecurity.test.ts` (vitest) — فحوصات وحدة لسياسات التسعير والضمانة والتحقق النصي من بنية 0001..0009 |
+| **الاختبارات** | `src/lib/__tests__/*` (`vitest`) — 67 اختباراً للسياسات والأمان والكتالوج والواجهات المالية والـ Cron والتحقق النصي من بنية `0001..0010` |
 | **⚠️ فجوة** | **تغيب تماماً اختبارات التكامل الحية** (Integration/E2E) مع Supabase أو Vercel Cron أو أي مزود خارجي · نتائج تشغيل الاختبارات في هذه البيئة **UNVERIFIED** |
 
 ### 11.2 🔵 متطلبات مستقبلية (PLANNED)
