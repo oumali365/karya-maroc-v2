@@ -24,6 +24,10 @@ import {
   Settings,
   History,
   ShieldAlert,
+  Landmark,
+  XCircle,
+  Scale,
+  Percent,
 } from 'lucide-react';
 import { formatDH, getCityLabelAr, isSupabaseConfigured } from '../lib/supabase';
 import {
@@ -37,6 +41,7 @@ import {
   formatLicenseYearsLabelAr,
   getBookingStatusLabelAr,
   getDepositTierInfo,
+  getEffectiveCommissionRate,
   mergePlatformSettings,
   setCachedPlatformSettings,
 } from '../lib/bookingPolicy';
@@ -47,6 +52,7 @@ import {
   mapCatalogRow,
 } from '../data/starterData';
 import { useModalAccessibility } from '../lib/useModalAccessibility';
+import { AdminPlatformBanksManager } from './AdminPlatformBanksManager';
 import type {
   AdminReassignCarOption,
   AgencyBookingRecord,
@@ -57,6 +63,7 @@ import type {
   EnforcementAction,
   FuelType,
   PayoutRecord,
+  PlatformBank,
   PlatformSettings,
   TransmissionType,
 } from '../types/karya';
@@ -66,15 +73,18 @@ interface AdminConsoleProps {
   onLogout?: () => void;
 }
 
+type DisputeResolutionType = 'resolved_agency' | 'resolved_customer' | 'resolved_split';
+
 export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLogout }) => {
   const [tab, setTab] = useState<
-    'receipts' | 'payouts' | 'agencies' | 'catalog' | 'complaints' | 'settings' | 'audit'
+    'receipts' | 'payouts' | 'banks' | 'agencies' | 'catalog' | 'complaints' | 'settings' | 'audit'
   >('receipts');
   const [loading, setLoading] = useState(true);
   const [authorized, setAuthorized] = useState(false);
 
   const [bookings, setBookings] = useState<AgencyBookingRecord[]>([]);
   const [payouts, setPayouts] = useState<PayoutRecord[]>([]);
+  const [platformBanks, setPlatformBanks] = useState<PlatformBank[]>([]);
   const [agencies, setAgencies] = useState<AgencyProfile[]>([]);
   const [catalog, setCatalog] = useState<CatalogCar[]>([]);
   const [availableCars, setAvailableCars] = useState<AdminReassignCarOption[]>([]);
@@ -91,6 +101,37 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Payment Verification & Rejection modal state
+  const [verifyConfirmBooking, setVerifyConfirmBooking] = useState<AgencyBookingRecord | null>(null);
+  const [rejectModalBooking, setRejectModalBooking] = useState<AgencyBookingRecord | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectError, setRejectError] = useState<string | null>(null);
+
+  // Dispute Resolution modal state
+  const [disputeModalBooking, setDisputeModalBooking] = useState<AgencyBookingRecord | null>(null);
+  const [disputeResolution, setDisputeResolution] = useState<DisputeResolutionType>('resolved_agency');
+  const [disputeSplitMode, setDisputeSplitMode] = useState<'amount' | 'percent'>('amount');
+  const [disputeRefundInput, setDisputeRefundInput] = useState('');
+  const [disputePercentInput, setDisputePercentInput] = useState('50');
+  const [disputeReason, setDisputeReason] = useState('');
+  const [disputeConfirmed, setDisputeConfirmed] = useState(false);
+  const [disputeError, setDisputeError] = useState<string | null>(null);
+
+  // Agency Commission Override inline state
+  const [commissionEditAgencyId, setCommissionEditAgencyId] = useState<string | null>(null);
+  const [commissionRatePctInput, setCommissionRatePctInput] = useState('');
+  const [commissionConfirmReset, setCommissionConfirmReset] = useState(false);
+  const [commissionConfirmSave, setCommissionConfirmSave] = useState(false);
+  const [commissionError, setCommissionError] = useState<string | null>(null);
+
+  // Payout Manual Transfer modal state
+  const [payoutModalTarget, setPayoutModalTarget] = useState<PayoutRecord | null>(null);
+  const [payoutTransferRef, setPayoutTransferRef] = useState('');
+  const [payoutManualAck, setPayoutManualAck] = useState(false);
+  const [payoutActionError, setPayoutActionError] = useState<string | null>(null);
+
   const [reassignBookingId, setReassignBookingId] = useState<string | null>(null);
   const [reassignTargetCarId, setReassignTargetCarId] = useState<string>('');
   const [reassigning, setReassigning] = useState(false);
@@ -104,7 +145,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
     'all' | 'pending' | 'unavailable' | 'disputes' | 'verified'
   >('all');
   const [bookingSearch, setBookingSearch] = useState('');
-  const [payoutFilter, setPayoutFilter] = useState<'all' | 'pending' | 'sent'>('all');
+  const [payoutFilter, setPayoutFilter] = useState<'all' | 'pending' | 'sent' | 'other'>('all');
   const [agencyFilter, setAgencyFilter] = useState<'all' | 'pending' | 'verified' | 'suspended'>('all');
   const [agencySearch, setAgencySearch] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -129,6 +170,14 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
   } | null>(null);
   const receiptDialogRef = useRef<HTMLDivElement | null>(null);
   const receiptCloseRef = useRef<HTMLButtonElement | null>(null);
+  const verifyModalRef = useRef<HTMLDivElement | null>(null);
+  const verifyCloseRef = useRef<HTMLButtonElement | null>(null);
+  const rejectModalRef = useRef<HTMLDivElement | null>(null);
+  const rejectCloseRef = useRef<HTMLButtonElement | null>(null);
+  const disputeModalRef = useRef<HTMLDivElement | null>(null);
+  const disputeCloseRef = useRef<HTMLButtonElement | null>(null);
+  const payoutModalRef = useRef<HTMLDivElement | null>(null);
+  const payoutCloseRef = useRef<HTMLButtonElement | null>(null);
 
   const loadAdminData = async (silent = false) => {
     if (silent) {
@@ -151,6 +200,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
 
       setBookings(((payload.bookings as AgencyBookingRecord[]) || []) as AgencyBookingRecord[]);
       setPayouts(((payload.payouts as PayoutRecord[]) || []) as PayoutRecord[]);
+      setPlatformBanks(((payload.platform_banks as PlatformBank[]) || []) as PlatformBank[]);
       setAgencies(((payload.agencies as AgencyProfile[]) || []) as AgencyProfile[]);
       setAvailableCars(
         ((payload.available_cars as AdminReassignCarOption[]) || []) as AdminReassignCarOption[],
@@ -203,8 +253,63 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
     initialFocusRef: receiptCloseRef,
   });
 
-  const handleVerifyPayment = async (bookingId: string) => {
+  useModalAccessibility({
+    isOpen: Boolean(verifyConfirmBooking),
+    onClose: () => {
+      if (!busyActionId) setVerifyConfirmBooking(null);
+    },
+    containerRef: verifyModalRef,
+    initialFocusRef: verifyCloseRef,
+    canClose: !busyActionId,
+  });
+
+  useModalAccessibility({
+    isOpen: Boolean(rejectModalBooking),
+    onClose: () => {
+      if (!busyActionId) {
+        setRejectModalBooking(null);
+        setRejectReason('');
+        setRejectError(null);
+      }
+    },
+    containerRef: rejectModalRef,
+    initialFocusRef: rejectCloseRef,
+    canClose: !busyActionId,
+  });
+
+  useModalAccessibility({
+    isOpen: Boolean(disputeModalBooking),
+    onClose: () => {
+      if (!busyActionId) {
+        setDisputeModalBooking(null);
+        setDisputeError(null);
+      }
+    },
+    containerRef: disputeModalRef,
+    initialFocusRef: disputeCloseRef,
+    canClose: !busyActionId,
+  });
+
+  useModalAccessibility({
+    isOpen: Boolean(payoutModalTarget),
+    onClose: () => {
+      if (!busyActionId) {
+        setPayoutModalTarget(null);
+        setPayoutTransferRef('');
+        setPayoutManualAck(false);
+        setPayoutActionError(null);
+      }
+    },
+    containerRef: payoutModalRef,
+    initialFocusRef: payoutCloseRef,
+    canClose: !busyActionId,
+  });
+
+  const handleVerifyPayment = async (bookingId: string, bookingCode?: string) => {
+    if (busyActionId) return;
+    setBusyActionId(bookingId);
     setErrorMsg(null);
+    setSuccessMsg(null);
     try {
       await adminFetchJson('/api/admin/action', {
         method: 'POST',
@@ -213,14 +318,167 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
           payload: { bookingId, idempotencyKey: `admin-verify:${bookingId}` },
         }),
       });
+      setVerifyConfirmBooking(null);
       await loadAdminData(true);
+      setSuccessMsg(
+        bookingCode
+          ? `تم تأكيد استلام الدفعة للحجز ${bookingCode} وانتقاله إلى "تم تأكيد الدفع".`
+          : 'تم تأكيد استلام الدفعة بنجاح.',
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'تعذر تأكيد استلام الدفعة.');
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
+  const openRejectPaymentModal = (booking: AgencyBookingRecord) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setRejectReason('');
+    setRejectError(null);
+    setRejectModalBooking(booking);
+  };
+
+  const handleRejectPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectModalBooking || busyActionId) return;
+
+    const cleanReason = rejectReason.trim();
+    if (!cleanReason) {
+      setRejectError('يرجى كتابة سبب واضح لرفض وصل الدفع.');
+      return;
+    }
+
+    const target = rejectModalBooking;
+    setBusyActionId(target.id);
+    setRejectError(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    try {
+      await adminFetchJson('/api/admin/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'reject_payment',
+          payload: { bookingId: target.id, reason: cleanReason },
+        }),
+      });
+      setRejectModalBooking(null);
+      setRejectReason('');
+      await loadAdminData(true);
+      setSuccessMsg(
+        `تم رفض وصل الحجز ${target.booking_code} وإعادته لحالة "بانتظار رفع الوصل" مع مهلة 24 ساعة إضافية.`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر رفض وصل الدفع.';
+      setRejectError(msg);
+      setErrorMsg(msg);
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
+  const openDisputeResolutionModal = (booking: AgencyBookingRecord) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setDisputeResolution('resolved_agency');
+    setDisputeSplitMode('amount');
+    const halfCommission = Math.round((Number(booking.commission_amount || 0) / 2) * 100) / 100;
+    setDisputeRefundInput(halfCommission > 0 ? String(halfCommission) : '');
+    setDisputePercentInput('50');
+    setDisputeReason('');
+    setDisputeConfirmed(false);
+    setDisputeError(null);
+    setDisputeModalBooking(booking);
+  };
+
+  const handleResolveDispute = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!disputeModalBooking || busyActionId) return;
+
+    const target = disputeModalBooking;
+    const commissionTotal = Number(target.commission_amount || 0);
+    const cleanReason = disputeReason.trim();
+
+    if (!cleanReason) {
+      setDisputeError('يرجى تدوين ملاحظة أو سبب قرار حسم النزاع لتوثيقه في سجل التدقيق.');
+      return;
+    }
+
+    let computedRefundAmount = 0;
+    if (disputeResolution === 'resolved_agency') {
+      computedRefundAmount = 0;
+    } else if (disputeResolution === 'resolved_customer') {
+      computedRefundAmount = commissionTotal;
+    } else if (disputeResolution === 'resolved_split') {
+      if (disputeSplitMode === 'percent') {
+        const pct = Number(disputePercentInput);
+        if (!Number.isFinite(pct) || pct <= 0 || pct >= 100) {
+          setDisputeError('نسبة الاسترداد للعميل يجب أن تكون أكبر من 0% وأقل من 100%.');
+          return;
+        }
+        computedRefundAmount = Math.round(((commissionTotal * pct) / 100) * 100) / 100;
+      } else {
+        computedRefundAmount = Math.round(Number(disputeRefundInput) * 100) / 100;
+      }
+
+      if (
+        !Number.isFinite(computedRefundAmount) ||
+        computedRefundAmount <= 0 ||
+        computedRefundAmount >= commissionTotal
+      ) {
+        setDisputeError(
+          `مبلغ الاسترداد للعميل يجب أن يكون أكبر من 0 درهم وأقل من كامل العربون (${formatDH(commissionTotal)}).`,
+        );
+        return;
+      }
+    }
+
+    if (!disputeConfirmed) {
+      setDisputeError('يرجى تأكيد الموافقة على اعتماد قرار حسم النزاع.');
+      return;
+    }
+
+    setBusyActionId(target.id);
+    setDisputeError(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    try {
+      await adminFetchJson('/api/admin/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'resolve_dispute',
+          payload: {
+            bookingId: target.id,
+            resolution: disputeResolution,
+            refundAmount: computedRefundAmount,
+            reason: cleanReason,
+          },
+        }),
+      });
+      setDisputeModalBooking(null);
+      await loadAdminData(true);
+      setSuccessMsg(
+        disputeResolution === 'resolved_agency'
+          ? `تم حسم النزاع للحجز ${target.booking_code} لصالح الوكالة وإغلاقه محاسبياً.`
+          : `تم حسم النزاع للحجز ${target.booking_code} وإنشاء أمر استرجاع بقيمة ${formatDH(computedRefundAmount)}.`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر تنفيذ قرار حسم النزاع.';
+      setDisputeError(msg);
+      setErrorMsg(msg);
+    } finally {
+      setBusyActionId(null);
     }
   };
 
   const handleAllowRefund = async (bookingId: string) => {
+    if (busyActionId) return;
+    setBusyActionId(bookingId);
     setErrorMsg(null);
+    setSuccessMsg(null);
     try {
       await adminFetchJson('/api/admin/action', {
         method: 'POST',
@@ -233,22 +491,71 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       await loadAdminData(true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'تعذر فتح خيار الاسترجاع.');
+    } finally {
+      setBusyActionId(null);
     }
   };
 
-  const handleMarkPayoutSent = async (payoutId: string) => {
+  const openMarkPayoutSentModal = (payout: PayoutRecord) => {
     setErrorMsg(null);
+    setSuccessMsg(null);
+    setPayoutTransferRef('');
+    setPayoutManualAck(false);
+    setPayoutActionError(null);
+    setPayoutModalTarget(payout);
+  };
+
+  const handleMarkPayoutSent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payoutModalTarget || busyActionId) return;
+
+    if (payoutModalTarget.status !== 'pending') {
+      setPayoutActionError('لا يمكن توثيق الإرسال إلا للطلبات التي في حالة "بانتظار التحويل".');
+      return;
+    }
+
+    const cleanRef = payoutTransferRef.trim();
+    if (!cleanRef) {
+      setPayoutActionError('يرجى إدخال مرجع التحويل البنكي الفعلي الصادر عن البنك أو وكالة التحويل.');
+      return;
+    }
+
+    if (!payoutManualAck) {
+      setPayoutActionError('يرجى الإقرار بأن التحويل نُفذ يدوياً خارج المنصة قبل التوثيق.');
+      return;
+    }
+
+    const target = payoutModalTarget;
+    setBusyActionId(target.id);
+    setPayoutActionError(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
     try {
       await adminFetchJson('/api/admin/action', {
         method: 'POST',
         body: JSON.stringify({
           action: 'mark_payout_sent',
-          payload: { payoutId, idempotencyKey: `admin-payout:${payoutId}` },
+          payload: {
+            payoutId: target.id,
+            idempotencyKey: `admin-payout:${target.id}`,
+            bankTransferReference: cleanRef,
+          },
         }),
       });
+      setPayoutModalTarget(null);
+      setPayoutTransferRef('');
+      setPayoutManualAck(false);
       await loadAdminData(true);
+      setSuccessMsg(
+        `تم تسجيل التحويل اليدوي لـ ${target.recipient_name} بنجاح (المرجع: ${cleanRef}).`,
+      );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'تعذر تأكيد إرسال الاسترجاع.');
+      const msg = err instanceof Error ? err.message : 'تعذر تأكيد إرسال الاسترجاع.';
+      setPayoutActionError(msg);
+      setErrorMsg(msg);
+    } finally {
+      setBusyActionId(null);
     }
   };
 
@@ -337,9 +644,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       restriction_level?: 'none' | 'restricted' | 'suspended';
       reset_warnings?: boolean;
     },
+    successNotice?: string,
   ) => {
+    if (busyActionId) return false;
     setBusyActionId(agencyId);
     setErrorMsg(null);
+    setSuccessMsg(null);
     try {
       await adminFetchJson('/api/admin/action', {
         method: 'POST',
@@ -357,10 +667,80 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
         }),
       });
       await loadAdminData(true);
+      if (successNotice) {
+        setSuccessMsg(successNotice);
+      }
+      return true;
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'تعذر تحديث امتيازات الوكالة.');
+      return false;
     } finally {
       setBusyActionId(null);
+    }
+  };
+
+  const openCommissionEditor = (ag: AgencyProfile) => {
+    setCommissionError(null);
+    setCommissionConfirmSave(false);
+    setCommissionConfirmReset(false);
+    if (commissionEditAgencyId === ag.id) {
+      setCommissionEditAgencyId(null);
+      setCommissionRatePctInput('');
+      return;
+    }
+    const activeDecimal =
+      typeof ag.commission_override === 'number' && ag.commission_override > 0
+        ? ag.commission_override
+        : getEffectiveCommissionRate(platformSettings, null);
+    setCommissionRatePctInput(String(Math.round(activeDecimal * 10000) / 100));
+    setCommissionEditAgencyId(ag.id);
+  };
+
+  const parseValidatedCommissionDecimal = (rawPctInput: string): { valid: boolean; decimal?: number; error?: string } => {
+    const trimmed = rawPctInput.trim();
+    if (!trimmed) {
+      return { valid: false, error: 'يرجى إدخال نسبة العمولة المخصصة للوكالة (بين 0.5% و 50%).' };
+    }
+    const pct = Number(trimmed);
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 50) {
+      return { valid: false, error: 'نسبة العمولة المخصصة يجب أن تكون أكبر من 0% ولا تتجاوز 50%.' };
+    }
+    const decimal = Math.round((pct / 100) * 10000) / 10000;
+    if (decimal <= 0 || decimal > 0.5) {
+      return { valid: false, error: 'القيمة المدخلة خارج النطاق المسموح به (0.01% – 50%).' };
+    }
+    return { valid: true, decimal };
+  };
+
+  const handleSaveAgencyCommission = async (ag: AgencyProfile) => {
+    const parsed = parseValidatedCommissionDecimal(commissionRatePctInput);
+    if (!parsed.valid || parsed.decimal === undefined) {
+      setCommissionError(parsed.error || 'نسبة العمولة غير صالحة.');
+      setCommissionConfirmSave(false);
+      return;
+    }
+    setCommissionError(null);
+    const ok = await handleManageAgencyPerks(
+      ag.id,
+      { commission_override: parsed.decimal },
+      `تم تحديد عمولة مخصصة للوكالة "${ag.name}" بنسبة ${(parsed.decimal * 100).toFixed(2).replace(/\.00$/, '')}% للحجوزات الجديدة.`,
+    );
+    if (ok) {
+      setCommissionEditAgencyId(null);
+      setCommissionConfirmSave(false);
+    }
+  };
+
+  const handleResetAgencyCommission = async (ag: AgencyProfile) => {
+    setCommissionError(null);
+    const ok = await handleManageAgencyPerks(
+      ag.id,
+      { commission_override: 0 },
+      `تم إلغاء تخصيص العمولة للوكالة "${ag.name}" والعودة إلى النسبة العامة للمنصة.`,
+    );
+    if (ok) {
+      setCommissionEditAgencyId(null);
+      setCommissionConfirmReset(false);
     }
   };
 
@@ -538,8 +918,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
 
   const pendingReceiptsCount = bookings.filter((b) => b.status === 'payment_uploaded').length;
   const unavailableBookingsCount = bookings.filter((b) => b.agency_ack_status === 'unavailable').length;
-  const disputeBookingsCount = bookings.filter((b) => Boolean(b.dispute_flag)).length;
+  const disputeBookingsCount = bookings.filter(
+    (b) => b.status === 'disputed' || Boolean(b.dispute_flag),
+  ).length;
+  const activeDisputedStatusCount = bookings.filter((b) => b.status === 'disputed').length;
   const pendingPayoutsCount = payouts.filter((p) => p.status === 'pending').length;
+  const sentPayoutsCount = payouts.filter((p) => p.status === 'sent').length;
+  const otherPayoutsCount = payouts.filter(
+    (p) => p.status !== 'pending' && p.status !== 'sent',
+  ).length;
   const pendingAgenciesCount = agencies.filter((a) => a.verification_status === 'pending').length;
   const verifiedAgenciesCount = agencies.filter((a) => a.verification_status === 'verified').length;
   const openComplaintsCount = complaints.filter(
@@ -548,6 +935,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
   const urgentActionsTotal =
     pendingReceiptsCount +
     unavailableBookingsCount +
+    activeDisputedStatusCount +
     pendingPayoutsCount +
     pendingAgenciesCount +
     openComplaintsCount;
@@ -740,6 +1128,18 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                 وكالات بانتظار التوثيق ({pendingAgenciesCount})
               </button>
             )}
+            {disputeBookingsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('receipts');
+                  setBookingFilter('disputes');
+                }}
+                className="rounded-lg bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 text-xs font-bold transition-colors"
+              >
+                نزاعات وبلاغات ({disputeBookingsCount})
+              </button>
+            )}
             {operationalMetrics && operationalMetrics.pending_receipts_over_15m > 0 && (
               <button
                 type="button"
@@ -757,8 +1157,28 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       )}
 
       {errorMsg && (
-        <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
-          {errorMsg}
+        <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700 flex items-center justify-between gap-3">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            className="text-xs font-bold text-red-700 hover:underline shrink-0"
+          >
+            إغلاق
+          </button>
+        </div>
+      )}
+
+      {successMsg && (
+        <div role="status" className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-800 flex items-center justify-between gap-3">
+          <span>{successMsg}</span>
+          <button
+            type="button"
+            onClick={() => setSuccessMsg(null)}
+            className="text-xs font-bold text-emerald-700 hover:underline shrink-0"
+          >
+            إغلاق
+          </button>
         </div>
       )}
 
@@ -788,6 +1208,19 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
         >
           <Wallet className="w-3.5 h-3.5" />
           <span>الاسترجاع ({pendingPayoutsCount})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('banks')}
+          className={`min-h-[40px] px-3.5 py-2 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 ${
+            tab === 'banks'
+              ? 'bg-[var(--karya-primary)] text-white'
+              : 'text-[var(--karya-text-muted)] hover:text-[var(--karya-primary)]'
+          }`}
+        >
+          <Landmark className="w-3.5 h-3.5" />
+          <span>الحسابات البنكية ({platformBanks.length})</span>
         </button>
 
         <button
@@ -931,11 +1364,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                   .filter((b) => {
                     if (bookingFilter === 'pending' && b.status !== 'payment_uploaded') return false;
                     if (bookingFilter === 'unavailable' && b.agency_ack_status !== 'unavailable') return false;
-                    if (bookingFilter === 'disputes' && !b.dispute_flag) return false;
+                    if (bookingFilter === 'disputes' && b.status !== 'disputed' && !b.dispute_flag) {
+                      return false;
+                    }
                     if (bookingFilter === 'verified' && b.status !== 'payment_verified') return false;
                     const q = bookingSearch.trim().toLowerCase();
                     if (q) {
-                      const hay = `${b.booking_code} ${b.customer_name} ${b.customer_phone} ${b.agency_name || ''} ${b.car_brand || ''} ${b.car_model || ''}`.toLowerCase();
+                      const hay = `${b.booking_code} ${b.customer_name} ${b.customer_phone} ${b.agency_name || ''} ${b.car_brand || ''} ${b.car_model || ''} ${b.transfer_reference || ''}`.toLowerCase();
                       if (!hay.includes(q)) return false;
                     }
                     return true;
@@ -957,12 +1392,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                     b.status === 'payment_uploaded' ||
                     b.status === 'payment_verified' ||
                     b.status === 'refund_requested';
+                  const isBusy = busyActionId === b.id;
 
                   return (
                     <div
                       key={b.id}
                       className={`p-4 space-y-3 transition-colors ${
-                        b.agency_ack_status === 'unavailable'
+                        b.status === 'disputed' || b.agency_ack_status === 'unavailable'
                           ? 'bg-red-50/40'
                           : 'hover:bg-[var(--karya-surface-muted)]'
                       }`}
@@ -1000,14 +1436,18 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                             </span>
                             <span>·</span>
                             <span>
-                              لتأكيد الحجز (10%):{' '}
+                              الإجمالي: <span className="font-mono-tabular font-bold text-[var(--karya-primary)]">{formatDH(Number(b.total_amount))}</span>
+                            </span>
+                            <span>·</span>
+                            <span>
+                              العربون:{' '}
                               <span className="font-mono-tabular font-bold text-[var(--karya-action)]">
                                 {formatDH(Number(b.commission_amount))}
                               </span>
                             </span>
                             <span>·</span>
                             <span>
-                              مستحقات الوكالة (90%):{' '}
+                              مستحقات الوكالة:{' '}
                               <span className="font-mono-tabular font-bold text-[var(--karya-primary)]">
                                 {formatDH(Number(b.agency_payout_amount))}
                               </span>
@@ -1020,6 +1460,60 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                               </span>
                             </span>
                           </div>
+
+                          {(b.transfer_reference || b.sender_account_name || b.transfer_channel_type) && (
+                            <div className="text-xs text-[var(--karya-text-muted)] flex flex-wrap items-center gap-x-2 gap-y-1">
+                              {b.transfer_reference && (
+                                <span>
+                                  مرجع التحويل:{' '}
+                                  <span dir="ltr" className="font-mono font-bold text-[var(--karya-primary)]">
+                                    {b.transfer_reference}
+                                  </span>
+                                </span>
+                              )}
+                              {b.sender_account_name && (
+                                <>
+                                  {b.transfer_reference && <span>·</span>}
+                                  <span>
+                                    صاحب الحساب المرسل: <strong className="text-[var(--karya-text)]">{b.sender_account_name}</strong>
+                                  </span>
+                                </>
+                              )}
+                              {b.transfer_channel_type && (
+                                <>
+                                  <span>·</span>
+                                  <span>
+                                    القناة: {b.transfer_channel_type === 'payment_agency' ? 'وكالة أداء' : 'تحويل بنكي'}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          )}
+
+                          {b.payment_rejection_reason && (
+                            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-800">
+                              <strong>سبب رفض الوصل:</strong> {b.payment_rejection_reason}
+                            </div>
+                          )}
+
+                          {b.settled_at && (
+                            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs text-emerald-900 flex flex-wrap items-center gap-x-3 gap-y-1">
+                              <strong>تسوية محاسبية مثبّتة:</strong>
+                              <span>
+                                المحتفظ به للمنصة:{' '}
+                                <span className="font-mono-tabular font-bold">
+                                  {formatDH(Number(b.retained_commission_amount ?? 0))}
+                                </span>
+                              </span>
+                              <span>·</span>
+                              <span>
+                                المسترجع للعميل:{' '}
+                                <span className="font-mono-tabular font-bold">
+                                  {formatDH(Number(b.refunded_amount ?? 0))}
+                                </span>
+                              </span>
+                            </div>
+                          )}
 
                           <div className="flex flex-wrap items-center gap-2 text-xs">
                             <span
@@ -1047,12 +1541,24 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                               </span>
                             )}
 
+                            {b.status === 'disputed' && (
+                              <span className="bg-red-600 text-white px-2 py-0.5 rounded-md font-bold">
+                                حالة نزاع مفتوح للحسم المالي
+                              </span>
+                            )}
+
                             {b.refund_allowed_by_admin && (
                               <span className="bg-amber-100 text-amber-900 border border-amber-200 px-2 py-0.5 rounded-md font-bold">
                                 الاسترجاع مفتوح للعميل
                               </span>
                             )}
                           </div>
+
+                          {b.dispute_flag && b.status !== 'disputed' && b.status !== 'completed' && b.status !== 'refunded' && b.status !== 'refund_requested' && (
+                            <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                              ملاحظة النظام: تم تسجيل بلاغ الوكالة ({b.dispute_flag}) مع إيقاف الاسترداد الذاتي، بينما يقبل حسم النزاع المالي (`admin_resolve_dispute`) الحجوزات التي في حالة «نزاع مفتوح» (`disputed`) فقط.
+                            </div>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1077,12 +1583,42 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                           )}
 
                           {b.status === 'payment_uploaded' && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  setErrorMsg(null);
+                                  setSuccessMsg(null);
+                                  setVerifyConfirmBooking(b);
+                                }}
+                                className="min-h-[38px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-60 text-white px-3.5 py-2 text-xs font-bold transition-colors inline-flex items-center gap-1.5"
+                              >
+                                {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                                <span>تأكيد الاستلام</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => openRejectPaymentModal(b)}
+                                className="min-h-[38px] rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 px-3 py-2 text-xs font-bold transition-colors inline-flex items-center gap-1.5"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>رفض الوصل</span>
+                              </button>
+                            </>
+                          )}
+
+                          {b.status === 'disputed' && (
                             <button
                               type="button"
-                              onClick={() => handleVerifyPayment(b.id)}
-                              className="min-h-[38px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] text-white px-3.5 py-2 text-xs font-bold transition-colors"
+                              disabled={isBusy}
+                              onClick={() => openDisputeResolutionModal(b)}
+                              className="min-h-[38px] rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white px-3.5 py-2 text-xs font-bold transition-colors inline-flex items-center gap-1.5"
                             >
-                              تأكيد الاستلام
+                              <Scale className="w-3.5 h-3.5" />
+                              <span>حسم النزاع المالي</span>
                             </button>
                           )}
 
@@ -1125,8 +1661,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                             !b.refund_allowed_by_admin && (
                               <button
                                 type="button"
+                                disabled={isBusy}
                                 onClick={() => handleAllowRefund(b.id)}
-                                className="min-h-[38px] rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 px-3 py-2 text-xs font-bold transition-colors"
+                                className="min-h-[38px] rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 disabled:opacity-60 text-amber-900 px-3 py-2 text-xs font-bold transition-colors"
                               >
                                 فتح الاسترجاع للعميل
                               </button>
@@ -1226,13 +1763,20 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
 
       {tab === 'payouts' && (
         <div className="space-y-4">
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 leading-relaxed">
+            <strong>تنويه مالي:</strong> عمليات التحويل والاسترجاع هنا تُنفّذ يدوياً عبر البنك أو وكالة التحويل خارج المنصة. الضغط على «تسجيل التحويل اليدوي» يوثّق فقط المرجع الخارجي للعملية المنفّذة يدوياً ولا يُجري تحويلاً بنكياً آلياً.
+          </div>
+
           {payouts.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
                   { key: 'all', label: `الكل (${payouts.length})` },
-                  { key: 'pending', label: `بانتظار التحويل (${pendingPayoutsCount})` },
-                  { key: 'sent', label: `تم التحويل (${payouts.length - pendingPayoutsCount})` },
+                  { key: 'pending', label: `بانتظار التحويل اليدوي (${pendingPayoutsCount})` },
+                  { key: 'sent', label: `تم التحويل (${sentPayoutsCount})` },
+                  ...(otherPayoutsCount > 0
+                    ? [{ key: 'other' as const, label: `قيد المعالجة / متعثر (${otherPayoutsCount})` }]
+                    : []),
                 ] as const
               ).map((f) => (
                 <button
@@ -1254,76 +1798,151 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
           <div className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs overflow-hidden">
             {payouts.length === 0 ? (
               <div className="p-10 text-center text-sm text-[var(--karya-text-muted)]">
-                لا توجد طلبات استرجاع مسجلة حالياً.
+                لا توجد طلبات استرجاع أو تحويل مسجلة حالياً.
               </div>
             ) : (
               <div className="divide-y divide-[var(--karya-border)]">
                 {payouts
                   .filter((p) => {
                     if (payoutFilter === 'pending') return p.status === 'pending';
-                    if (payoutFilter === 'sent') return p.status !== 'pending';
+                    if (payoutFilter === 'sent') return p.status === 'sent';
+                    if (payoutFilter === 'other') return p.status !== 'pending' && p.status !== 'sent';
                     return true;
                   })
-                  .map((p) => (
-                    <div
-                      key={p.id}
-                      className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-[var(--karya-surface-muted)] transition-colors"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-[var(--karya-primary)]">استرجاع مبلغ تأكيد الحجز للعميل</span>
-                          <span className="text-[var(--karya-text-muted)]">·</span>
-                          <span className="text-sm text-[var(--karya-text)]">{p.recipient_name}</span>
-                        </div>
-                        <div className="text-xs text-[var(--karya-text-muted)] flex flex-wrap items-center gap-2">
-                          <span>{p.recipient_bank}</span>
-                          <span dir="ltr" className="font-mono text-[var(--karya-text)]">
-                            {p.recipient_rib}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => copyText(p.id, p.recipient_rib)}
-                            className="inline-flex items-center gap-1 text-[var(--karya-action)] font-semibold hover:underline"
-                          >
-                            {copiedId === p.id ? (
-                              <Check className="w-3 h-3" />
-                            ) : (
-                              <Copy className="w-3 h-3" />
+                  .map((p) => {
+                    const linkedBooking = bookings.find((b) => b.id === p.booking_id);
+                    const isBusy = busyActionId === p.id;
+                    const transferTypeLabel =
+                      p.transfer_type === 'customer_refund'
+                        ? 'استرجاع مبلغ تأكيد الحجز للعميل'
+                        : 'تحويل مستحقات الوكالة';
+                    return (
+                      <div
+                        key={p.id}
+                        className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-[var(--karya-surface-muted)] transition-colors"
+                      >
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-[var(--karya-primary)]">{transferTypeLabel}</span>
+                            <span className="text-[var(--karya-text-muted)]">·</span>
+                            <span className="text-sm font-semibold text-[var(--karya-text)]">{p.recipient_name}</span>
+                            {linkedBooking && (
+                              <>
+                                <span className="text-[var(--karya-text-muted)]">·</span>
+                                <span className="font-mono-tabular text-xs font-bold text-[var(--karya-action)]">
+                                  {linkedBooking.booking_code}
+                                </span>
+                              </>
                             )}
-                            <span>{copiedId === p.id ? 'نُسخ' : 'نسخ الحساب / الهاتف'}</span>
-                          </button>
+                          </div>
+
+                          <div className="text-xs text-[var(--karya-text-muted)] flex flex-wrap items-center gap-2">
+                            <span>{p.recipient_bank}</span>
+                            <span>·</span>
+                            <span dir="ltr" className="font-mono text-[var(--karya-text)]">
+                              {p.recipient_rib}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => copyText(p.id, p.recipient_rib)}
+                              className="inline-flex items-center gap-1 text-[var(--karya-action)] font-semibold hover:underline"
+                            >
+                              {copiedId === p.id ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              <span>{copiedId === p.id ? 'نُسخ' : 'نسخ الحساب / الهاتف'}</span>
+                            </button>
+                          </div>
+
+                          {p.bank_transfer_reference && (
+                            <div className="text-xs text-emerald-800 flex flex-wrap items-center gap-2">
+                              <span>
+                                مرجع التحويل المسجل يدوياً:{' '}
+                                <span dir="ltr" className="font-mono font-bold">
+                                  {p.bank_transfer_reference}
+                                </span>
+                              </span>
+                              {p.sent_at && (
+                                <>
+                                  <span>·</span>
+                                  <span className="font-mono-tabular">
+                                    بتاريخ {new Date(p.sent_at).toLocaleString('ar-MA')}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          )}
+
+                          {p.notes && (
+                            <div className="text-[11px] text-[var(--karya-text-muted)]">{p.notes}</div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-3 shrink-0">
+                          <span className="font-mono-tabular font-bold text-base text-[var(--karya-primary)]">
+                            {formatDH(Number(p.amount))}
+                          </span>
+                          {p.status === 'pending' ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => openMarkPayoutSentModal(p)}
+                              className="min-h-[38px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-60 text-white px-3.5 py-2 text-xs font-bold transition-colors"
+                            >
+                              تسجيل التحويل اليدوي
+                            </button>
+                          ) : p.status === 'sent' ? (
+                            <span className="text-xs font-bold text-emerald-700 flex items-center gap-1">
+                              <CheckCircle2 className="w-4 h-4" />
+                              <span>تم التحويل يدوياً</span>
+                            </span>
+                          ) : p.status === 'processing' ? (
+                            <span className="text-xs font-bold text-amber-700">قيد المعالجة</span>
+                          ) : (
+                            <span className="text-xs font-bold text-red-700">تعذر التحويل</span>
+                          )}
                         </div>
                       </div>
-
-                      <div className="flex items-center gap-3">
-                        <span className="font-mono-tabular font-bold text-base text-[var(--karya-primary)]">
-                          {formatDH(Number(p.amount))}
-                        </span>
-                        {p.status === 'pending' ? (
-                          <button
-                            type="button"
-                            onClick={() => handleMarkPayoutSent(p.id)}
-                            className="min-h-[38px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] text-white px-3.5 py-2 text-xs font-bold transition-colors"
-                          >
-                            تأكيد إرسال الاسترجاع
-                          </button>
-                        ) : (
-                          <span className="text-xs font-bold text-emerald-700 flex items-center gap-1">
-                            <CheckCircle2 className="w-4 h-4" />
-                            <span>تم التحويل</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
               </div>
             )}
           </div>
         </div>
       )}
 
+      {tab === 'banks' && (
+        <AdminPlatformBanksManager
+          banks={platformBanks}
+          onRefresh={() => loadAdminData(true)}
+          onSuccess={(msg) => setSuccessMsg(msg)}
+          onError={(msg) => setErrorMsg(msg)}
+        />
+      )}
+
       {tab === 'agencies' && (
         <div className="space-y-4">
+          <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-surface)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="text-[var(--karya-primary)]">
+              <strong>نسبة العمولة العامة للمنصة:</strong>{' '}
+              <span className="font-mono-tabular font-extrabold text-[var(--karya-action)]">
+                {(getEffectiveCommissionRate(platformSettings, null) * 100).toFixed(2).replace(/\.00$/, '')}%
+              </span>
+              <span className="text-[var(--karya-text-muted)] mr-2">
+                · تُطبَّق تلقائياً على جميع الوكالات ما لم يُحدَّد للوكالة تخصيص عمولة مستقل.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTab('settings')}
+              className="text-xs font-bold text-[var(--karya-action)] hover:underline self-start sm:self-auto"
+            >
+              تعديل النسبة العامة
+            </button>
+          </div>
+
           {resetFeedback && (
             <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs sm:text-sm text-emerald-800 flex items-center justify-between gap-3">
               <span>{resetFeedback}</span>
@@ -1475,6 +2094,16 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                               </span>
                             </>
                           )}
+                          <span>·</span>
+                          {typeof ag.commission_override === 'number' && ag.commission_override > 0 ? (
+                            <span className="font-bold text-[var(--karya-action)] font-mono-tabular">
+                              عمولة مخصصة: {(ag.commission_override * 100).toFixed(2).replace(/\.00$/, '')}% (بدلاً من العامة {(getEffectiveCommissionRate(platformSettings, null) * 100).toFixed(2).replace(/\.00$/, '')}%)
+                            </span>
+                          ) : (
+                            <span className="font-mono-tabular">
+                              العمولة المطبقة: {(getEffectiveCommissionRate(platformSettings, null) * 100).toFixed(2).replace(/\.00$/, '')}% (النسبة العامة للمنصة)
+                            </span>
+                          )}
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1495,6 +2124,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                         >
                           <Award className="w-3.5 h-3.5" />
                           <span>{ag.is_trusted_badge ? 'إلغاء شارة الثقة' : 'منح شارة موثوقة + أولوية'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyActionId === ag.id}
+                          onClick={() => openCommissionEditor(ag)}
+                          className="min-h-[38px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] hover:bg-[var(--karya-bg)] text-[var(--karya-primary)] px-3 py-1.5 text-xs font-bold transition-colors inline-flex items-center gap-1.5"
+                        >
+                          <Percent className="w-3.5 h-3.5 text-[var(--karya-action)]" />
+                          <span>تخصيص العمولة</span>
                         </button>
                         {(ag.restriction_level === 'restricted' || (ag.warning_count ?? 0) > 0) && (
                           <button
@@ -1548,6 +2186,125 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                         )}
                       </div>
                     </div>
+
+                    {commissionEditAgencyId === ag.id && (
+                      <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-action-soft)] p-3.5 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                          <div className="font-bold text-[var(--karya-primary)]">
+                            تخصيص نسبة العمولة للوكالة «{ag.name}»
+                          </div>
+                          <div className="text-[var(--karya-text-muted)] font-mono-tabular">
+                            النسبة العامة للمنصة: {(getEffectiveCommissionRate(platformSettings, null) * 100).toFixed(2).replace(/\.00$/, '')}% · الحالية للوكالة:{' '}
+                            {typeof ag.commission_override === 'number' && ag.commission_override > 0
+                              ? `${(ag.commission_override * 100).toFixed(2).replace(/\.00$/, '')}% (مخصصة)`
+                              : 'النسبة العامة'}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
+                          <div className="flex-1 max-w-xs">
+                            <label
+                              htmlFor={`agency-commission-input-${ag.id}`}
+                              className="block text-[11px] font-bold text-[var(--karya-primary)] mb-1"
+                            >
+                              نسبة العمولة المخصصة (%) — من 0.5% إلى 50%
+                            </label>
+                            <input
+                              id={`agency-commission-input-${ag.id}`}
+                              type="number"
+                              step="0.5"
+                              min="0.5"
+                              max="50"
+                              dir="ltr"
+                              value={commissionRatePctInput}
+                              onChange={(e) => {
+                                setCommissionRatePctInput(e.target.value);
+                                setCommissionConfirmSave(false);
+                                setCommissionError(null);
+                              }}
+                              className="w-full min-h-[40px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] px-3 py-2 text-sm font-mono-tabular text-[var(--karya-text)] focus:border-[var(--karya-action)] focus:outline-none"
+                            />
+                          </div>
+
+                          {!commissionConfirmSave ? (
+                            <button
+                              type="button"
+                              disabled={busyActionId === ag.id}
+                              onClick={() => {
+                                const check = parseValidatedCommissionDecimal(commissionRatePctInput);
+                                if (!check.valid) {
+                                  setCommissionError(check.error || 'نسبة العمولة غير صالحة.');
+                                  return;
+                                }
+                                setCommissionError(null);
+                                setCommissionConfirmReset(false);
+                                setCommissionConfirmSave(true);
+                              }}
+                              className="min-h-[40px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-60 text-white px-4 py-2 text-xs font-bold"
+                            >
+                              حفظ العمولة المخصصة
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busyActionId === ag.id}
+                              onClick={() => handleSaveAgencyCommission(ag)}
+                              className="min-h-[40px] rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5"
+                            >
+                              {busyActionId === ag.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                              <span>تأكيد تطبيق {commissionRatePctInput}% للوكالة</span>
+                            </button>
+                          )}
+
+                          {typeof ag.commission_override === 'number' && ag.commission_override > 0 && (
+                            !commissionConfirmReset ? (
+                              <button
+                                type="button"
+                                disabled={busyActionId === ag.id}
+                                onClick={() => {
+                                  setCommissionConfirmSave(false);
+                                  setCommissionError(null);
+                                  setCommissionConfirmReset(true);
+                                }}
+                                className="min-h-[40px] rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 px-3 py-2 text-xs font-bold"
+                              >
+                                إلغاء التخصيص والعودة للنسبة العامة
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busyActionId === ag.id}
+                                onClick={() => handleResetAgencyCommission(ag)}
+                                className="min-h-[40px] rounded-lg bg-amber-700 hover:bg-amber-800 text-white px-3 py-2 text-xs font-bold inline-flex items-center gap-1.5"
+                              >
+                                {busyActionId === ag.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                                <span>تأكيد استعادة النسبة العامة</span>
+                              </button>
+                            )
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={busyActionId === ag.id}
+                            onClick={() => {
+                              setCommissionEditAgencyId(null);
+                              setCommissionConfirmSave(false);
+                              setCommissionConfirmReset(false);
+                              setCommissionError(null);
+                            }}
+                            className="min-h-[40px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] px-3 py-2 text-xs font-semibold text-[var(--karya-text-muted)]"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+
+                        {commissionError && (
+                          <div role="alert" className="text-xs text-red-700 font-semibold">
+                            {commissionError}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {resetAgencyId === ag.id && (
                       <form
@@ -2053,7 +2810,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
               </a>
             </div>
 
-            <div className="px-5 py-3.5 border-t border-[var(--karya-border)] bg-[var(--karya-surface)] flex items-center justify-between gap-3">
+            <div className="px-5 py-3.5 border-t border-[var(--karya-border)] bg-[var(--karya-surface)] flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={() => setReceiptPreview(null)}
@@ -2062,20 +2819,592 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                 إغلاق
               </button>
               {receiptPreview.status === 'payment_uploaded' && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const idToVerify = receiptPreview.bookingId;
-                    setReceiptPreview(null);
-                    await handleVerifyPayment(idToVerify);
-                  }}
-                  className="min-h-[40px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] text-white px-5 py-2 text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 transition-colors"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>تأكيد استلام الوصل الآن</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={Boolean(busyActionId)}
+                    onClick={() => {
+                      const target = bookings.find((b) => b.id === receiptPreview.bookingId);
+                      setReceiptPreview(null);
+                      if (target) openRejectPaymentModal(target);
+                    }}
+                    className="min-h-[40px] rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <XCircle className="w-4 h-4" />
+                    <span>رفض الوصل</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyActionId)}
+                    onClick={() => {
+                      const target = bookings.find((b) => b.id === receiptPreview.bookingId);
+                      setReceiptPreview(null);
+                      if (target) {
+                        setVerifyConfirmBooking(target);
+                      } else {
+                        handleVerifyPayment(receiptPreview.bookingId, receiptPreview.bookingCode);
+                      }
+                    }}
+                    className="min-h-[40px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-60 text-white px-5 py-2 text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>تأكيد استلام الوصل الآن</span>
+                  </button>
+                </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {verifyConfirmBooking && (
+        <div
+          className="fixed inset-0 z-50 bg-[#173B57]/60 backdrop-blur-xs flex items-center justify-center p-4"
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="verify-payment-modal-title"
+          onClick={() => !busyActionId && setVerifyConfirmBooking(null)}
+        >
+          <div
+            ref={verifyModalRef}
+            className="bg-[var(--karya-surface)] w-full max-w-md rounded-2xl border border-[var(--karya-border)] shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="verify-payment-modal-title" className="text-base font-extrabold text-[var(--karya-primary)]">
+                تأكيد استلام الدفعة
+              </h3>
+              <button
+                ref={verifyCloseRef}
+                type="button"
+                disabled={Boolean(busyActionId)}
+                onClick={() => setVerifyConfirmBooking(null)}
+                aria-label="إغلاق"
+                className="p-1 rounded-lg text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3.5 text-xs space-y-1.5">
+              <div>
+                رمز الحجز: <strong className="font-mono-tabular text-[var(--karya-primary)]">{verifyConfirmBooking.booking_code}</strong>
+              </div>
+              <div>
+                العميل: <strong>{verifyConfirmBooking.customer_name}</strong>
+              </div>
+              <div>
+                مبلغ العربون المستحق:{' '}
+                <strong className="font-mono-tabular text-[var(--karya-action)]">
+                  {formatDH(Number(verifyConfirmBooking.commission_amount))}
+                </strong>
+              </div>
+              {verifyConfirmBooking.transfer_reference && (
+                <div>
+                  مرجع التحويل:{' '}
+                  <strong dir="ltr" className="font-mono">
+                    {verifyConfirmBooking.transfer_reference}
+                  </strong>
+                </div>
+              )}
+            </div>
+
+            <p className="text-xs text-[var(--karya-text-muted)] leading-relaxed">
+              سيتم نقل الحجز إلى حالة «تم تأكيد الدفع» وكشف بيانات التواصل للوكالة الشريكة لمتابعة التسليم.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--karya-border)]">
+              <button
+                type="button"
+                disabled={Boolean(busyActionId)}
+                onClick={() => setVerifyConfirmBooking(null)}
+                className="min-h-[38px] rounded-xl border border-[var(--karya-border)] px-4 py-2 text-xs font-bold text-[var(--karya-text-muted)]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busyActionId)}
+                onClick={() => handleVerifyPayment(verifyConfirmBooking.id, verifyConfirmBooking.booking_code)}
+                className="min-h-[38px] rounded-xl bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-60 text-white px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                {busyActionId === verifyConfirmBooking.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>اعتماد وتأكيد الاستلام</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {rejectModalBooking && (
+        <div
+          className="fixed inset-0 z-50 bg-[#173B57]/60 backdrop-blur-xs flex items-center justify-center p-4"
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reject-payment-modal-title"
+          onClick={() => !busyActionId && setRejectModalBooking(null)}
+        >
+          <div
+            ref={rejectModalRef}
+            className="bg-[var(--karya-surface)] w-full max-w-lg rounded-2xl border border-[var(--karya-border)] shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="reject-payment-modal-title" className="text-base font-extrabold text-red-700">
+                رفض وصل التحويل — <span className="font-mono-tabular">{rejectModalBooking.booking_code}</span>
+              </h3>
+              <button
+                ref={rejectCloseRef}
+                type="button"
+                disabled={Boolean(busyActionId)}
+                onClick={() => setRejectModalBooking(null)}
+                aria-label="إغلاق"
+                className="p-1 rounded-lg text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRejectPayment} className="space-y-4">
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                سيُعاد الحجز إلى حالة <strong>بانتظار الدفع (pending_payment)</strong> مع تمديد مهلة الرفع 24 ساعة إضافية وإظهار سبب الرفض للعميل.
+              </div>
+
+              <div>
+                <label htmlFor="reject-payment-reason" className="block text-xs font-bold text-[var(--karya-primary)] mb-1.5">
+                  سبب رفض الوصل *
+                </label>
+                <textarea
+                  id="reject-payment-reason"
+                  required
+                  rows={3}
+                  placeholder="مثال: صورة الوصل غير واضحة أو المبلغ المحول ناقص عن قيمة العربون."
+                  value={rejectReason}
+                  onChange={(e) => {
+                    setRejectReason(e.target.value);
+                    setRejectError(null);
+                  }}
+                  className="w-full rounded-lg border border-[var(--karya-border)] px-3 py-2 text-xs sm:text-sm text-[var(--karya-text)] focus:border-[var(--karya-action)] focus:outline-none"
+                />
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {[
+                    'صورة الوصل غير واضحة أو مقطوعة',
+                    'المبلغ المحول لا يطابق مبلغ العربون',
+                    'مرجع التحويل غير صحيح أو غير ظاهر',
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        setRejectReason(preset);
+                        setRejectError(null);
+                      }}
+                      className="rounded-lg border border-[var(--karya-border)] bg-[var(--karya-bg)] hover:bg-[var(--karya-surface-muted)] px-2.5 py-1 text-[11px] font-semibold text-[var(--karya-primary)]"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {rejectError && (
+                <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-semibold">
+                  {rejectError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--karya-border)]">
+                <button
+                  type="button"
+                  disabled={Boolean(busyActionId)}
+                  onClick={() => setRejectModalBooking(null)}
+                  className="min-h-[38px] rounded-xl border border-[var(--karya-border)] px-4 py-2 text-xs font-bold text-[var(--karya-text-muted)]"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={Boolean(busyActionId)}
+                  className="min-h-[38px] rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  {busyActionId === rejectModalBooking.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>تأكيد رفض الوصل</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {disputeModalBooking && (
+        <div
+          className="fixed inset-0 z-50 bg-[#173B57]/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="resolve-dispute-modal-title"
+          onClick={() => !busyActionId && setDisputeModalBooking(null)}
+        >
+          <div
+            ref={disputeModalRef}
+            className="bg-[var(--karya-surface)] w-full sm:max-w-xl rounded-t-2xl sm:rounded-2xl border border-[var(--karya-border)] shadow-2xl max-h-[92vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--karya-border)]">
+              <div>
+                <h3 id="resolve-dispute-modal-title" className="text-base font-extrabold text-[var(--karya-primary)]">
+                  حسم النزاع المالي — <span className="font-mono-tabular">{disputeModalBooking.booking_code}</span>
+                </h3>
+                <p className="text-xs text-[var(--karya-text-muted)] mt-0.5">
+                  يدعم القرارات المعتمدة في النظام المالي فقط مع تطبيق معادلة التسوية المحاسبية.
+                </p>
+              </div>
+              <button
+                ref={disputeCloseRef}
+                type="button"
+                disabled={Boolean(busyActionId)}
+                onClick={() => setDisputeModalBooking(null)}
+                aria-label="إغلاق"
+                className="p-1.5 rounded-lg text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleResolveDispute} className="overflow-y-auto p-5 space-y-4">
+              <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3.5 text-xs grid grid-cols-2 gap-2">
+                <div>
+                  العميل: <strong>{disputeModalBooking.customer_name}</strong>
+                </div>
+                <div>
+                  الوكالة: <strong>{disputeModalBooking.agency_name || '—'}</strong>
+                </div>
+                <div>
+                  إجمالي الكراء:{' '}
+                  <strong className="font-mono-tabular">{formatDH(Number(disputeModalBooking.total_amount))}</strong>
+                </div>
+                <div>
+                  عربون المنصة محل النزاع:{' '}
+                  <strong className="font-mono-tabular text-[var(--karya-action)]">
+                    {formatDH(Number(disputeModalBooking.commission_amount))}
+                  </strong>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-[var(--karya-primary)]">نوع قرار حسم النزاع *</div>
+                {(
+                  [
+                    {
+                      value: 'resolved_agency' as const,
+                      title: 'حسم لصالح الوكالة (resolved_agency)',
+                      desc: `الاحتفاظ بكامل العربون (${formatDH(Number(disputeModalBooking.commission_amount))}) وإنهاء الحجز كمكتمل.`,
+                    },
+                    {
+                      value: 'resolved_customer' as const,
+                      title: 'حسم لصالح العميل (resolved_customer)',
+                      desc: `استرداد كامل العربون للعميل (${formatDH(Number(disputeModalBooking.commission_amount))}) وإنشاء أمر استرجاع معلق.`,
+                    },
+                    {
+                      value: 'resolved_split' as const,
+                      title: 'تقسيم العربون بين الطرفين (resolved_split)',
+                      desc: 'تحديد جزء مسترجع للعميل (بالمبلغ أو النسبة المئوية) مع الاحتفاظ بالمتبقي.',
+                    },
+                  ]
+                ).map((opt) => (
+                  <label
+                    key={opt.value}
+                    className={`block rounded-xl border p-3 cursor-pointer transition-colors ${
+                      disputeResolution === opt.value
+                        ? 'border-[var(--karya-action)] bg-[var(--karya-action-soft)]'
+                        : 'border-[var(--karya-border)] bg-[var(--karya-surface)]'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <input
+                        type="radio"
+                        name="dispute-resolution-type"
+                        value={opt.value}
+                        checked={disputeResolution === opt.value}
+                        onChange={() => {
+                          setDisputeResolution(opt.value);
+                          setDisputeError(null);
+                        }}
+                        className="mt-0.5 accent-[var(--karya-action)]"
+                      />
+                      <div className="space-y-0.5">
+                        <div className="text-xs font-bold text-[var(--karya-primary)]">{opt.title}</div>
+                        <div className="text-[11px] text-[var(--karya-text-muted)]">{opt.desc}</div>
+                      </div>
+                    </div>
+                  </label>
+                ))}
+              </div>
+
+              {disputeResolution === 'resolved_split' && (() => {
+                const commTotal = Number(disputeModalBooking.commission_amount || 0);
+                const previewRefund =
+                  disputeSplitMode === 'percent'
+                    ? Math.round(((commTotal * Number(disputePercentInput || 0)) / 100) * 100) / 100
+                    : Math.round(Number(disputeRefundInput || 0) * 100) / 100;
+                const previewRetained = Math.max(0, Math.round((commTotal - previewRefund) * 100) / 100);
+                return (
+                  <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3.5 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDisputeSplitMode('amount')}
+                        className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                          disputeSplitMode === 'amount'
+                            ? 'bg-[var(--karya-primary)] text-white'
+                            : 'bg-[var(--karya-surface)] border border-[var(--karya-border)] text-[var(--karya-text-muted)]'
+                        }`}
+                      >
+                        تحديد بالمبلغ (درهم)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDisputeSplitMode('percent')}
+                        className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                          disputeSplitMode === 'percent'
+                            ? 'bg-[var(--karya-primary)] text-white'
+                            : 'bg-[var(--karya-surface)] border border-[var(--karya-border)] text-[var(--karya-text-muted)]'
+                        }`}
+                      >
+                        تحديد بالنسبة المئوية (%)
+                      </button>
+                    </div>
+
+                    {disputeSplitMode === 'amount' ? (
+                      <div>
+                        <label htmlFor="dispute-refund-amount" className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                          مبلغ الاسترداد للعميل (درهم) — يجب أن يكون أقل من {formatDH(commTotal)}
+                        </label>
+                        <input
+                          id="dispute-refund-amount"
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          max={Math.max(0.01, commTotal - 0.01)}
+                          dir="ltr"
+                          value={disputeRefundInput}
+                          onChange={(e) => {
+                            setDisputeRefundInput(e.target.value);
+                            setDisputeError(null);
+                          }}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] px-3 py-2 text-sm font-mono-tabular"
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <label htmlFor="dispute-refund-percent" className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                          نسبة الاسترداد للعميل من العربون (%) — من 1% إلى 99%
+                        </label>
+                        <input
+                          id="dispute-refund-percent"
+                          type="number"
+                          step="1"
+                          min="1"
+                          max="99"
+                          dir="ltr"
+                          value={disputePercentInput}
+                          onChange={(e) => {
+                            setDisputePercentInput(e.target.value);
+                            setDisputeError(null);
+                          }}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] px-3 py-2 text-sm font-mono-tabular"
+                        />
+                      </div>
+                    )}
+
+                    <div className="text-xs text-[var(--karya-text-muted)] flex flex-wrap items-center gap-3 font-mono-tabular">
+                      <span>
+                        حصة الاسترداد للعميل: <strong className="text-[var(--karya-action)]">{formatDH(Number.isFinite(previewRefund) ? previewRefund : 0)}</strong>
+                      </span>
+                      <span>·</span>
+                      <span>
+                        المتبقي للمنصة: <strong className="text-[var(--karya-primary)]">{formatDH(Number.isFinite(previewRetained) ? previewRetained : 0)}</strong>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div>
+                <label htmlFor="dispute-resolution-notes" className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                  ملاحظات وقرار الإدارة (إلزامي للتوثيق) *
+                </label>
+                <textarea
+                  id="dispute-resolution-notes"
+                  required
+                  rows={3}
+                  placeholder="اذكر ملخص التحقق والمبرر المالي للقرار..."
+                  value={disputeReason}
+                  onChange={(e) => {
+                    setDisputeReason(e.target.value);
+                    setDisputeError(null);
+                  }}
+                  className="w-full rounded-lg border border-[var(--karya-border)] px-3 py-2 text-xs sm:text-sm text-[var(--karya-text)] focus:border-[var(--karya-action)] focus:outline-none"
+                />
+              </div>
+
+              <label className="flex items-start gap-2 rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3 text-xs font-semibold text-[var(--karya-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={disputeConfirmed}
+                  onChange={(e) => {
+                    setDisputeConfirmed(e.target.checked);
+                    setDisputeError(null);
+                  }}
+                  className="mt-0.5 w-4 h-4 accent-[var(--karya-action)]"
+                />
+                <span>أؤكد اعتماد قرار حسم النزاع وتطبيق الأثر المالي المترتب عليه نهائياً.</span>
+              </label>
+
+              {disputeError && (
+                <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-semibold">
+                  {disputeError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--karya-border)]">
+                <button
+                  type="button"
+                  disabled={Boolean(busyActionId)}
+                  onClick={() => setDisputeModalBooking(null)}
+                  className="min-h-[40px] rounded-xl border border-[var(--karya-border)] px-4 py-2 text-xs font-bold text-[var(--karya-text-muted)]"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={Boolean(busyActionId)}
+                  className="min-h-[40px] rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white px-5 py-2 text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  {busyActionId === disputeModalBooking.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>اعتماد حسم النزاع</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {payoutModalTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-[#173B57]/60 backdrop-blur-xs flex items-center justify-center p-4"
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mark-payout-modal-title"
+          onClick={() => !busyActionId && setPayoutModalTarget(null)}
+        >
+          <div
+            ref={payoutModalRef}
+            className="bg-[var(--karya-surface)] w-full max-w-lg rounded-2xl border border-[var(--karya-border)] shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="mark-payout-modal-title" className="text-base font-extrabold text-[var(--karya-primary)]">
+                توثيق إرسال تحويل استرجاع يدوياً
+              </h3>
+              <button
+                ref={payoutCloseRef}
+                type="button"
+                disabled={Boolean(busyActionId)}
+                onClick={() => setPayoutModalTarget(null)}
+                aria-label="إغلاق"
+                className="p-1 rounded-lg text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleMarkPayoutSent} className="space-y-4">
+              <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3.5 text-xs space-y-1.5">
+                <div>
+                  المستفيد: <strong>{payoutModalTarget.recipient_name}</strong>
+                </div>
+                <div>
+                  البنك / القناة: <strong>{payoutModalTarget.recipient_bank}</strong>
+                </div>
+                <div>
+                  رقم الحساب:{' '}
+                  <strong dir="ltr" className="font-mono">
+                    {payoutModalTarget.recipient_rib}
+                  </strong>
+                </div>
+                <div>
+                  المبلغ الواجب تحويله:{' '}
+                  <strong className="font-mono-tabular text-[var(--karya-action)]">
+                    {formatDH(Number(payoutModalTarget.amount))}
+                  </strong>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                هذا الإجراء يسجّل رقم المرجع البنكي لتحويل يدوي نفذته بالفعل خارج المنصة، ولا يقوم بأي تحويل مالي آلي.
+              </div>
+
+              <div>
+                <label htmlFor="payout-bank-ref-input" className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
+                  مرجع التحويل البنكي الفعلي (External Reference) *
+                </label>
+                <input
+                  id="payout-bank-ref-input"
+                  type="text"
+                  required
+                  dir="ltr"
+                  placeholder="مثال: VIR-CIH-20261202-9914"
+                  value={payoutTransferRef}
+                  onChange={(e) => {
+                    setPayoutTransferRef(e.target.value);
+                    setPayoutActionError(null);
+                  }}
+                  className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] px-3 py-2 text-sm font-mono text-[var(--karya-text)] focus:border-[var(--karya-action)] focus:outline-none"
+                />
+              </div>
+
+              <label className="flex items-start gap-2 rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3 text-xs font-semibold text-[var(--karya-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={payoutManualAck}
+                  onChange={(e) => {
+                    setPayoutManualAck(e.target.checked);
+                    setPayoutActionError(null);
+                  }}
+                  className="mt-0.5 w-4 h-4 accent-[var(--karya-action)]"
+                />
+                <span>أؤكد أنني نفذت التحويل يدوياً عبر البنك/وكالة التحويل وأن المرجع المدخل يطابق وصل التحويل الفعلي.</span>
+              </label>
+
+              {payoutActionError && (
+                <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-semibold">
+                  {payoutActionError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--karya-border)]">
+                <button
+                  type="button"
+                  disabled={Boolean(busyActionId)}
+                  onClick={() => setPayoutModalTarget(null)}
+                  className="min-h-[40px] rounded-xl border border-[var(--karya-border)] px-4 py-2 text-xs font-bold text-[var(--karya-text-muted)]"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={Boolean(busyActionId)}
+                  className="min-h-[40px] rounded-xl bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-60 text-white px-5 py-2 text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  {busyActionId === payoutModalTarget.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>تأكيد تسجيل التحويل اليدوي</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

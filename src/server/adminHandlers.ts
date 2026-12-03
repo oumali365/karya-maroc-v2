@@ -23,6 +23,12 @@ import {
 } from './security.ts';
 import { getServerSupabaseConfig, getSupabaseServiceClient } from './supabaseAdmin.ts';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_RE.test(value.trim());
+}
+
 interface AdminAuthContext {
   authenticated: boolean;
   mode: 'pin' | 'supabase' | null;
@@ -203,11 +209,21 @@ export async function handleAdminDashboard(req: ApiRequest, res: ApiResponse) {
   }
 
   const configuredPin = (process.env.ADMIN_PIN || '').trim();
-  const [{ data, error }, metricsRes] = await Promise.all([
+  const banksPromise =
+    typeof supabase.from === 'function'
+      ? supabase
+          .from('platform_banks')
+          .select('*')
+          .order('sort_order', { ascending: true })
+          .order('created_at', { ascending: true })
+      : Promise.resolve({ data: [], error: null });
+
+  const [{ data, error }, metricsRes, banksRes] = await Promise.all([
     supabase.rpc('admin_get_dashboard_data', {
       p_admin_pin: configuredPin || null,
     }),
     supabase.rpc('get_operational_metrics'),
+    banksPromise,
   ]);
 
   if (error) {
@@ -217,6 +233,7 @@ export async function handleAdminDashboard(req: ApiRequest, res: ApiResponse) {
   const payload = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
   return res.json({
     ...payload,
+    platform_banks: !banksRes.error && Array.isArray(banksRes.data) ? banksRes.data : [],
     operational_metrics: !metricsRes.error ? metricsRes.data : null,
     correlationId,
   });
@@ -253,19 +270,32 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
   try {
     switch (action) {
       case 'verify_payment': {
+        if (!isUuid(p.bookingId)) {
+          return res.status(400).json({ error: 'معرف الحجز غير صالح.', correlationId });
+        }
         const { data, error } = await supabase.rpc('admin_verify_payment', {
-          p_booking_id: p.bookingId,
+          p_booking_id: p.bookingId.trim(),
           p_admin_pin: adminPin,
-          p_idempotency_key: p.idempotencyKey || null,
+          p_idempotency_key:
+            typeof p.idempotencyKey === 'string' && p.idempotencyKey.trim()
+              ? p.idempotencyKey.trim()
+              : null,
         });
         if (error) return res.status(400).json({ error: error.message, correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
       case 'reject_payment': {
+        if (!isUuid(p.bookingId)) {
+          return res.status(400).json({ error: 'معرف الحجز غير صالح.', correlationId });
+        }
+        const reason = typeof p.reason === 'string' ? p.reason.trim() : '';
+        if (!reason) {
+          return res.status(400).json({ error: 'سبب رفض وصل الدفع إلزامي.', correlationId });
+        }
         const { data, error } = await supabase.rpc('admin_reject_payment', {
-          p_booking_id: p.bookingId,
-          p_reason: p.reason,
+          p_booking_id: p.bookingId.trim(),
+          p_reason: reason,
           p_admin_pin: adminPin,
         });
         if (error) return res.status(400).json({ error: error.message, correlationId });
@@ -273,11 +303,30 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
       }
 
       case 'resolve_dispute': {
+        if (!isUuid(p.bookingId)) {
+          return res.status(400).json({ error: 'معرف الحجز غير صالح.', correlationId });
+        }
+        const resolution = typeof p.resolution === 'string' ? p.resolution.trim().toLowerCase() : '';
+        if (!['resolved_agency', 'resolved_customer', 'resolved_split'].includes(resolution)) {
+          return res.status(400).json({ error: 'نوع حسم النزاع غير صالح.', correlationId });
+        }
+        const rawRefund = p.refundAmount ?? 0;
+        const refundAmount = typeof rawRefund === 'number' ? rawRefund : Number(rawRefund);
+        if (!Number.isFinite(refundAmount) || refundAmount < 0) {
+          return res.status(400).json({ error: 'مبلغ الاسترداد غير صالح.', correlationId });
+        }
+        if (resolution === 'resolved_split' && refundAmount <= 0) {
+          return res.status(400).json({
+            error: 'يجب تحديد مبلغ استرداد أكبر من 0 عند تقسيم العربون.',
+            correlationId,
+          });
+        }
         const { data, error } = await supabase.rpc('admin_resolve_dispute', {
-          p_booking_id: p.bookingId,
-          p_resolution: p.resolution,
-          p_refund_amount: Number(p.refundAmount ?? 0),
-          p_reason: p.reason ?? null,
+          p_booking_id: p.bookingId.trim(),
+          p_resolution: resolution,
+          p_refund_amount:
+            resolution === 'resolved_agency' ? 0 : Math.round(refundAmount * 100) / 100,
+          p_reason: typeof p.reason === 'string' && p.reason.trim() ? p.reason.trim() : null,
           p_admin_pin: adminPin,
         });
         if (error) return res.status(400).json({ error: error.message, correlationId });
@@ -285,8 +334,11 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
       }
 
       case 'allow_refund': {
+        if (!isUuid(p.bookingId)) {
+          return res.status(400).json({ error: 'معرف الحجز غير صالح.', correlationId });
+        }
         const { data, error } = await supabase.rpc('admin_allow_refund', {
-          p_booking_id: p.bookingId,
+          p_booking_id: p.bookingId.trim(),
           p_admin_pin: adminPin,
         });
         if (error) return res.status(400).json({ error: error.message, correlationId });
@@ -294,27 +346,69 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
       }
 
       case 'mark_payout_sent': {
+        if (!isUuid(p.payoutId)) {
+          return res.status(400).json({ error: 'معرف عملية الاسترجاع غير صالح.', correlationId });
+        }
+        const bankTransferReference =
+          typeof p.bankTransferReference === 'string' ? p.bankTransferReference.trim() : '';
+        if (!bankTransferReference) {
+          return res.status(400).json({
+            error: 'مرجع التحويل البنكي الخارجي إلزامي لتوثيق الإرسال اليدوي.',
+            correlationId,
+          });
+        }
         const { data, error } = await supabase.rpc('admin_mark_payout_sent', {
-          p_payout_id: p.payoutId,
+          p_payout_id: p.payoutId.trim(),
           p_admin_pin: adminPin,
-          p_idempotency_key: p.idempotencyKey || null,
-          p_bank_transfer_reference: p.bankTransferReference || null,
+          p_idempotency_key:
+            typeof p.idempotencyKey === 'string' && p.idempotencyKey.trim()
+              ? p.idempotencyKey.trim()
+              : null,
+          p_bank_transfer_reference: bankTransferReference,
         });
         if (error) return res.status(400).json({ error: error.message, correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
       case 'upsert_platform_bank': {
+        if (p.id !== undefined && p.id !== null && p.id !== '' && !isUuid(p.id)) {
+          return res.status(400).json({ error: 'معرف البنك غير صالح.', correlationId });
+        }
+        const code = typeof p.code === 'string' ? p.code.trim().toUpperCase() : '';
+        const shortName = typeof p.shortName === 'string' ? p.shortName.trim() : '';
+        const displayNameAr = typeof p.displayNameAr === 'string' ? p.displayNameAr.trim() : '';
+        const accountHolderName =
+          typeof p.accountHolderName === 'string' ? p.accountHolderName.trim() : '';
+        const rib = typeof p.rib === 'string' ? p.rib.trim() : '';
+        if (!code || !shortName || !displayNameAr || !accountHolderName || !rib) {
+          return res.status(400).json({
+            error: 'جميع حقول البنك أو قناة الأداء الأساسية إلزامية.',
+            correlationId,
+          });
+        }
+        const sortOrder =
+          p.sortOrder === undefined || p.sortOrder === null || p.sortOrder === ''
+            ? 0
+            : Number(p.sortOrder);
+        if (!Number.isInteger(sortOrder) || sortOrder < 0) {
+          return res.status(400).json({
+            error: 'ترتيب العرض يجب أن يكون عدداً صحيحاً غير سالب.',
+            correlationId,
+          });
+        }
         const { data, error } = await supabase.rpc('admin_upsert_platform_bank', {
-          p_id: p.id ?? null,
-          p_code: p.code,
-          p_short_name: p.shortName,
-          p_display_name_ar: p.displayNameAr,
-          p_account_holder_name: p.accountHolderName,
-          p_rib: p.rib,
-          p_logo_url: p.logoUrl ?? null,
-          p_channel_type: p.channelType || 'bank',
-          p_sort_order: Number(p.sortOrder ?? 0),
+          p_id: p.id ? String(p.id).trim() : null,
+          p_code: code,
+          p_short_name: shortName,
+          p_display_name_ar: displayNameAr,
+          p_account_holder_name: accountHolderName,
+          p_rib: rib,
+          p_logo_url: typeof p.logoUrl === 'string' && p.logoUrl.trim() ? p.logoUrl.trim() : null,
+          p_channel_type:
+            typeof p.channelType === 'string' && p.channelType.trim()
+              ? p.channelType.trim()
+              : 'bank',
+          p_sort_order: sortOrder,
           p_is_active: p.isActive ?? true,
           p_admin_pin: adminPin,
         });
@@ -323,9 +417,15 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
       }
 
       case 'toggle_platform_bank': {
+        if (!isUuid(p.bankId)) {
+          return res.status(400).json({ error: 'معرف البنك غير صالح.', correlationId });
+        }
+        if (typeof p.isActive !== 'boolean') {
+          return res.status(400).json({ error: 'حالة تفعيل البنك غير صالحة.', correlationId });
+        }
         const { data, error } = await supabase.rpc('admin_toggle_platform_bank', {
-          p_bank_id: p.bankId,
-          p_is_active: Boolean(p.isActive),
+          p_bank_id: p.bankId.trim(),
+          p_is_active: p.isActive,
           p_admin_pin: adminPin,
         });
         if (error) return res.status(400).json({ error: error.message, correlationId });
@@ -363,12 +463,27 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
       }
 
       case 'manage_agency_perks': {
+        if (!isUuid(p.agencyId)) {
+          return res.status(400).json({ error: 'معرف الوكالة غير صالح.', correlationId });
+        }
+        let commissionOverride: number | null = null;
+        if (p.commission_override !== null && p.commission_override !== undefined) {
+          const parsed = Number(p.commission_override);
+          if (!Number.isFinite(parsed) || parsed < 0 || parsed > 0.5) {
+            return res.status(400).json({
+              error:
+                'نسبة العمولة المخصصة يجب أن تكون بين 0.01 (1%) و 0.50 (50%)، أو 0 لاستعادة النسبة العامة.',
+              correlationId,
+            });
+          }
+          commissionOverride = parsed === 0 ? 0 : Math.round(parsed * 10000) / 10000;
+        }
         const { data, error } = await supabase.rpc('admin_manage_agency_perks', {
-          p_agency_id: p.agencyId,
+          p_agency_id: p.agencyId.trim(),
           p_admin_pin: adminPin,
           p_is_trusted_badge: p.is_trusted_badge ?? null,
           p_boost_priority: p.boost_priority ?? null,
-          p_commission_override: p.commission_override ?? null,
+          p_commission_override: commissionOverride,
           p_restriction_level: p.restriction_level ?? null,
           p_reset_warnings: Boolean(p.reset_warnings),
         });

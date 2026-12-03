@@ -115,7 +115,7 @@
     2. `auto_complete_returned_bookings(p_limit: 100)` (`0007`): تغلق حجوزات `returned` التي مر عليها 48 ساعة دون شكوى مفتوحة وتسويها مالياً.
   - **فجوتان فعليتان موثقتان (`PARTIAL`):**
     1. في `src/components/AgencyPortal.tsx:2556-2565` يرسل زر إرجاع السيارة طلب `confirm_car_return` دون تمرير `completeImmediately: false`، بينما يعتمد `src/server/agencyHandlers.ts:508` القيمة الافتراضية `true`؛ ما يؤدي إلى إغلاق الحجز مباشرة إلى `completed` وتجاوز حالة `returned` ونافذة الفحص الـ 48 ساعة عملياً.
-    2. في `src/server/cronHandlers.ts:29-34` تُبتلع أخطاء `auto_complete_returned_bookings` ويعود الحقل `autoCompletedCount: 0` دون إرجاع تحذير أو فشل جزئي لنظام المراقبة.
+    2. تم تحديث `src/server/cronHandlers.ts` لضمان التشغيل المستقل ومعالجة الأخطاء لكل من `expire_stale_pending_bookings` و`auto_complete_returned_bookings` مع تسجيل مهيكل وإرجاع استجابة تفصيلية ورمز HTTP 500 عند أي فشل جزئي أو كلي.
 - **جدولة قاعدة البيانات الاختيارية (`0006`):** تحتوي الهجرة `0006_realtime_and_cron_jobs.sql:139-153` على تسجيل مشروط لوظيفة `karya-expire-pending-bookings` في `pg_cron` كل 10 دقائق **فقط إذا كانت إضافة `pg_cron` مفعلة**؛ ولا يشمل هذا التسجيل دالة `auto_complete_returned_bookings`، كما أن تفعيل `pg_cron` في المشروع المستضاف غير مؤكد (`UNVERIFIED`).
 
 ### 15.4.2 استراتيجية النشر والتراجع (`PLANNED — Blueprint`)

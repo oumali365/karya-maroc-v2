@@ -69,8 +69,10 @@ export interface PlatformBank {
   account_holder_name: string;
   rib: string;
   logo_url?: string | null;
+  channel_type?: string;
   sort_order: number;
   is_active: boolean;
+  created_at?: string;
 }
 
 export interface CatalogCar {
@@ -199,13 +201,23 @@ export interface AgencyBookingRecord {
   daily_price: number;
   deposit_amount?: number;
   min_license_years_required?: number;
+  commission_rate?: number;
   total_amount: number;
   commission_amount: number;
   agency_payout_amount: number;
   delivery_at: string;
   status: BookingStatus;
+  platform_bank_id?: string | null;
   selected_bank_code?: string | null;
   receipt_url?: string | null;
+  transfer_reference?: string | null;
+  sender_account_name?: string | null;
+  transfer_channel_type?: string | null;
+  payment_rejection_reason?: string | null;
+  settled_at?: string | null;
+  retained_commission_amount?: number | null;
+  refunded_amount?: number | null;
+  refund_reason?: string | null;
   created_at: string;
   agency_id?: string | null;
   agency_name?: string;

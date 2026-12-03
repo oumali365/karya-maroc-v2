@@ -62,7 +62,7 @@
 | المسار | Method | الحماية | الوظيفة |
 |:---|:---:|:---|:---|
 | `/api/health` | `GET` | 🌐 **عام** | يعيد حالة الخادم والطابع الزمني — `{ status: 'ok', service: 'karya-morocco-spa' }` |
-| `/api/cron/expire-bookings` | `GET` / `POST` | 🔑 `Authorization: Bearer <CRON_SECRET>` | يستدعي `expire_stale_pending_bookings` لإلغاء مسودات الدفع المنتهية |
+| `/api/cron/expire-bookings` | `GET` / `POST` | 🔑 `Authorization: Bearer <CRON_SECRET>` | يستدعي `expire_stale_pending_bookings` و`auto_complete_returned_bookings` بمعالجة مستقلة للأخطاء، سجلات مهيكلة، واستجابة دقيقة (200 عند النجاح، 500 عند الفشل الجزئي أو الكلي) |
 
 ---
 
