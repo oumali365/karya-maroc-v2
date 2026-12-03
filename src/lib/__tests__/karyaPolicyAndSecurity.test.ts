@@ -613,15 +613,38 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     const m0010 = fs.readFileSync(m0010Path, 'utf8');
     expect(m0010).toContain('BEGIN;');
     expect(m0010).toContain('COMMIT;');
-    expect(m0010).toContain('REVOKE ALL ON TABLE');
+    expect(m0010).toContain('REVOKE ALL (%I) ON TABLE');
     expect(m0010).toContain('FROM PUBLIC, anon, authenticated;');
     expect(m0010).toContain('TO service_role;');
+    expect(m0010).toContain('ALTER DEFAULT PRIVILEGES IN SCHEMA public');
+    expect(m0010).toContain('REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;');
     expect(m0010).toContain('GRANT EXECUTE ON FUNCTION public.is_admin() TO anon, authenticated, service_role;');
     expect(m0010).toContain('GRANT EXECUTE ON FUNCTION public.get_agency_verification_status(uuid) TO authenticated, service_role;');
     expect(m0010).toContain('REVOKE ALL ON FUNCTION public.admin_get_dashboard_data(text) FROM PUBLIC, anon, authenticated;');
     expect(m0010).toContain('REVOKE ALL ON FUNCTION public.log_audit_event(text, text, text, text, text, jsonb, text) FROM PUBLIC, anon, authenticated;');
     expect(m0010).toContain('REVOKE ALL ON FUNCTION public.verify_agency_credentials(uuid, text, text) FROM PUBLIC, anon, authenticated;');
     expect(m0010).toContain('REVOKE ALL ON FUNCTION public.get_operational_metrics() FROM PUBLIC, anon, authenticated;');
+
+    // Verify zero direct Supabase table DML (.insert/.update/.delete/.upsert) anywhere in src/ or api/
+    const walkAllTs = (dir: string): string[] => {
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      const files: string[] = [];
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name === '__tests__' || entry.name === 'node_modules') continue;
+          files.push(...walkAllTs(full));
+        } else if (/\.(ts|tsx)$/.test(entry.name)) {
+          files.push(full);
+        }
+      }
+      return files;
+    };
+    const codeFiles = [...walkAllTs(path.join(rootDir, 'src')), ...walkAllTs(path.join(rootDir, 'api'))];
+    for (const file of codeFiles) {
+      const content = fs.readFileSync(file, 'utf8');
+      expect(content).not.toMatch(/\.from\(\s*['"][a-z_]+['"]\s*\)[\s\S]{0,160}\.(insert|update|delete|upsert)\(/);
+    }
 
     // MyBookingsView must not use wildcard '*' when selecting from bookings
     const myBookings = fs.readFileSync(
@@ -642,6 +665,7 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     expect(sql6).toMatch(/^\s*BEGIN;/m);
     expect(sql6).toMatch(/ROLLBACK;\s*$/m);
     expect(sql6).toContain('ASSERT');
+    expect(sql6).toContain('information_schema.column_privileges');
     expect(sql6).toContain('prorettype <> \'pg_catalog.trigger\'::regtype');
     expect(sql6).toContain('public.is_admin()');
     expect(sql6).toContain('public.get_agency_verification_status(uuid)');
@@ -650,5 +674,7 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     expect(sql6).toContain('SET LOCAL ROLE authenticated');
     expect(sql6).toContain('SET LOCAL ROLE anon');
     expect(sql6).toContain('insufficient_privilege');
+    expect(sql6).toContain("INTO v_booking_id, v_booking_code");
+    expect(sql6).toContain("'receipts/' || v_booking_code || '/receipt.jpg'");
   });
 });

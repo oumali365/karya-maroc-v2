@@ -1,20 +1,47 @@
 -- ============================================================================
 -- Karya Migration 0010: Track A — Zero-Trust Permissions & RLS Grants Lockdown
--- 1. Revokes default/table-level privileges on all 15 public tables from PUBLIC,
---    anon, and authenticated, then grants least-privilege SELECT (full or
---    column-scoped) and full service_role access.
+-- 1. Explicitly revokes all column-level and table-level privileges on all 15
+--    public tables from PUBLIC, anon, and authenticated, then grants
+--    least-privilege SELECT (full or column-scoped) and full service_role access.
 -- 2. Restricts all admin_*, agency_*, agency auth/session, and internal/cron
 --    functions strictly to service_role.
 -- 3. Restricts RLS helper & customer/public RPCs to explicit allowlisted roles
 --    (is_admin + 10 customer RPCs -> anon, authenticated, service_role;
 --     get_agency_verification_status -> authenticated, service_role).
--- 4. Preserves 0001..0009 and all 7 trigger functions completely untouched.
+-- 4. Sets ALTER DEFAULT PRIVILEGES so future functions in public do not grant
+--    EXECUTE to PUBLIC automatically.
+-- 5. Preserves 0001..0009 and all 7 trigger functions completely untouched.
 -- ============================================================================
 BEGIN;
 
 -- ----------------------------------------------------------------------------
 -- 1. TABLE & COLUMN PRIVILEGES LOCKDOWN (ALL 15 PUBLIC TABLES)
 -- ----------------------------------------------------------------------------
+-- Explicitly clear any pre-existing column-level privileges before table-level revokes
+DO $$
+DECLARE
+    v_col RECORD;
+BEGIN
+    FOR v_col IN
+        SELECT table_schema, table_name, column_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name IN (
+              'cities', 'platform_admins', 'platform_banks', 'platform_settings',
+              'agencies', 'agency_sessions', 'car_catalog', 'agency_cars',
+              'bookings', 'booking_status_history', 'idempotency_keys', 'payouts',
+              'agency_reviews', 'booking_complaints', 'audit_logs'
+          )
+    LOOP
+        EXECUTE format(
+            'REVOKE ALL (%I) ON TABLE %I.%I FROM PUBLIC, anon, authenticated',
+            v_col.column_name,
+            v_col.table_schema,
+            v_col.table_name
+        );
+    END LOOP;
+END $$;
+
 REVOKE ALL ON TABLE
     public.cities,
     public.platform_admins,
@@ -77,11 +104,11 @@ GRANT SELECT (
 ) ON public.platform_admins TO authenticated;
 
 -- Column-scoped SELECT on agencies:
--- anon excludes pin_hash, bank_name, bank_account_holder, bank_rib,
--- phone, whatsapp_phone, commercial_register.
+-- anon excludes owner_id, pin_hash, bank_name, bank_account_holder, bank_rib,
+-- phone, whatsapp_phone, commercial_register, commission_override,
+-- strike_count, last_strike_at, warning_count, cancelled_by_agency_count.
 GRANT SELECT (
     id,
-    owner_id,
     name,
     city,
     address,
@@ -91,22 +118,18 @@ GRANT SELECT (
     verification_status,
     rating_avg,
     rating_count,
-    strike_count,
-    last_strike_at,
     trust_score,
     is_trusted_badge,
-    commission_override,
     boost_priority,
-    warning_count,
     restriction_level,
     completed_bookings_count,
-    cancelled_by_agency_count,
     additional_terms,
     created_at,
     updated_at
 ) ON public.agencies TO anon;
 
--- authenticated excludes pin_hash, bank_name, bank_account_holder, bank_rib.
+-- authenticated excludes pin_hash, bank_name, bank_account_holder, bank_rib,
+-- commission_override, strike_count, last_strike_at, warning_count, cancelled_by_agency_count.
 GRANT SELECT (
     id,
     owner_id,
@@ -122,23 +145,19 @@ GRANT SELECT (
     verification_status,
     rating_avg,
     rating_count,
-    strike_count,
-    last_strike_at,
     trust_score,
     is_trusted_badge,
-    commission_override,
     boost_priority,
-    warning_count,
     restriction_level,
     completed_bookings_count,
-    cancelled_by_agency_count,
     additional_terms,
     created_at,
     updated_at
 ) ON public.agencies TO authenticated;
 
 -- Column-scoped SELECT on bookings (authenticated only; excludes
--- customer_refund_rib and customer_access_token_hash; zero anon direct table access).
+-- customer_refund_rib, customer_access_token_hash, and private receipt_url;
+-- zero anon direct table access).
 GRANT SELECT (
     id,
     booking_code,
@@ -167,7 +186,6 @@ GRANT SELECT (
     agency_payout_amount,
     platform_bank_id,
     selected_bank_code,
-    receipt_url,
     receipt_uploaded_at,
     status,
     agency_ack_status,
@@ -413,5 +431,11 @@ GRANT EXECUTE ON FUNCTION public.auto_complete_returned_bookings(integer) TO ser
 
 REVOKE ALL ON FUNCTION public.get_operational_metrics() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_operational_metrics() TO service_role;
+
+-- ----------------------------------------------------------------------------
+-- 7. DEFAULT PRIVILEGES HARDENING (PREVENT IMPLICIT PUBLIC EXECUTE ON NEW FUNCTIONS)
+-- ----------------------------------------------------------------------------
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+    REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 
 COMMIT;

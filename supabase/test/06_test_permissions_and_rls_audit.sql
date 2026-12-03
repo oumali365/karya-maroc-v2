@@ -205,15 +205,27 @@ BEGIN
             format('T3.2 Failed: anon must NOT have SELECT on %s', v_t);
     END LOOP;
 
-    -- Sensitive columns denied even after table-level grants
+    -- Sensitive columns denied even after table-level & column-level grants
     ASSERT NOT has_column_privilege('authenticated', 'public.bookings', 'customer_refund_rib', 'select'),
         'T3.3.a Failed: authenticated must NOT select bookings.customer_refund_rib';
     ASSERT NOT has_column_privilege('authenticated', 'public.bookings', 'customer_access_token_hash', 'select'),
         'T3.3.b Failed: authenticated must NOT select bookings.customer_access_token_hash';
+    ASSERT NOT has_column_privilege('authenticated', 'public.bookings', 'receipt_url', 'select'),
+        'T3.3.c Failed: authenticated must NOT select private bookings.receipt_url';
     ASSERT NOT has_column_privilege('authenticated', 'public.payouts', 'recipient_rib', 'select'),
-        'T3.3.c Failed: authenticated must NOT select payouts.recipient_rib';
+        'T3.3.d Failed: authenticated must NOT select payouts.recipient_rib';
     ASSERT NOT has_column_privilege('authenticated', 'public.platform_admins', 'pin_hash', 'select'),
-        'T3.3.d Failed: authenticated must NOT select platform_admins.pin_hash';
+        'T3.3.e Failed: authenticated must NOT select platform_admins.pin_hash';
+    ASSERT NOT has_column_privilege('anon', 'public.agencies', 'commission_override', 'select'),
+        'T3.3.f Failed: anon must NOT select agencies.commission_override';
+    ASSERT NOT has_column_privilege('authenticated', 'public.agencies', 'commission_override', 'select'),
+        'T3.3.g Failed: authenticated must NOT select agencies.commission_override';
+    ASSERT NOT has_column_privilege('anon', 'public.agencies', 'warning_count', 'select'),
+        'T3.3.h Failed: anon must NOT select agencies.warning_count';
+    ASSERT NOT has_column_privilege('anon', 'public.agencies', 'strike_count', 'select'),
+        'T3.3.i Failed: anon must NOT select agencies.strike_count';
+    ASSERT NOT has_column_privilege('anon', 'public.agencies', 'owner_id', 'select'),
+        'T3.3.j Failed: anon must NOT select agencies.owner_id';
 
     -- Safe columns used by MyBookingsView remain accessible to authenticated
     ASSERT has_column_privilege('authenticated', 'public.bookings', 'booking_code', 'select'),
@@ -224,6 +236,49 @@ BEGIN
         'T3.4.c Failed: authenticated requires SELECT on bookings.selected_bank_code';
     ASSERT has_column_privilege('authenticated', 'public.bookings', 'created_at', 'select'),
         'T3.4.d Failed: authenticated requires SELECT on bookings.created_at';
+END $$;
+
+-- T3.5: Explicit information_schema.column_privileges audit (proves zero residual column grants)
+DO $$
+DECLARE
+    v_unexpected_dml TEXT[];
+    v_unexpected_cols TEXT[];
+BEGIN
+    SELECT array_agg(format('%s:%s.%s(%s)', grantee, table_name, column_name, privilege_type))
+    INTO v_unexpected_dml
+    FROM information_schema.column_privileges
+    WHERE table_schema = 'public'
+      AND grantee IN ('PUBLIC', 'anon', 'authenticated')
+      AND privilege_type <> 'SELECT';
+
+    ASSERT v_unexpected_dml IS NULL,
+        format('T3.5.a Failed: Unexpected non-SELECT column privileges found: %s', array_to_string(v_unexpected_dml, ', '));
+
+    SELECT array_agg(format('%s:%s.%s', grantee, table_name, column_name))
+    INTO v_unexpected_cols
+    FROM information_schema.column_privileges
+    WHERE table_schema = 'public'
+      AND grantee IN ('PUBLIC', 'anon', 'authenticated')
+      AND privilege_type = 'SELECT'
+      AND (
+          grantee = 'PUBLIC'
+          OR table_name IN ('agency_sessions', 'idempotency_keys')
+          OR (grantee = 'anon' AND table_name IN ('platform_admins', 'bookings', 'booking_status_history', 'payouts', 'booking_complaints', 'audit_logs'))
+          OR (table_name = 'platform_admins' AND column_name = 'pin_hash')
+          OR (table_name = 'payouts' AND column_name = 'recipient_rib')
+          OR (table_name = 'bookings' AND column_name IN ('customer_refund_rib', 'customer_access_token_hash', 'receipt_url'))
+          OR (table_name = 'agencies' AND column_name IN (
+              'pin_hash', 'bank_name', 'bank_account_holder', 'bank_rib',
+              'commission_override', 'strike_count', 'last_strike_at',
+              'warning_count', 'cancelled_by_agency_count'
+          ))
+          OR (grantee = 'anon' AND table_name = 'agencies' AND column_name IN (
+              'owner_id', 'phone', 'whatsapp_phone', 'commercial_register'
+          ))
+      );
+
+    ASSERT v_unexpected_cols IS NULL,
+        format('T3.5.b Failed: Forbidden column_privileges remain after 0010: %s', array_to_string(v_unexpected_cols, ', '));
 END $$;
 
 -- ============================================================================
@@ -277,7 +332,9 @@ DECLARE
     v_cust_a UUID := '11111111-1111-4111-8111-111111111111'::UUID;
     v_cust_b UUID := '22222222-2222-4222-8222-222222222222'::UUID;
     v_count INTEGER;
-    v_err_state TEXT;
+    v_joined_agency TEXT;
+    v_joined_brand TEXT;
+    v_is_adm BOOLEAN;
 BEGIN
     INSERT INTO auth.users (id, email)
     VALUES (v_cust_a, 'cust-a-t5@karya.test'), (v_cust_b, 'cust-b-t5@karya.test')
@@ -323,19 +380,29 @@ BEGIN
         750, 0.1000, 75, 675, v_bank_id, 'pending_payment'
     );
 
+    -- Verify service_role can execute is_admin()
+    EXECUTE 'SET LOCAL ROLE service_role';
+    SELECT public.is_admin() INTO v_is_adm;
+    ASSERT v_is_adm IS FALSE, 'T5.0 Failed: is_admin() must execute cleanly under service_role';
+    EXECUTE 'RESET ROLE';
+
     -- Simulate authenticated Customer A
     PERFORM set_config('request.jwt.claims', json_build_object('sub', v_cust_a::TEXT, 'role', 'authenticated')::TEXT, true);
     EXECUTE 'SET LOCAL ROLE authenticated';
 
-    -- Explicit safe column query matching MyBookingsView succeeds & respects tenant isolation
-    SELECT COUNT(*) INTO v_count
+    SELECT public.is_admin() INTO v_is_adm;
+    ASSERT v_is_adm IS FALSE, 'T5.0b Failed: is_admin() must execute cleanly under authenticated';
+
+    -- Explicit safe column query matching MyBookingsView + embedded agency/car joins succeeds & respects tenant isolation
+    SELECT COUNT(*), MAX(a.name), MAX(c.brand)
+    INTO v_count, v_joined_agency, v_joined_brand
     FROM public.bookings b
     LEFT JOIN public.agencies a ON a.id = b.agency_id
     LEFT JOIN public.agency_cars c ON c.id = b.agency_car_id
     WHERE b.booking_code IN ('KRY-T5-A', 'KRY-T5-B');
 
-    ASSERT v_count = 1,
-        format('T5.1 Failed: Authenticated Customer A expected 1 isolated booking, got %s', v_count);
+    ASSERT v_count = 1 AND v_joined_agency = 'وكالة T5' AND v_joined_brand = 'T5Brand',
+        format('T5.1 Failed: Authenticated Customer A expected 1 isolated booking with joined agency/car, got count=%s', v_count);
 
     -- Wildcard SELECT * must fail with insufficient_privilege (42501)
     BEGIN
@@ -355,11 +422,40 @@ BEGIN
             NULL;
     END;
 
+    -- Direct SELECT of restricted agencies.commission_override must fail with insufficient_privilege
+    BEGIN
+        PERFORM commission_override FROM public.agencies LIMIT 1;
+        RAISE EXCEPTION 'T5.3b Expected insufficient_privilege on agencies.commission_override';
+    EXCEPTION
+        WHEN insufficient_privilege THEN
+            NULL;
+    END;
+
+    -- Direct execution of admin_* and agency_* RPCs by authenticated must fail with insufficient_privilege
+    BEGIN
+        PERFORM public.admin_get_dashboard_data(NULL);
+        RAISE EXCEPTION 'T5.3c Expected insufficient_privilege on authenticated admin_get_dashboard_data';
+    EXCEPTION
+        WHEN insufficient_privilege THEN
+            NULL;
+    END;
+
+    BEGIN
+        PERFORM public.agency_get_cars(v_agency_id, NULL, NULL);
+        RAISE EXCEPTION 'T5.3d Expected insufficient_privilege on authenticated agency_get_cars';
+    EXCEPTION
+        WHEN insufficient_privilege THEN
+            NULL;
+    END;
+
     EXECUTE 'RESET ROLE';
 
     -- Simulate anon read checks
     PERFORM set_config('request.jwt.claims', '', true);
     EXECUTE 'SET LOCAL ROLE anon';
+
+    SELECT public.is_admin() INTO v_is_adm;
+    ASSERT v_is_adm IS FALSE, 'T5.3e Failed: is_admin() must execute cleanly under anon';
 
     SELECT COUNT(*) INTO v_count FROM public.platform_banks WHERE id = v_bank_id AND is_active = true;
     ASSERT v_count = 1, 'T5.4 Failed: anon must be able to read active platform_banks';
@@ -370,6 +466,14 @@ BEGIN
     BEGIN
         PERFORM id FROM public.bookings LIMIT 1;
         RAISE EXCEPTION 'T5.6 Expected insufficient_privilege for anon SELECT on public.bookings';
+    EXCEPTION
+        WHEN insufficient_privilege THEN
+            NULL;
+    END;
+
+    BEGIN
+        PERFORM commission_override FROM public.agencies LIMIT 1;
+        RAISE EXCEPTION 'T5.7 Expected insufficient_privilege for anon SELECT on agencies.commission_override';
     EXCEPTION
         WHEN insufficient_privilege THEN
             NULL;
@@ -389,11 +493,12 @@ DECLARE
     v_agency_id UUID;
     v_car_id UUID;
     v_bank_id UUID;
-    v_created JSONB;
-    v_receipt_res JSONB;
-    v_review_res JSONB;
     v_booking_id UUID;
     v_booking_code TEXT;
+    v_receipt_ok BOOLEAN;
+    v_review_ok BOOLEAN;
+    v_lookup_status TEXT;
+    v_db_status TEXT;
 BEGIN
     INSERT INTO public.platform_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
@@ -420,7 +525,9 @@ BEGIN
     PERFORM set_config('request.jwt.claims', '', true);
     EXECUTE 'SET LOCAL ROLE anon';
 
-    SELECT public.create_booking(
+    SELECT c.booking_id, c.booking_code
+    INTO v_booking_id, v_booking_code
+    FROM public.create_booking(
         v_car_id,
         'زبون T6',
         'T6CIN99',
@@ -434,10 +541,7 @@ BEGIN
         '2020-01-01'::DATE,
         'الدار البيضاء',
         't6-create-idem-1'
-    ) INTO v_created;
-
-    v_booking_id := (v_created ->> 'booking_id')::UUID;
-    v_booking_code := v_created ->> 'booking_code';
+    ) c;
 
     ASSERT v_booking_id IS NOT NULL AND v_booking_code IS NOT NULL,
         'T6.1 Failed: anon create_booking must succeed and invoke internal log_audit_event safely';
@@ -446,17 +550,28 @@ BEGIN
         v_booking_id,
         v_booking_code,
         v_bank_id,
-        't6/receipt.jpg',
+        'receipts/' || v_booking_code || '/receipt.jpg',
         't6-receipt-idem-1',
         'T6-REF-1001',
         'زبون T6',
         'bank_transfer'
-    ) INTO v_receipt_res;
+    ) INTO v_receipt_ok;
 
-    ASSERT (v_receipt_res ->> 'status') = 'payment_uploaded',
-        'T6.2 Failed: anon submit_payment_receipt must transition booking via internal transition_booking_status';
+    ASSERT v_receipt_ok IS TRUE,
+        'T6.2 Failed: anon submit_payment_receipt must return true';
+
+    SELECT g.status
+    INTO v_lookup_status
+    FROM public.get_customer_booking_by_phone(v_booking_code, '0661000099') g;
+
+    ASSERT v_lookup_status = 'payment_uploaded',
+        format('T6.2b Failed: expected payment_uploaded via get_customer_booking_by_phone, got %s', v_lookup_status);
 
     EXECUTE 'RESET ROLE';
+
+    SELECT status INTO v_db_status FROM public.bookings WHERE id = v_booking_id;
+    ASSERT v_db_status = 'payment_uploaded',
+        format('T6.2c Failed: expected payment_uploaded in bookings table, got %s', v_db_status);
 
     -- Complete booking via service/superuser to test anon submit_booking_review -> recalculate_agency_trust_score
     PERFORM set_config('karya.allow_internal_booking_mutation', 'on', true);
@@ -470,10 +585,10 @@ BEGIN
         '0661000099',
         5,
         'تجربة ممتازة'
-    ) INTO v_review_res;
+    ) INTO v_review_ok;
     EXECUTE 'RESET ROLE';
 
-    ASSERT (v_review_res ->> 'ok')::BOOLEAN IS TRUE,
+    ASSERT v_review_ok IS TRUE,
         'T6.3 Failed: anon submit_booking_review must succeed and invoke recalculate_agency_trust_score internally';
 END $$;
 
