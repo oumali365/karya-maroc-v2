@@ -62,8 +62,6 @@ import {
   validateDepositAmount,
 } from '../lib/bookingPolicy';
 import {
-  STARTER_CARS,
-  STARTER_CATALOG,
   mapCatalogRow,
   resolveCatalogImage,
 } from '../data/starterData';
@@ -126,19 +124,19 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
   const mobileMenuCloseRef = useRef<HTMLButtonElement | null>(null);
 
   const [cars, setCars] = useState<CarOffer[]>([]);
-  const [marketPool, setMarketPool] = useState<CarOffer[]>(
-    !isSupabaseConfigured && !import.meta.env.PROD ? STARTER_CARS : [],
-  );
+  const [marketPool, setMarketPool] = useState<CarOffer[]>([]);
   const [bookings, setBookings] = useState<AgencyBookingRecord[]>([]);
-  const [catalog, setCatalog] = useState<CatalogCar[]>(
-    !isSupabaseConfigured && !import.meta.env.PROD ? STARTER_CATALOG : [],
-  );
+  const [catalog, setCatalog] = useState<CatalogCar[]>([]);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(() =>
     getCachedPlatformSettings(),
   );
 
   const loadMarketPool = async () => {
-    if (!isSupabaseConfigured) return;
+    if (!isSupabaseConfigured) {
+      setMarketPool([]);
+      return;
+    }
     try {
       const { data, error } = await supabase.rpc('get_nearby_cars', {
         p_city: null,
@@ -148,7 +146,7 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
         p_pickup_at: null,
         p_days: 3,
       });
-      if (!error && Array.isArray(data) && data.length > 0) {
+      if (!error && Array.isArray(data)) {
         const mapped = data.map((row: Record<string, any>) => ({
           id: String(row.car_id || row.id),
           agency_id: String(row.agency_id),
@@ -170,21 +168,21 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
           distance_km: null,
         }));
         setMarketPool(mapped);
+      } else {
+        setMarketPool([]);
       }
     } catch {
-      // Keep starter market pool fallback
+      setMarketPool([]);
     }
   };
 
   const loadCatalog = async () => {
-    if (!isSupabaseConfigured && !import.meta.env.PROD) {
-      setCatalog(STARTER_CATALOG);
-      return;
-    }
     if (!isSupabaseConfigured) {
       setCatalog([]);
+      setCatalogError('تعذر تحميل الكتالوج المركزي لأن الاتصال بقاعدة البيانات غير مهيأ.');
       return;
     }
+    setCatalogError(null);
     try {
       const { data, error } = await supabase
         .from('car_catalog')
@@ -194,12 +192,15 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
 
       if (!error && Array.isArray(data)) {
         setCatalog(data.map((row) => mapCatalogRow(row as Record<string, any>)));
+        setCatalogError(null);
         return;
       }
+      setCatalog([]);
+      setCatalogError('تعذر تحميل موديلات الكتالوج المركزي حالياً. يرجى المحاولة مرة أخرى.');
     } catch {
-      // Fail-closed in configured/PROD mode: do not inject starter non-UUID catalog rows
+      setCatalog([]);
+      setCatalogError('تعذر الاتصال بخادم الكتالوج المركزي حالياً. يرجى المحاولة مرة أخرى.');
     }
-    setCatalog(!isSupabaseConfigured && !import.meta.env.PROD ? STARTER_CATALOG : []);
   };
 
   const mapServerCars = (rawCars: Record<string, any>[], agencyName: string): CarOffer[] =>
@@ -777,6 +778,8 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
             <AgencyFleetManager
               agency={agency}
               catalog={catalog}
+              catalogError={catalogError}
+              onReloadCatalog={() => void loadCatalog()}
               cars={cars}
               marketPool={marketPool}
               settings={platformSettings}
@@ -800,6 +803,8 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
           <AgencyFleetManager
             agency={agency}
             catalog={catalog}
+            catalogError={catalogError}
+            onReloadCatalog={() => void loadCatalog()}
             cars={cars}
             marketPool={marketPool}
             settings={platformSettings}
@@ -1209,6 +1214,8 @@ const AgencyPhoneAuthView: React.FC<{
 const AgencyFleetManager: React.FC<{
   agency: AgencyProfile;
   catalog: CatalogCar[];
+  catalogError?: string | null;
+  onReloadCatalog?: () => void;
   cars: CarOffer[];
   marketPool: CarOffer[];
   settings: PlatformSettings;
@@ -1219,6 +1226,8 @@ const AgencyFleetManager: React.FC<{
 }> = ({
   agency,
   catalog,
+  catalogError = null,
+  onReloadCatalog,
   cars,
   marketPool,
   settings,
@@ -1345,6 +1354,9 @@ const AgencyFleetManager: React.FC<{
     setColor('');
     setAddStep('select');
     setShowAddModal(true);
+    if (catalog.length === 0) {
+      onReloadCatalog?.();
+    }
   };
 
   const handleSelectCatalogModel = (item: CatalogCar) => {
@@ -1356,13 +1368,24 @@ const AgencyFleetManager: React.FC<{
 
   const handleAddCar = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedModel) {
-      setErrMsg('يرجى اختيار موديل من الكتالوج المركزي أولاً.');
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (
+      !selectedModel ||
+      !uuidRe.test(selectedModel.id) ||
+      !catalog.some((item) => item.id === selectedModel.id)
+    ) {
+      setErrMsg('يرجى اختيار موديل صالح من الكتالوج المركزي أولاً.');
       return;
     }
     const parsedPrice = Number(dailyPrice);
-    if (!dailyPrice.trim() || Number.isNaN(parsedPrice) || parsedPrice <= 0) {
+    if (!dailyPrice.trim() || !Number.isFinite(parsedPrice) || parsedPrice <= 0) {
       setErrMsg('يرجى تحديد السعر اليومي بالدرهم.');
+      return;
+    }
+
+    const maxModelYear = new Date().getUTCFullYear() + 2;
+    if (!Number.isInteger(modelYear) || modelYear < 2015 || modelYear > maxModelYear) {
+      setErrMsg(`يرجى إدخال سنة صنع صالحة بين 2015 و ${maxModelYear}.`);
       return;
     }
 
@@ -1376,24 +1399,16 @@ const AgencyFleetManager: React.FC<{
     setErrMsg(null);
 
     try {
-      const isUuid =
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-          selectedModel.id,
-        );
-
       await agencyFetchJson('/api/agency/action', {
         method: 'POST',
         body: JSON.stringify({
           action: 'add_car',
           payload: {
-            catalogId: isUuid ? selectedModel.id : null,
-            brand: selectedModel.brand,
-            model: selectedModel.model,
-            imageUrl: selectedModel.image_url,
+            catalogId: selectedModel.id,
             fuelType,
             transmission,
             dailyPrice: parsedPrice,
-            modelYear: modelYear || 2025,
+            modelYear,
             seats: selectedModel.seats || 5,
             color: color.trim() || null,
             depositAmount: selectedDeposit,
@@ -1988,10 +2003,22 @@ const AgencyFleetManager: React.FC<{
 
                   {/* Catalog Models Grid */}
                   {filteredCatalog.length === 0 ? (
-                    <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-8 text-center text-xs sm:text-sm text-[var(--karya-text-muted)]">
-                      {catalog.length === 0
-                        ? 'تعذر تحميل موديلات الكتالوج المركزي حالياً. يرجى تحديث الصفحة أو المحاولة بعد قليل.'
-                        : 'لا توجد سيارات مطابقة لبحثك. جرّب كلمة أخرى أو اختر «الكل».'}
+                    <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-8 text-center space-y-3 text-xs sm:text-sm text-[var(--karya-text-muted)]">
+                      <div>
+                        {catalog.length === 0
+                          ? catalogError ||
+                            'تعذر تحميل موديلات الكتالوج المركزي حالياً. يرجى تحديث الصفحة أو المحاولة بعد قليل.'
+                          : 'لا توجد سيارات مطابقة لبحثك. جرّب كلمة أخرى أو اختر «الكل».'}
+                      </div>
+                      {catalog.length === 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onReloadCatalog?.()}
+                          className="inline-flex items-center justify-center rounded-lg bg-[var(--karya-action)] text-white px-4 py-2 text-xs font-bold hover:opacity-90 transition-opacity"
+                        >
+                          إعادة تحميل الكتالوج المركزي
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">

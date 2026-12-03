@@ -36,6 +36,7 @@ END $$;
 DO $$
 DECLARE
     v_agency_id UUID;
+    v_catalog_id UUID;
     v_car_id UUID;
     v_booking_id UUID;
     v_delivery TIMESTAMPTZ := '2026-12-10 10:00:00+00';
@@ -46,11 +47,20 @@ BEGIN
     VALUES ('وكالة اختبار التداخل 1', '0622114455', 'Rabat', 'verified')
     RETURNING id INTO v_agency_id;
 
+    INSERT INTO public.car_catalog (brand, model, category, seats, default_fuel, default_transmission)
+    VALUES ('Renault', 'Clio 5', 'Économique', 5, 'diesel', 'manual')
+    ON CONFLICT DO NOTHING;
+
+    SELECT id INTO v_catalog_id
+    FROM public.car_catalog
+    WHERE LOWER(TRIM(brand)) = 'renault' AND LOWER(TRIM(model)) = 'clio 5'
+    LIMIT 1;
+
     INSERT INTO public.agency_cars (
-        agency_id, brand, model, daily_price, deposit_amount, city, status, primary_image_url
+        agency_id, catalog_id, brand, model, daily_price, deposit_amount, city, status, primary_image_url
     )
     VALUES (
-        v_agency_id, 'Renault', 'Clio', 260.00, 1000, 'Rabat', 'available', 'https://example.com/clio.jpg'
+        v_agency_id, v_catalog_id, 'Renault', 'Clio 5', 260.00, 1000, 'Rabat', 'available', 'https://example.com/clio.jpg'
     )
     RETURNING id INTO v_car_id;
 
@@ -80,6 +90,7 @@ END $$;
 DO $$
 DECLARE
     v_agency_id UUID;
+    v_catalog_id UUID;
     v_car_id UUID;
     v_delivery1 TIMESTAMPTZ := '2026-12-15 10:00:00+00';
     v_delivery2 TIMESTAMPTZ := '2026-12-17 10:00:00+00'; -- Overlaps with booking 1 (15 to 20 Dec)
@@ -89,11 +100,20 @@ BEGIN
     VALUES ('وكالة اختبار التداخل 2', '0633114455', 'Casablanca', 'verified')
     RETURNING id INTO v_agency_id;
 
+    INSERT INTO public.car_catalog (brand, model, category, seats, default_fuel, default_transmission)
+    VALUES ('Peugeot', '208', 'Économique', 5, 'essence', 'manual')
+    ON CONFLICT DO NOTHING;
+
+    SELECT id INTO v_catalog_id
+    FROM public.car_catalog
+    WHERE LOWER(TRIM(brand)) = 'peugeot' AND LOWER(TRIM(model)) = '208'
+    LIMIT 1;
+
     INSERT INTO public.agency_cars (
-        agency_id, brand, model, daily_price, deposit_amount, city, status, primary_image_url
+        agency_id, catalog_id, brand, model, daily_price, deposit_amount, city, status, primary_image_url
     )
     VALUES (
-        v_agency_id, 'Peugeot', '208', 270.00, 0, 'Casablanca', 'available', 'https://example.com/208.jpg'
+        v_agency_id, v_catalog_id, 'Peugeot', '208', 270.00, 0, 'Casablanca', 'available', 'https://example.com/208.jpg'
     )
     RETURNING id INTO v_car_id;
 
@@ -146,6 +166,7 @@ END $$;
 DO $$
 DECLARE
     v_agency_id UUID;
+    v_catalog_id UUID;
     v_car_id UUID;
     v_delivery1 TIMESTAMPTZ := '2026-12-01 10:00:00+00';
     v_delivery2 TIMESTAMPTZ := '2026-12-05 10:00:00+00'; -- Exactly at return_at of booking 1
@@ -155,11 +176,20 @@ BEGIN
     VALUES ('وكالة اختبار التتابع', '0644114455', 'Tangier', 'verified')
     RETURNING id INTO v_agency_id;
 
+    INSERT INTO public.car_catalog (brand, model, category, seats, default_fuel, default_transmission)
+    VALUES ('Hyundai', 'i10', 'Citadine', 5, 'essence', 'manual')
+    ON CONFLICT DO NOTHING;
+
+    SELECT id INTO v_catalog_id
+    FROM public.car_catalog
+    WHERE LOWER(TRIM(brand)) = 'hyundai' AND LOWER(TRIM(model)) = 'i10'
+    LIMIT 1;
+
     INSERT INTO public.agency_cars (
-        agency_id, brand, model, daily_price, deposit_amount, city, status, primary_image_url
+        agency_id, catalog_id, brand, model, daily_price, deposit_amount, city, status, primary_image_url
     )
     VALUES (
-        v_agency_id, 'Hyundai', 'i10', 220.00, 0, 'Tangier', 'available', 'https://example.com/i10.jpg'
+        v_agency_id, v_catalog_id, 'Hyundai', 'i10', 220.00, 0, 'Tangier', 'available', 'https://example.com/i10.jpg'
     )
     RETURNING id INTO v_car_id;
 
@@ -208,6 +238,7 @@ END $$;
 DO $$
 DECLARE
     v_agency_id UUID;
+    v_catalog_id UUID;
     v_car_id UUID;
     v_delivery TIMESTAMPTZ := '2026-12-20 10:00:00+00';
     v_active_booking_id UUID;
@@ -216,11 +247,20 @@ BEGIN
     VALUES ('وكالة اختبار الإلغاء', '0655114455', 'Marrakech', 'verified')
     RETURNING id INTO v_agency_id;
 
+    INSERT INTO public.car_catalog (brand, model, category, seats, default_fuel, default_transmission)
+    VALUES ('Dacia', 'Sandero Stepway', 'Économique', 5, 'diesel', 'manual')
+    ON CONFLICT DO NOTHING;
+
+    SELECT id INTO v_catalog_id
+    FROM public.car_catalog
+    WHERE LOWER(TRIM(brand)) = 'dacia' AND LOWER(TRIM(model)) = 'sandero stepway'
+    LIMIT 1;
+
     INSERT INTO public.agency_cars (
-        agency_id, brand, model, daily_price, deposit_amount, city, status, primary_image_url
+        agency_id, catalog_id, brand, model, daily_price, deposit_amount, city, status, primary_image_url
     )
     VALUES (
-        v_agency_id, 'Dacia', 'Sandero', 240.00, 0, 'Marrakech', 'available', 'https://example.com/sandero.jpg'
+        v_agency_id, v_catalog_id, 'Dacia', 'Sandero Stepway', 240.00, 0, 'Marrakech', 'available', 'https://example.com/sandero.jpg'
     )
     RETURNING id INTO v_car_id;
 

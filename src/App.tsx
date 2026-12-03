@@ -40,7 +40,13 @@ function loadStoredBookings(): CreatedBooking[] {
     const raw = window.localStorage.getItem(BOOKINGS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as CreatedBooking[]) : [];
+    return Array.isArray(parsed)
+      ? (parsed as (CreatedBooking & { is_demo?: boolean })[]).filter(
+          (b) =>
+            !b?.is_demo &&
+            !(typeof b?.receipt_url === 'string' && b.receipt_url.startsWith('local://')),
+        )
+      : [];
   } catch {
     return [];
   }

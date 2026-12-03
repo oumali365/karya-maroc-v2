@@ -20,6 +20,30 @@ import {
 } from './security.ts';
 import { getSupabaseServiceClient } from './supabaseAdmin.ts';
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ALLOWED_FUEL_TYPES = new Set(['diesel', 'essence', 'hybrid', 'electric']);
+const ALLOWED_TRANSMISSIONS = new Set(['manual', 'automatic']);
+const ALLOWED_CAR_STATUSES = new Set(['available', 'unavailable']);
+
+function sanitizeDatabaseErrorMessage(message: string | undefined, fallback: string): string {
+  if (!message) return fallback;
+  const lower = message.toLowerCase();
+  if (
+    lower.includes('jwt') ||
+    lower.includes('secret') ||
+    lower.includes('password') ||
+    lower.includes('apikey') ||
+    lower.includes('service_role') ||
+    lower.includes('postgres://') ||
+    lower.includes('econnrefused') ||
+    lower.includes('syntax error') ||
+    lower.includes('permission denied for')
+  ) {
+    return fallback;
+  }
+  return message;
+}
+
 interface AgencyCookiePayload {
   agencyId: string;
   sessionToken: string;
@@ -320,48 +344,190 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
   try {
     switch (action) {
       case 'add_car': {
+        const catalogId = typeof p.catalogId === 'string' ? p.catalogId.trim() : '';
+        if (!UUID_REGEX.test(catalogId)) {
+          return res.status(400).json({
+            error: 'يجب اختيار موديل صالح من الكتالوج المركزي للمنصة.',
+            correlationId,
+          });
+        }
+
+        const dailyPrice =
+          typeof p.dailyPrice === 'number' ? p.dailyPrice : Number(p.dailyPrice);
+        if (!Number.isFinite(dailyPrice) || dailyPrice <= 0 || dailyPrice > 100000) {
+          return res.status(400).json({
+            error: 'يرجى إدخال سعر يومي صالح أكبر من 0 درهم.',
+            correlationId,
+          });
+        }
+
+        const rawDeposit =
+          p.depositAmount === undefined || p.depositAmount === null
+            ? 0
+            : Number(p.depositAmount);
+        if (!Number.isFinite(rawDeposit) || rawDeposit < 0 || rawDeposit > 3000) {
+          return res.status(400).json({
+            error: 'قيمة الضمانة المالية يجب أن تكون بين 0 و 3000 درهم.',
+            correlationId,
+          });
+        }
+
+        const maxModelYear = new Date().getUTCFullYear() + 2;
+        const rawModelYear =
+          p.modelYear === undefined || p.modelYear === null
+            ? 2025
+            : Number(p.modelYear);
+        if (
+          !Number.isInteger(rawModelYear) ||
+          rawModelYear < 2015 ||
+          rawModelYear > maxModelYear
+        ) {
+          return res.status(400).json({
+            error: `سنة الصنع يجب أن تكون بين 2015 و ${maxModelYear}.`,
+            correlationId,
+          });
+        }
+
+        const fuelType =
+          typeof p.fuelType === 'string' ? p.fuelType.trim().toLowerCase() : '';
+        if (!ALLOWED_FUEL_TYPES.has(fuelType)) {
+          return res.status(400).json({
+            error: 'نوع الوقود المختار غير مدعوم.',
+            correlationId,
+          });
+        }
+
+        const transmission =
+          typeof p.transmission === 'string' ? p.transmission.trim().toLowerCase() : '';
+        if (!ALLOWED_TRANSMISSIONS.has(transmission)) {
+          return res.status(400).json({
+            error: 'ناقل الحركة المختار غير مدعوم.',
+            correlationId,
+          });
+        }
+
+        const rawSeats =
+          p.seats === undefined || p.seats === null ? null : Number(p.seats);
+        if (
+          rawSeats !== null &&
+          (!Number.isInteger(rawSeats) || rawSeats < 2 || rawSeats > 9)
+        ) {
+          return res.status(400).json({
+            error: 'عدد المقاعد يجب أن يكون بين 2 و 9 مقاعد.',
+            correlationId,
+          });
+        }
+
+        const color =
+          typeof p.color === 'string' && p.color.trim()
+            ? p.color.trim().slice(0, 40)
+            : null;
+
         const { data, error } = await supabase.rpc('agency_add_catalog_car', {
           p_agency_id: sess.agencyId,
           p_pin: null,
-          p_catalog_id: p.catalogId ?? null,
-          p_brand: p.brand,
-          p_model: p.model,
-          p_image_url: p.imageUrl,
-          p_fuel_type: p.fuelType,
-          p_transmission: p.transmission,
-          p_daily_price: p.dailyPrice,
-          p_model_year: p.modelYear || 2025,
-          p_seats: p.seats || 5,
-          p_color: p.color || null,
-          p_deposit_amount: p.depositAmount ?? 0,
+          p_catalog_id: catalogId,
+          p_brand: null,
+          p_model: null,
+          p_image_url: null,
+          p_fuel_type: fuelType,
+          p_transmission: transmission,
+          p_daily_price: dailyPrice,
+          p_model_year: rawModelYear,
+          p_seats: rawSeats,
+          p_color: color,
+          p_deposit_amount: rawDeposit,
           p_session_token: sess.sessionToken,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) {
+          return res.status(400).json({
+            error: sanitizeDatabaseErrorMessage(
+              error.message,
+              'تعذر إضافة السيارة من الكتالوج المركزي.',
+            ),
+            correlationId,
+          });
+        }
         return res.json({ ok: true, data, correlationId });
       }
 
       case 'update_car': {
+        const carId = typeof p.carId === 'string' ? p.carId.trim() : '';
+        if (!UUID_REGEX.test(carId)) {
+          return res.status(400).json({ error: 'معرف السيارة غير صالح.', correlationId });
+        }
+
+        const dailyPrice =
+          p.dailyPrice === undefined || p.dailyPrice === null
+            ? null
+            : Number(p.dailyPrice);
+        if (
+          dailyPrice !== null &&
+          (!Number.isFinite(dailyPrice) || dailyPrice <= 0 || dailyPrice > 100000)
+        ) {
+          return res.status(400).json({
+            error: 'السعر اليومي يجب أن يكون رقماً صالحاً أكبر من 0 درهم.',
+            correlationId,
+          });
+        }
+
+        const depositAmount =
+          p.depositAmount === undefined || p.depositAmount === null
+            ? null
+            : Number(p.depositAmount);
+        if (
+          depositAmount !== null &&
+          (!Number.isFinite(depositAmount) || depositAmount < 0 || depositAmount > 3000)
+        ) {
+          return res.status(400).json({
+            error: 'قيمة الضمانة المالية يجب أن تكون بين 0 و 3000 درهم.',
+            correlationId,
+          });
+        }
+
+        const status =
+          p.status === undefined || p.status === null
+            ? null
+            : String(p.status).trim().toLowerCase();
+        if (status !== null && !ALLOWED_CAR_STATUSES.has(status)) {
+          return res.status(400).json({ error: 'حالة السيارة غير صالحة.', correlationId });
+        }
+
         const { data, error } = await supabase.rpc('agency_update_car', {
           p_agency_id: sess.agencyId,
           p_pin: null,
-          p_car_id: p.carId,
-          p_daily_price: p.dailyPrice ?? null,
-          p_status: p.status ?? null,
-          p_deposit_amount: p.depositAmount ?? null,
+          p_car_id: carId,
+          p_daily_price: dailyPrice,
+          p_status: status,
+          p_deposit_amount: depositAmount,
           p_session_token: sess.sessionToken,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) {
+          return res.status(400).json({
+            error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تحديث بيانات السيارة.'),
+            correlationId,
+          });
+        }
         return res.json({ ok: true, data, correlationId });
       }
 
       case 'delete_car': {
+        const carId = typeof p.carId === 'string' ? p.carId.trim() : '';
+        if (!UUID_REGEX.test(carId)) {
+          return res.status(400).json({ error: 'معرف السيارة غير صالح.', correlationId });
+        }
         const { data, error } = await supabase.rpc('agency_delete_car', {
           p_agency_id: sess.agencyId,
           p_pin: null,
-          p_car_id: p.carId,
+          p_car_id: carId,
           p_session_token: sess.sessionToken,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) {
+          return res.status(400).json({
+            error: sanitizeDatabaseErrorMessage(error.message, 'تعذر حذف السيارة.'),
+            correlationId,
+          });
+        }
         return res.json({ ok: true, data, correlationId });
       }
 

@@ -539,57 +539,15 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     ].join(' | ');
 
     try {
-      let activeBooking = createdBooking;
-
-      if (car.is_demo) {
-        if (!activeBooking || draftSignature !== currentBookingSignature) {
-          activeBooking = {
-            booking_id: crypto.randomUUID(),
-            booking_code: `KRY-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
-            car_label: `${car.brand} ${car.model}`,
-            car_image: car.primary_image_url,
-            agency_id: car.agency_id,
-            agency_car_id: car.id,
-            agency_name: car.agency_name,
-            city: car.city,
-            pickup_location: resolvedPickupLocation,
-            customer_license_number: customerLicenseNumber.trim().toUpperCase(),
-            customer_license_issue_date: customerLicenseIssueDate,
-            days,
-            daily_price: car.daily_price,
-            deposit_amount: carDepositAmount,
-            min_license_years_required: minLicenseYears,
-            rental_terms_snapshot: car.agency_additional_terms ?? null,
-            total_amount: totalAmount,
-            commission_amount: commissionAmount,
-            agency_payout_amount: agencyPayoutAmount,
-            delivery_at: deliveryAtLocal,
-            status: 'pending_payment',
-            customer_phone: customerPhone.trim(),
-            agency_ack_status: 'pending',
-            is_demo: true,
-          };
-          setCreatedBooking(activeBooking);
-          setDraftSignature(currentBookingSignature);
-        }
-
-        const completedDemoBooking: CreatedBooking = {
-          ...activeBooking,
-          status: 'payment_uploaded',
-          selected_bank_code: selectedBank.short_name,
-          receipt_url: `local://${activeBooking.booking_code}/${receiptFile.name}`,
-        };
-
-        setCreatedBooking(completedDemoBooking);
-        setSubmittedSuccess(true);
-        onBookingCompleted(completedDemoBooking);
-        return;
+      if (!isSupabaseConfigured) {
+        throw new Error('تعذر إرسال طلب الحجز لأن الاتصال بقاعدة البيانات غير مهيأ حالياً.');
       }
+
+      let activeBooking = createdBooking;
 
       // If user edited details after a previous failed attempt, cancel stale draft first
       if (
         activeBooking &&
-        !activeBooking.is_demo &&
         activeBooking.status === 'pending_payment' &&
         draftSignature !== currentBookingSignature
       ) {
@@ -667,7 +625,6 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           customer_access_token: row.customer_access_token
             ? String(row.customer_access_token)
             : undefined,
-          is_demo: false,
         };
 
         setCreatedBooking(activeBooking);
@@ -769,7 +726,6 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     if (submitting) return;
     if (
       createdBooking &&
-      !createdBooking.is_demo &&
       !submittedSuccess &&
       createdBooking.status === 'pending_payment'
     ) {

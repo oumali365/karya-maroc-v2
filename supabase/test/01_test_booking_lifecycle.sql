@@ -39,21 +39,31 @@ END $$;
 DO $$
 DECLARE
     v_agency_id UUID;
+    v_catalog_id UUID;
     v_car_id UUID;
     v_booking_id UUID;
     v_booking public.bookings;
     v_history_count INTEGER;
 BEGIN
-    -- Setup test agency and car
+    -- Setup test agency, catalog model, and car
     INSERT INTO public.agencies (name, phone, city, verification_status)
     VALUES ('وكالة اختبار دورة الحجز', '0600112233', 'Casablanca', 'verified')
     RETURNING id INTO v_agency_id;
 
+    INSERT INTO public.car_catalog (brand, model, category, seats, default_fuel, default_transmission)
+    VALUES ('Dacia', 'Logan', 'Économique', 5, 'diesel', 'manual')
+    ON CONFLICT DO NOTHING;
+
+    SELECT id INTO v_catalog_id
+    FROM public.car_catalog
+    WHERE LOWER(TRIM(brand)) = 'dacia' AND LOWER(TRIM(model)) = 'logan'
+    LIMIT 1;
+
     INSERT INTO public.agency_cars (
-        agency_id, brand, model, daily_price, deposit_amount, city, status, primary_image_url
+        agency_id, catalog_id, brand, model, daily_price, deposit_amount, city, status, primary_image_url
     )
     VALUES (
-        v_agency_id, 'Dacia', 'Logan', 250.00, 0, 'Casablanca', 'available', 'https://example.com/car.jpg'
+        v_agency_id, v_catalog_id, 'Dacia', 'Logan', 250.00, 0, 'Casablanca', 'available', 'https://example.com/car.jpg'
     )
     RETURNING id INTO v_car_id;
 

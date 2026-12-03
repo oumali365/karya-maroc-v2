@@ -576,7 +576,7 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     expect(sql4).toContain('trg_bookings_compute_return_at');
     expect(sql4).toContain('exclusion_violation');
 
-    // 05: Platform Invariants & Public RPC Grants
+    // 05: Platform Invariants & Public RPC Grants + Catalog Enforcement
     const sql5 = fs.readFileSync(path.join(rootDir, 'supabase/test/05_test_platform_invariants_and_rpcs.sql'), 'utf8');
     expect(sql5).toContain('platform_settings');
     expect(sql5).toContain('trg_enforce_car_deposit_policy');
@@ -584,6 +584,21 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     expect(sql5).toContain('bookings_days_check');
     expect(sql5).toContain('get_nearby_cars');
     expect(sql5).toContain('create_booking');
+    expect(sql5).toContain('agency_add_catalog_car');
+    expect(sql5).toContain('enforce_agency_car_catalog_integrity');
+
+    // 0009: Catalog Source Enforcement & Agency Car DB Integrity
+    const m0009 = fs.readFileSync(
+      path.join(rootDir, 'supabase/migrations/0009_enforce_catalog_source_and_agency_car_integrity.sql'),
+      'utf8',
+    );
+    expect(m0009).toContain('BEGIN;');
+    expect(m0009).toContain('COMMIT;');
+    expect(m0009).toContain('ON DELETE RESTRICT');
+    expect(m0009).toContain('agency_cars_catalog_id_not_null');
+    expect(m0009).toContain('trg_enforce_agency_car_catalog_integrity');
+    expect(m0009).toContain('admin_delete_catalog_car');
+    expect(m0009).toContain('p_catalog_id IS NULL');
+    expect(m0009).toContain("'NaN'::NUMERIC");
   });
 });
-

@@ -347,7 +347,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         [
           tokenParam,
           ...recentBookings
-            .filter((b) => !b.is_demo && b.customer_access_token)
+            .filter((b) => Boolean(b.customer_access_token))
             .map((b) => b.customer_access_token),
         ].filter((t): t is string => Boolean(t && t.length >= 12)),
       ),
@@ -393,7 +393,6 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
               delivery_checklist: r.delivery_checklist ?? null,
               return_checklist: r.return_checklist ?? null,
               customer_access_token: accessToken,
-              is_demo: false,
             });
           }
         }
@@ -402,7 +401,7 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
       }
     }
 
-    const toRefresh = recentBookings.filter((b) => !b.is_demo && b.customer_phone);
+    const toRefresh = recentBookings.filter((b) => Boolean(b.customer_phone));
     const phoneRefreshed: CreatedBooking[] = [];
     for (const item of toRefresh) {
       try {
@@ -503,7 +502,6 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
               refund_allowed_by_admin: Boolean(row.refund_allowed_by_admin),
               delivery_checklist: row.delivery_checklist ?? null,
               return_checklist: row.return_checklist ?? null,
-              is_demo: false,
             })),
           );
         }
@@ -573,7 +571,6 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           refund_allowed_by_admin: Boolean(r.refund_allowed_by_admin),
           delivery_checklist: r.delivery_checklist ?? null,
           return_checklist: r.return_checklist ?? null,
-          is_demo: false,
         };
         setLookupBookings((prev) => [
           found,
@@ -708,16 +705,14 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         );
       }
 
-      if (!refundTarget.is_demo) {
-        const { error } = await supabase.rpc('request_full_refund', {
-          p_booking_id: refundTarget.booking_id,
-          p_booking_code: refundTarget.booking_code,
-          p_customer_rib: accountValidation.value,
-          p_reason: refundReason,
-          p_customer_phone: refundPhone.trim() || trackPhone.trim() || null,
-        });
-        if (error) throw new Error(error.message);
-      }
+      const { error } = await supabase.rpc('request_full_refund', {
+        p_booking_id: refundTarget.booking_id,
+        p_booking_code: refundTarget.booking_code,
+        p_customer_rib: accountValidation.value,
+        p_reason: refundReason,
+        p_customer_phone: refundPhone.trim() || trackPhone.trim() || null,
+      });
+      if (error) throw new Error(error.message);
 
       onUpdateBookingStatus(activeCode, 'refund_requested');
       setLookupBookings((prev) =>
@@ -765,16 +760,14 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
 
     setReviewSubmitting(true);
     try {
-      if (!reviewTarget.is_demo) {
-        const { error } = await supabase.rpc('submit_booking_review', {
-          p_booking_id: reviewTarget.booking_id,
-          p_booking_code: reviewTarget.booking_code,
-          p_customer_phone: reviewPhone.trim() || reviewTarget.customer_phone || '',
-          p_rating: reviewRating,
-          p_comment: reviewComment.trim() || null,
-        });
-        if (error) throw new Error(error.message);
-      }
+      const { error } = await supabase.rpc('submit_booking_review', {
+        p_booking_id: reviewTarget.booking_id,
+        p_booking_code: reviewTarget.booking_code,
+        p_customer_phone: reviewPhone.trim() || reviewTarget.customer_phone || '',
+        p_rating: reviewRating,
+        p_comment: reviewComment.trim() || null,
+      });
+      if (error) throw new Error(error.message);
 
       const code = reviewTarget.booking_code;
       setLookupBookings((prev) =>
@@ -813,16 +806,14 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
 
     setComplaintSubmitting(true);
     try {
-      if (!complaintTarget.is_demo) {
-        const { error } = await supabase.rpc('submit_booking_complaint', {
-          p_booking_id: complaintTarget.booking_id,
-          p_booking_code: complaintTarget.booking_code,
-          p_customer_phone: complaintPhone.trim() || complaintTarget.customer_phone || '',
-          p_complaint_type: complaintType,
-          p_description: complaintDescription.trim(),
-        });
-        if (error) throw new Error(error.message);
-      }
+      const { error } = await supabase.rpc('submit_booking_complaint', {
+        p_booking_id: complaintTarget.booking_id,
+        p_booking_code: complaintTarget.booking_code,
+        p_customer_phone: complaintPhone.trim() || complaintTarget.customer_phone || '',
+        p_complaint_type: complaintType,
+        p_description: complaintDescription.trim(),
+      });
+      if (error) throw new Error(error.message);
 
       setComplaintFeedback(
         'تم استلام بلاغك بسرية تامة وستراجعه إدارة Karya لاتخاذ الإجراءات اللازمة وحماية حقوقك.',

@@ -22,7 +22,8 @@ source_of_truth: actual_code
 6. `supabase/migrations/0006_realtime_and_cron_jobs.sql`
 7. `supabase/migrations/0007_financial_hardening.sql`
 8. `supabase/migrations/0008_security_and_rls_verification.sql`
-9. `supabase/seed.sql`
+9. `supabase/migrations/0009_enforce_catalog_source_and_agency_car_integrity.sql`
+10. `supabase/seed.sql`
 
 > جميع ملفات الترحيل محاطة بكتلة معاملة (`BEGIN; ... COMMIT;`) ومكتوبة بصيغة آمنة لإعادة التطبيق (`IF NOT EXISTS` / `CREATE OR REPLACE`).
 
@@ -44,7 +45,7 @@ source_of_truth: actual_code
 
 ---
 
-## 3. الدوال والمحركات (`0002` + `0004` + `0005` + `0006` + `0007` + `0008`)
+## 3. الدوال والمحركات (`0002` + `0004` + `0005` + `0006` + `0007` + `0008` + `0009`)
 
 * **الحماية والتدقيق (`0002`):**
   * `guard_booking_update()`: يمنع تعديل سجل الحجز خارج السياق الداخلي (`karya.allow_internal_booking_mutation = 'on'`) ويحمي `deposit_policy_snapshot` من التعديل.
@@ -71,6 +72,10 @@ source_of_truth: actual_code
   * `auto_complete_returned_bookings(...)`: إتمام تلقائي للحجوزات المعادة المستقرة بعد 48 ساعة دون نزاعات مفتوحة.
 * **التحصين الأمني الإلزامي لـ RPCs (`0008`):**
   * إلغاء الصلاحيات العامة (`REVOKE ALL FROM PUBLIC, anon, authenticated`) على دوال الانتقالات، التسوية، الجدولة، والتحقق وحصر تنفيذها بـ `service_role`.
+* **فرض مصدر الكتالوج وسلامة أسطول الوكالات (`0009`):**
+  * ربط `agency_cars.catalog_id` إجبارياً بـ `car_catalog(id)` مع `ON DELETE RESTRICT` وحماية حذف الموديلات المستعملة داخل `admin_delete_catalog_car`.
+  * Trigger `enforce_agency_car_catalog_integrity()` لمنع إدراج `catalog_id` فارغ أو تغيير `brand`/`model` بشكل مستقل عن الكتالوج.
+  * تشديد `agency_add_catalog_car` و`agency_update_car` لاشتقاق الهوية والصورة الافتراضية حصراً من `car_catalog` والتحقق الخادمي من الأسعار والضمانة وسنة الصنع والوقود وناقل الحركة والمقاعد.
 
 ---
 

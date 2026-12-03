@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { STARTER_CARS } from '../../data/starterData';
 
 const ROOT_DIR = path.resolve(__dirname, '../../..');
 
@@ -10,6 +9,7 @@ describe('Karya Visual Identity & Regression Verification (Phase 07.4)', () => {
   const indexHtml = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf-8');
   const carOfferCard = fs.readFileSync(path.join(ROOT_DIR, 'src/components/CarOfferCard.tsx'), 'utf-8');
   const customerPortal = fs.readFileSync(path.join(ROOT_DIR, 'src/components/CustomerPortal.tsx'), 'utf-8');
+  const starterData = fs.readFileSync(path.join(ROOT_DIR, 'src/data/starterData.ts'), 'utf-8');
   const scrollRevealHook = fs.readFileSync(path.join(ROOT_DIR, 'src/lib/useKaryaScrollReveal.ts'), 'utf-8');
 
   it('1. Guarantees content visibility by default without relying on JS Scroll Reveal', () => {
@@ -59,19 +59,15 @@ describe('Karya Visual Identity & Regression Verification (Phase 07.4)', () => {
     expect(indexCss).toMatch(/body,\s*button,\s*input,\s*select,\s*textarea\s*\{[^}]*font-family:\s*var\(--font-sans\)/);
   });
 
-  it('5. Protects demo agencies and verified badges across all cities and route transitions', () => {
-    // STARTER_CARS contains demo agencies with ratings and badges
-    expect(STARTER_CARS.length).toBeGreaterThanOrEqual(6);
-    const demo1 = STARTER_CARS.find((c) => c.agency_id === 'demo-agency-1');
-    expect(demo1).toBeDefined();
-    expect(demo1?.agency_name).toContain('أطلس كار');
-    expect(demo1?.agency_trusted_badge).toBe(true);
-
-    // CustomerPortal sets agency_verified: true on demo fallbacks
-    expect(customerPortal).toContain('agency_verified: true, is_demo: true');
-
-    // CustomerPortal assigns selected city when falling back
-    expect(customerPortal).toContain('city: cityToLoad');
+  it('5. Enforces fail-closed live database listings with zero demo vehicles or starter fallbacks', () => {
+    expect(starterData).not.toContain('STARTER_CARS');
+    expect(starterData).not.toContain('STARTER_CATALOG');
+    expect(customerPortal).not.toContain('STARTER_CARS');
+    expect(customerPortal).not.toContain('is_demo');
+    expect(customerPortal).toContain('get_nearby_cars');
+    expect(customerPortal).toContain('setCars([])');
+    expect(customerPortal).toContain('setDbConnected(false)');
+    expect(customerPortal).toContain('setLoadError(');
   });
 
   it('6. Preserves Atlantic brand palette tokens (#173B57, #256A9A, #D49A42)', () => {

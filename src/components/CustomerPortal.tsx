@@ -26,7 +26,6 @@ import { useKaryaRealtimeSync } from '../lib/useKaryaRealtimeSync';
 import { useKaryaScrollReveal } from '../lib/useKaryaScrollReveal';
 import {
   HERO_IMAGE_URL,
-  STARTER_CARS,
   resolveCatalogImage,
 } from '../data/starterData';
 import { AgencyGroupList } from './AgencyGroupList';
@@ -157,21 +156,12 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     }
     setLoadError(null);
 
-    if (!isSupabaseConfigured && !import.meta.env.PROD) {
-      const demoCityCars = STARTER_CARS.filter(
-        (c) => c.city.toLowerCase() === cityToLoad.toLowerCase(),
-      ).map((c) => ({ ...c, agency_verified: true, is_demo: true }));
-      setCars(
-        demoCityCars.length > 0
-          ? demoCityCars
-          : STARTER_CARS.slice(0, 3).map((c) => ({
-              ...c,
-              city: cityToLoad,
-              agency_verified: true,
-              is_demo: true,
-            })),
-      );
+    if (!isSupabaseConfigured) {
+      setCars([]);
       setDbConnected(false);
+      setLoadError(
+        'تعذر الاتصال بقاعدة البيانات حالياً. يرجى التحقق من تهيئة الاتصال وإعادة المحاولة.',
+      );
       setLoadingCars(false);
       return;
     }
@@ -235,46 +225,19 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
             distance_km: row.distance_km != null ? Number(row.distance_km) : null,
             is_booked: Boolean(row.is_booked),
             booked_until: row.booked_until ? String(row.booked_until) : null,
-            is_demo: false,
           };
         });
 
-      if (mapped.length === 0) {
-        const demoCityCars = STARTER_CARS.filter(
-          (c) => c.city.toLowerCase() === cityToLoad.toLowerCase(),
-        ).map((c) => ({ ...c, agency_verified: true, is_demo: true }));
-        setCars(
-          demoCityCars.length > 0
-            ? demoCityCars
-            : STARTER_CARS.slice(0, 3).map((c) => ({
-                ...c,
-                city: cityToLoad,
-                agency_verified: true,
-                is_demo: true,
-              })),
-        );
-        setDbConnected(false);
-      } else {
-        setCars(mapped);
-        setDbConnected(true);
-      }
+      setCars(mapped);
+      setDbConnected(true);
+      setLoadError(null);
       setLoadingCars(false);
     } catch {
-      const demoCityCars = STARTER_CARS.filter(
-        (c) => c.city.toLowerCase() === cityToLoad.toLowerCase(),
-      ).map((c) => ({ ...c, agency_verified: true, is_demo: true }));
-      setCars(
-        demoCityCars.length > 0
-          ? demoCityCars
-          : STARTER_CARS.slice(0, 3).map((c) => ({
-              ...c,
-              city: cityToLoad,
-              agency_verified: true,
-              is_demo: true,
-            })),
-      );
+      setCars([]);
       setDbConnected(false);
-      setLoadError(null);
+      setLoadError(
+        'تعذر الاتصال بقاعدة البيانات أو التحقق من السيارات المتاحة حالياً. يرجى المحاولة مرة أخرى.',
+      );
       setLoadingCars(false);
     }
   };
@@ -652,20 +615,6 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   ? `الوكالات المتاحة في ${getCityLabelAr(selectedCity)}`
                   : `السيارات المتاحة في ${getCityLabelAr(selectedCity)}`}
               </h2>
-              {!dbConnected && !loadingCars && cars.length > 0 && (
-                <span className="inline-flex items-center gap-2 text-xs">
-                  <span className="text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5 font-semibold">
-                    عروض توضيحية
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onGoToAgency}
-                    className="font-bold text-[var(--karya-action)] hover:underline"
-                  >
-                    سجل وكالتك الآن
-                  </button>
-                </span>
-              )}
             </div>
           </div>
 
@@ -961,23 +910,37 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
           <div className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] p-12 text-center space-y-3">
             <CarFront className="w-10 h-10 text-slate-300 mx-auto" aria-hidden="true" />
             <h3 className="font-bold text-lg text-[var(--karya-primary)]">
-              لا توجد سيارات مطابقة حالياً
+              {cars.length === 0
+                ? `لا توجد سيارات متاحة حالياً في ${getCityLabelAr(selectedCity)}`
+                : 'لا توجد سيارات مطابقة حالياً'}
             </h3>
             <p className="text-sm text-[var(--karya-text-muted)]">
-              جرّب إزالة أحد الفلاتر أو اختيار مدينة أخرى.
+              {cars.length === 0
+                ? 'يمكنك اختيار مدينة أخرى أو الانضمام كوكالة معتمدة لعرض سياراتك.'
+                : 'جرّب إزالة أحد الفلاتر أو اختيار مدينة أخرى.'}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setBrandFilter('all');
-                setTransmissionFilter('all');
-                setMaxDailyPriceFilter(null);
-                setZeroDepositOnly(false);
-              }}
-              className="inline-flex items-center gap-1.5 mt-2 px-5 py-2.5 rounded-lg bg-[var(--karya-primary)] text-white text-sm font-bold hover:bg-[var(--karya-primary-hover)] transition-colors"
-            >
-              إعادة تعيين الفلاتر
-            </button>
+            {cars.length === 0 ? (
+              <button
+                type="button"
+                onClick={onGoToAgency}
+                className="inline-flex items-center gap-1.5 mt-2 px-5 py-2.5 rounded-lg bg-[var(--karya-primary)] text-white text-sm font-bold hover:bg-[var(--karya-primary-hover)] transition-colors"
+              >
+                سجل وكالتك الآن
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setBrandFilter('all');
+                  setTransmissionFilter('all');
+                  setMaxDailyPriceFilter(null);
+                  setZeroDepositOnly(false);
+                }}
+                className="inline-flex items-center gap-1.5 mt-2 px-5 py-2.5 rounded-lg bg-[var(--karya-primary)] text-white text-sm font-bold hover:bg-[var(--karya-primary-hover)] transition-colors"
+              >
+                إعادة تعيين الفلاتر
+              </button>
+            )}
           </div>
         ) : viewMode === 'agencies' ? (
           <AgencyGroupList

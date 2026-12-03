@@ -44,7 +44,6 @@ import { compressImageFile, formatFileSize } from '../lib/imageCompression';
 import {
   KNOWN_ECONOMIC_BRANDS,
   MAX_CATALOG_CARS,
-  STARTER_CATALOG,
   mapCatalogRow,
 } from '../data/starterData';
 import { useModalAccessibility } from '../lib/useModalAccessibility';
@@ -159,9 +158,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       setCatalog(
         Array.isArray(payload.catalog) && payload.catalog.length > 0
           ? payload.catalog.map((r) => mapCatalogRow(r as Record<string, any>))
-          : !isSupabaseConfigured && !import.meta.env.PROD
-            ? STARTER_CATALOG
-            : [],
+          : [],
       );
       const mergedSettings = mergePlatformSettings(
         ((payload.platform_settings ?? payload.settings) as Partial<PlatformSettings> | undefined) ||
@@ -485,7 +482,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
 
   const openReceiptPreview = async (b: AgencyBookingRecord) => {
     const receiptPath = b.receipt_url;
-    if (!receiptPath || receiptPath.startsWith('local://')) return;
+    if (!receiptPath || !receiptPath.startsWith('receipts/')) return;
     setReceiptLoadingId(b.id);
     setErrorMsg(null);
     try {
@@ -1063,7 +1060,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                             {statusMeta.label}
                           </span>
 
-                          {b.receipt_url && !b.receipt_url.startsWith('local://') && (
+                          {b.receipt_url && b.receipt_url.startsWith('receipts/') && (
                             <button
                               type="button"
                               disabled={receiptLoadingId === b.id}

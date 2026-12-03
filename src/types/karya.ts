@@ -115,7 +115,6 @@ export interface CarOffer {
   distance_km: number | null;
   is_booked?: boolean;
   booked_until?: string | null;
-  is_demo?: boolean;
 }
 
 export interface CreatedBooking {
@@ -151,7 +150,6 @@ export interface CreatedBooking {
   return_checklist?: HandoverChecklistSnapshot | null;
   has_review?: boolean;
   customer_access_token?: string;
-  is_demo?: boolean;
 }
 
 export interface AgencyProfile {

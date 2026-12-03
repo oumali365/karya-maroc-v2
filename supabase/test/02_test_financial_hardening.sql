@@ -47,21 +47,31 @@ END $$;
 DO $$
 DECLARE
     v_agency_id UUID;
+    v_catalog_id UUID;
     v_car_id UUID;
     v_booking_id UUID;
     v_booking public.bookings;
     v_failed BOOLEAN := false;
 BEGIN
-    -- Setup test agency and car
+    -- Setup test agency, catalog model, and car
     INSERT INTO public.agencies (name, phone, city, verification_status)
     VALUES ('وكالة اختبار المالية', '0611002233', 'Casablanca', 'verified')
     RETURNING id INTO v_agency_id;
 
+    INSERT INTO public.car_catalog (brand, model, category, seats, default_fuel, default_transmission)
+    VALUES ('Renault', 'Clio 5', 'Économique', 5, 'diesel', 'manual')
+    ON CONFLICT DO NOTHING;
+
+    SELECT id INTO v_catalog_id
+    FROM public.car_catalog
+    WHERE LOWER(TRIM(brand)) = 'renault' AND LOWER(TRIM(model)) = 'clio 5'
+    LIMIT 1;
+
     INSERT INTO public.agency_cars (
-        agency_id, brand, model, daily_price, deposit_amount, city, status, primary_image_url
+        agency_id, catalog_id, brand, model, daily_price, deposit_amount, city, status, primary_image_url
     )
     VALUES (
-        v_agency_id, 'Renault', 'Clio 5', 300.00, 1000, 'Casablanca', 'available', 'https://example.com/clio.jpg'
+        v_agency_id, v_catalog_id, 'Renault', 'Clio 5', 300.00, 1000, 'Casablanca', 'available', 'https://example.com/clio.jpg'
     )
     RETURNING id INTO v_car_id;
 
