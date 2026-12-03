@@ -61,8 +61,8 @@
                 └────────────────────┬────────────────────┘
                                      ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ قاعدة البيانات والتخزين — Supabase (migrations/0001..0008 + seed.sql)    │
-│  • 15 جدولاً + 65 دالة/RPC + 29 سياسة RLS + 9 Triggers                  │
+│ قاعدة البيانات والتخزين — Supabase (migrations/0001..0009 + seed.sql)    │
+│  • 15 جدولاً + 66 دالة/RPC متميزة + 29 سياسة RLS + 10 Triggers         │
 │  • قفل ذري FOR UPDATE + قيد EXCLUDE USING gist (btree_gist)             │
 │  • محرك الحالات الموحد transition_booking_status + سجل التدقيق          │
 │  • حاوية payment-receipts خاصة (public = false) + حاوية car-photos     │
@@ -110,7 +110,7 @@
 | `0009_enforce_catalog_source_and_agency_car_integrity.sql` | فرض `catalog_id` إلزامي برابط `ON DELETE RESTRICT`، زناد `enforce_agency_car_catalog_integrity` لمنع التلاعب بالموديل، تشديد فحص المدخلات الخادمي، وحماية الكتالوج من الحذف الهدام |
 | `seed.sql` | بيانات التأسيس: المدن المغربية · البنوك · الإعدادات الافتراضية · **كتالوج 15 موديلاً** |
 
-**إحصاءات قاعدة البيانات**: 15 جدولاً · 68 دالة/RPC · 29 سياسة RLS · 10 Triggers.
+**إحصاءات قاعدة البيانات**: 15 جدولاً · 66 دالة/RPC متميزة (`74` تعريفاً) · 29 سياسة RLS · 10 Triggers.
 
 ---
 
@@ -131,7 +131,7 @@
 
 | البوابة والوظيفة | المكونات |
 |:---|:---|
-| **العميل والهبوط** (14) | `CustomerPortal` · `CitySelector` · `AgencyGroupList` · `CarOfferCard` · `CarImage` · `BookingModal` · `BankTransferCheckout` · `BankLogo` · `MyBookingsView` · `FaqSection` · `FloatingWhatsAppButton` · `HowItWorksSection` · `TrustSafetySection` · `PartnerAgenciesSection` · `Footer` |
+| **العميل والهبوط** (15) | `CustomerPortal` · `CitySelector` · `AgencyGroupList` · `CarOfferCard` · `CarImage` · `BookingModal` · `BankTransferCheckout` · `BankLogo` · `MyBookingsView` · `FaqSection` · `FloatingWhatsAppButton` · `HowItWorksSection` · `TrustSafetySection` · `PartnerAgenciesSection` · `Footer` |
 | **الوكالة الشريكة** (1) | `AgencyPortal` (إدارة الأسطول، إضافة سيارات الكتالوج، متابعة الحجوزات، تسليم وإرجاع) |
 | **الإدارة والمالية** (3) | `AdminConsole` · `AdminPinModal` · `AdminPlatformBanksManager` (إدارة حسابات وبنوك المنصة والشعارات) |
 | **مؤشرات النظام** (1) | `StagesStatusBoard` (لوحة متابعة مراحل P0–P5 ومؤشرات الجاهزية التشغيلية) |
@@ -155,7 +155,7 @@
 | الحالة | الانتقالات المسموحة |
 |:---|:---|
 | `pending_payment` | → `payment_uploaded` · `cancelled` *(تلقائياً بعد ساعتين عبر Cron إذا لم يُرفع وصل)* |
-| `payment_uploaded` | → `payment_verified` · `confirmed` · `rejected` · `refund_requested` · `cancelled` |
+| `payment_uploaded` | → `pending_payment` *(عند رفض الوصل إدارياً مع مهلة +24h)* · `payment_verified` · `confirmed` · `rejected` · `refund_requested` · `cancelled` |
 | `payment_verified` | → `confirmed` · `ready_for_pickup` · `car_delivered` · `rejected` · `refund_requested` · `disputed` · `cancelled` |
 | `confirmed` | → `ready_for_pickup` · `car_delivered` · `rejected` · `refund_requested` · `disputed` · `cancelled` |
 | `ready_for_pickup` | → `car_delivered` · `disputed` · `refund_requested` · `cancelled` |
@@ -163,7 +163,7 @@
 | `rental_in_progress` | → `returned` · `completed` · `disputed` |
 | `returned` | → `completed` · `disputed` |
 | `completed` | → `disputed` *(حالة مغلقة باستثناء فتح نزاع لاحق)* |
-| `rejected` | → `payment_verified` *(عند إعادة التعيين لوكالة بديلة)* · `refund_requested` · `refunded` |
+| `rejected` | → `payment_uploaded` *(إعادة رفع وصل مصحح)* · `payment_verified` *(عند إعادة التعيين لوكالة بديلة)* · `refund_requested` · `refunded` |
 | `refund_requested` | → `refunded` · `payment_verified` · `disputed` |
 | `disputed` | → `completed` · `refund_requested` · `refunded` · `cancelled` |
 
@@ -218,7 +218,7 @@ CRON_SECRET=
 | **عدد حالات الحجز؟** | 14 حالة |
 | **الحالات النهائية؟** | `refunded` · `cancelled` |
 | **عدد الترحيلات؟** | **9 ملفات** (`0001` → `0009`) + `seed.sql` |
-| **إحصاءات DB؟** | 15 جدولاً · 68 RPC · 29 RLS · 10 Triggers |
+| **إحصاءات DB؟** | 15 جدولاً · 66 دالة/RPC متميزة · 29 RLS · 10 Triggers |
 | **عدد نقاط API؟** | 14 نقطة |
 | **عدد المكونات؟** | **20 مكوّناً** متجاوباً وفق نظام التصميم المعتمد |
 | **عدد الاختبارات؟** | **66 اختباراً** بنسبة نجاح 100% عبر 6 أجنحة اختبار برمجية |

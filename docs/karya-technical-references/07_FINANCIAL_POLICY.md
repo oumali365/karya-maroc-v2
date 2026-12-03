@@ -161,7 +161,7 @@ REVOKE SELECT (recipient_rib)       ON public.payouts  FROM anon, authenticated;
 |:---|:---|
 | **`AdminPlatformBanksManager.tsx`** | مكون متخصص لإدارة حسابات وبنوك المنصة: إضافة، تعديل، نسخ رقم الحساب، تبديل التفعيل (`toggle_platform_bank`)، ورفع الشعار خادمياً. |
 | **نافذة رفض الوصل (`reject_payment`)** | نافذة منبثقة تفرض تدوين سبب الرفض، تعيد الحجز إلى `pending_payment`، وتمدد الصلاحية 24 ساعة مع إظهار أخطاء الـ API بوضوح. |
-| **نافذة حسم النزاع (`resolve_dispute`)** | نافذة منبثقة تعرض فقط أنماط SQL المعتمدة (`full_refund`, `full_agency_payout`, `split_custom`) مع تحقق تفاعلي من معادلة الصيانة. |
+| **نافذة حسم النزاع (`resolve_dispute`)** | نافذة منبثقة تعرض فقط أنماط SQL المعتمدة (`resolved_customer`, `resolved_agency`, `resolved_split`) مع تحقق تفاعلي من معادلة الصيانة. |
 | **تخصيص عمولة الوكالة (`commission_override`)** | إمكانية تخصيص نسبة عمولة خاصة للوكالة (تظهر بشارة مخصصة) وحفظها أو تصفيرها للعودة إلى النسبة الافتراضية. |
 | **التحقق الآلي (`karyaAdminFinancialUi.test.tsx`)** | حزمة اختبارات شاملة (7 اختبارات) تؤكد عمل كافة التدفقات المالية أعلاه بنسبة نجاح 100%. |
 

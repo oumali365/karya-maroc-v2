@@ -134,7 +134,7 @@
 
 #### تفاصيل إجراءات الإدارة المالية في `/api/admin/action`:
 - **`reject_payment`:** رفض وصل الدفع غير المطابق مع تدوين سبب الرفض الإلزامي في `payment_rejection_reason`، وتحويل الحجز إلى `pending_payment` وتمديد صلاحيته 24 ساعة.
-- **`resolve_dispute`:** حسم النزاع المالي باختيار أحد الأنماط الثلاثة المدعومة (`full_refund` / `full_agency_payout` / `split_custom`) مع التحقق الصارم من معادلة الصيانة `retained + refunded = commission`.
+- **`resolve_dispute`:** حسم النزاع المالي باختيار أحد الأنماط الثلاثة المدعومة (`resolved_customer` / `resolved_agency` / `resolved_split`) مع التحقق الصارم من معادلة الصيانة `retained + refunded = commission`.
 - **`upsert_platform_bank`:** إضافة أو تعديل بنك/وكالة أداء للمنصة مع رفع الشعار عبر الخادم ودعم رقم الحساب المرن.
 - **`toggle_platform_bank`:** تفعيل أو تعطيل حساب بنكي للمنصة.
 - **`manage_agency_perks`:** منح شارة الثقة، تعديل أولوية الظهور، وتخصيص نسبة العمولة `commission_override` لوكالة محددة (أو تصفيرها للعودة للنسبة الافتراضية).

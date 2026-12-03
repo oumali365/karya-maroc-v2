@@ -469,7 +469,36 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
 
         const { data, error } = await supabase
           .from('bookings')
-          .select('*, agencies(name), agency_cars(brand, model, primary_image_url, city)')
+          .select(
+            [
+              'id',
+              'booking_code',
+              'agency_id',
+              'agency_car_id',
+              'pickup_location',
+              'days',
+              'daily_price',
+              'deposit_amount',
+              'min_license_years_required',
+              'rental_terms_snapshot',
+              'total_amount',
+              'commission_amount',
+              'agency_payout_amount',
+              'delivery_at',
+              'status',
+              'customer_phone',
+              'selected_bank_code',
+              'agency_ack_status',
+              'dispute_flag',
+              'rejected_reason',
+              'refund_allowed_by_admin',
+              'delivery_checklist',
+              'return_checklist',
+              'created_at',
+              'agencies(name)',
+              'agency_cars(brand, model, primary_image_url, city)',
+            ].join(', '),
+          )
           .order('created_at', { ascending: false });
 
         if (!error && Array.isArray(data) && active) {
@@ -496,6 +525,8 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
               agency_payout_amount: Number(row.agency_payout_amount),
               delivery_at: String(row.delivery_at),
               status: row.status,
+              customer_phone: row.customer_phone ?? undefined,
+              selected_bank_code: row.selected_bank_code ?? undefined,
               agency_ack_status: row.agency_ack_status ?? 'pending',
               dispute_flag: row.dispute_flag ?? null,
               rejected_reason: row.rejected_reason ?? null,

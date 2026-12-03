@@ -9,7 +9,7 @@
 | **الوضع** | 🔒 Read-Only Audit (بدون أي تعديل/إنشاء/حذف/نشر) |
 | **النسخة** | 1.0 |
 | **آخر تحديث** | 2026-12-03 |
-| **مصدر الحقيقة** | الكود الفعلي: `src/` · `api/` · `server.ts` · `supabase/migrations/` (0001..0009) · `src/lib/__tests__/` |
+| **مصدر الحقيقة** | الكود الفعلي: `src/` · `api/` · `server.ts` · `supabase/migrations/` (0001..0010) · `supabase/test/01..06` · `src/lib/__tests__/` |
 | **حالة البيئة الحية** | ⚠️ **UNVERIFIED** — لم يتم الاتصال بقاعدة بيانات حية أو لوحة Vercel |
 
 ---
@@ -55,12 +55,12 @@
 | **نواة الأعمال والترحيلات SQL** | 🟢 HIGH | 15 جدولاً · محرك حالات 14 حالة · قيد GiST · تسعير خادمي · RLS كامل · صلابة مالية (0007) · فرض كتالوج (0009) |
 | **التحديثات الأخيرة والتحصين** | 🟢 HIGH | Fail-Closed + اجتثاث الديمو (RESOLVED) · اكتمال الإدارة المالية (0007 — RESOLVED) · عزل Cron (RESOLVED) |
 | **قنوات التحقق والتكاملات الحية** | 🔴 MISSING | لا OTP · لا WhatsApp Cloud API · لا بوابات دفع · لا تحليلات · لا Sentry · لا CI/CD |
-| **حزمة الاختبارات** | 🟢 100% | 66 اختباراً عبر 6 أجنحة · صفر أخطاء `tsc --noEmit` |
+| **حزمة الاختبارات** | 🟢 100% | 67 اختباراً عبر 6 أجنحة · صفر أخطاء `tsc --noEmit` |
 
 ### 🔒 حدود التحقق
 
 > [!IMPORTANT]
-> جميع النتائج المتعلقة بقاعدة البيانات وبيئة الإنتاج مستخرجة حصراً من قراءة ملفات المشروع المصدرية والترحيلات (`supabase/migrations/0001..0008`, `supabase/seed.sql`) دون اتصال مباشر بقاعدة بيانات Supabase حية أو لوحة Vercel. لذا تبقى حالة البيئة الحية مصنفة كـ **UNVERIFIED** صراحةً.
+> جميع النتائج المتعلقة بقاعدة البيانات وبيئة الإنتاج مستخرجة حصراً من قراءة ملفات المشروع المصدرية والترحيلات (`supabase/migrations/0001..0010`, `supabase/seed.sql`, `supabase/test/01..06`) دون اتصال مباشر بقاعدة بيانات Supabase حية أو لوحة Vercel. لذا تبقى حالة البيئة الحية مصنفة كـ **UNVERIFIED** صراحةً.
 
 ---
 
@@ -106,9 +106,9 @@
 |---|---|
 | **Frontend (`src/`)** | 20 مكوناً في `src/components/` · 8 وحدات مساعدة/Hooks في `src/lib/` · `src/types/karya.ts` · 6 صور في `src/assets/images/` |
 | **Backend (`src/server/` + `api/` + `server.ts`)** | 7 وحدات: `security.ts`, `http.ts`, `supabaseAdmin.ts`, `bookingHandlers.ts`, `adminHandlers.ts`, `agencyHandlers.ts`, `cronHandlers.ts` ← تُستدعى من `server.ts` و14 نقطة في `api/` |
-| **الاختبارات (66 اختباراً / 6 ملفات)** | `karyaPolicyAndSecurity.test.ts` · `karyaCatalogEnforcement.test.ts` · `karyaCronHandlers.test.ts` · `karyaAdminHandlers.test.ts` · `karyaAdminFinancialUi.test.tsx` · `karyaVisualRegression.test.ts` |
-| **اختبارات PostgreSQL** | `supabase/test/01..05` (غير مرتبطة بـ Runner تلقائي) |
-| **قاعدة البيانات** | 9 ملفات ترحيل (0001–0009) + `supabase/seed.sql` |
+| **الاختبارات (67 اختباراً / 6 ملفات)** | `karyaPolicyAndSecurity.test.ts` (23) · `karyaCatalogEnforcement.test.ts` (11) · `karyaCronHandlers.test.ts` (8) · `karyaAdminHandlers.test.ts` (11) · `karyaAdminFinancialUi.test.tsx` (7) · `karyaVisualRegression.test.ts` (7) |
+| **اختبارات PostgreSQL** | `supabase/test/01..06` (غير مرتبطة بـ Runner تلقائي على DB حية) |
+| **قاعدة البيانات** | 10 ملفات ترحيل (0001–0010) + `supabase/seed.sql` |
 
 ### 1.5 شجرة المشروع المختصرة 🟢 HIGH
 
@@ -169,7 +169,7 @@
 ## 3. 🗄️ قاعدة البيانات
 
 > [!IMPORTANT]
-> **تصريح إلزامي:** جميع المعطيات التالية مستخرجة حصراً من ملفات المشروع (`supabase/migrations/0001..0008` و`supabase/seed.sql`). لم يتسنَّ الاتصال بقاعدة البيانات الفعلية، لذا تطبيق الترحيلات ووجود البيانات وحالة RLS في البيئة الحية يظل **UNVERIFIED**.
+> **تصريح إلزامي:** جميع المعطيات التالية مستخرجة حصراً من ملفات المشروع (`supabase/migrations/0001..0009` و`supabase/seed.sql`). لم يتسنَّ الاتصال بقاعدة البيانات الفعلية، لذا تطبيق الترحيلات ووجود البيانات وحالة RLS في البيئة الحية يظل **UNVERIFIED**.
 
 ### 3.1 الجداول الموجودة (15 جدولاً في `0001_extensions_and_core_tables.sql` + تعديلات 0007)
 
@@ -209,7 +209,7 @@
 | **`uniq_booking_bank_transfer_ref`** | فهرس فريد جزئي يمنع تكرار `(platform_bank_id, UPPER(TRIM(transfer_reference)))` في الحجوزات النشطة | 0007 |
 | **فهارس الأداء** | `idx_agencies_phone_norm`, `idx_agency_cars_city_status`, `idx_bookings_car_dates`, `idx_bookings_status_expires`, `idx_bookings_access_token_hash`, `idx_bookings_phone_norm`, `idx_payouts_status`, `idx_audit_logs_created`, `idx_complaints_status`, `idx_bookings_returned_settle` (0007), `idx_payouts_booking_type` (0007) | 0001, 0007 |
 
-#### ⚙️ المشغلات (9 Triggers)
+#### ⚙️ المشغلات (10 Triggers)
 
 | المشغل | الغرض |
 |---|---|
@@ -219,16 +219,18 @@
 | `trg_enforce_car_deposit_policy` | سياسة الضمانة 0–3000 |
 | `trg_guard_booking_update` | منع تعديل المبالغ/الحالة خارج المحرك |
 | `trg_bookings_broadcast_event` (0006) | بث Realtime/Notify بدون PII |
+| `trg_enforce_agency_car_catalog_integrity` (0009) | فرض `catalog_id` ومنع التلاعب بالموديل/الماركة |
 
-#### 🔧 دوال قاعدة البيانات (RPCs / Functions — 67+ تعريفاً)
+#### 🔧 دوال قاعدة البيانات (RPCs / Functions — 66 دالة متميزة / 74 تعريفاً)
 
 | الترحيل | عدد الدوال | أبرزها |
 |---|:---:|---|
 | 0002 | 12 | `transition_booking_status`, `verify_admin_pin` |
 | 0004 | 10 | `create_booking`, `get_nearby_cars`, `submit_payment_receipt`, `request_full_refund`, `cancel_pending_booking` |
 | 0005 | 34 | `login_agency_by_phone`, `register_agency_by_phone`, `agency_get_bookings`, `admin_verify_payment`, `admin_verify_agency` |
-| 0006 | 3 | `expire_stale_pending_bookings`, `auto_complete_returned_bookings`, `get_operational_metrics` |
-| 0007 | 11 | `admin_reject_payment`, `admin_resolve_dispute`, `settle_booking_internal`, `admin_mark_payout_sent`, `admin_upsert_platform_bank`, `admin_toggle_platform_bank` |
+| 0006 | 3 | `karya_emit_booking_event`, `expire_stale_pending_bookings`, `get_operational_metrics` |
+| 0007 | 11 | `admin_reject_payment`, `admin_resolve_dispute`, `settle_booking_internal`, `admin_mark_payout_sent`, `auto_complete_returned_bookings`, `admin_upsert_platform_bank`, `admin_toggle_platform_bank` |
+| 0009 | 4 | `enforce_agency_car_catalog_integrity`, `admin_delete_catalog_car`, `agency_add_catalog_car`, `agency_update_car` |
 
 #### ♿ Row Level Security (0003 & 0008)
 
@@ -248,7 +250,7 @@
 | **تسجيل الدخول وإدارة الجلسات** | الإدارة: كوكي `karya_admin_session` (HttpOnly, SameSite=Lax, Secure إنتاج, 8h, HMAC-SHA256) + Bearer. الوكالة: كوكي `karya_agency_session` (7 أيام, HMAC) + رمز خام `sessionToken` SHA-256 في `agency_sessions`. | 1) `security.ts:11-16`: سر عشوائي عند غياب `ADMIN_SESSION_SECRET` يكسر الجلسات بين نسخ Serverless. 2) `rateLimitStore` Map بالذاكرة غير فعّالة عبر نسخ متوازية. | 🟢 HIGH |
 | **التحقق من الهاتف وWhatsApp OTP** | — | 🔴 **MISSING:** لا تحقق هاتفي ولا WhatsApp OTP (مذكوران كخطة مستقبلية في المرجع 13). | 🟢 HIGH |
 | **استعادة PIN أو كلمة المرور** | الوكالة: زر «نسيت الرمز السري؟» + `reset_agency_pin` (0005:1630) مع إبطال الجلسات. العميل: لا PIN؛ استعلام عبر هاتف+رمز أو `customer_access_token`. | ⚠️ إظهار الرمز السري المؤقت نصاً صريحاً في واجهة الإدارة (`AdminConsole.tsx:296`) دون إرسال آمن أو فرض تغيير فوري. | 🟢 HIGH |
-| **صلاحيات العملاء والوكالات والإدارة** | العميل: لا يرى إلا حجزه. الوكالة: `agency_get_bookings` + `sanitizeAgencyBookingPii` تحجب PII إلا في 5 حالات (`payment_verified`, `confirmed`, `ready_for_pickup`, `car_delivered`, `rental_in_progress`). الإدارة: `service_role` + `admin_*`. | `verify_agency_credentials` و`admin_get_dashboard_data` متاحتان لدور `authenticated` إن سُرِّب JWT. | 🟢 HIGH |
+| **صلاحيات العملاء والوكالات والإدارة** | العميل: لا يرى إلا حجزه (بأعمدة صريحة آمنة في `MyBookingsView.tsx`). الوكالة: `agency_get_bookings` + `sanitizeAgencyBookingPii` تحجب PII إلا في 5 حالات (`payment_verified`, `confirmed`, `ready_for_pickup`, `car_delivered`, `rental_in_progress`). الإدارة: `service_role` + `admin_*`. | تم في الترحيل `0010` سحب جميع الصلاحيات من `PUBLIC`/`anon`/`authenticated` عن `admin_*` و`agency_*` و`verify_agency_credentials` و`log_audit_event` وحصرها في `service_role` فقط (التحقق الحي: `UNVERIFIED`). | 🟢 HIGH |
 | **حماية البيانات الشخصية (PII)** | حجب أعمدة `bookings`/`agencies` في 0003 · عدم تضمين PII في `karya_emit_booking_event` (0006) · إخفاء `receipt_url` عن الوكالة (0005:714). | ⚠️ `recent_bookings` في `localStorage` يتضمن `customer_phone` و`customer_access_token` (عرضة للوصول على أجهزة مشتركة). | 🟢 HIGH |
 | **حماية API** | `verifyCsrfProtection` + `applyRateLimit` + `timingSafeEqual` لـ PIN و`CRON_SECRET`. | 1) `verifyCsrfProtection` يقبل `X-Requested-With` وحده في غياب `Origin/Referer`؛ `handleAdminLogout`/`handleAgencyLogout` لا يستدعيانها. 2) لا CSP ولا X-Frame-Options. | 🟢 HIGH |
 | **إدارة الأسرار** | `.env.example` (9 متغيرات: `ADMIN_PIN`, `ADMIN_SESSION_SECRET`, `CRON_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, إلخ) بدون قيم صلبة. | لا `.env` في مساحة العمل → تهيئة المتغيرات في الإنتاج **UNVERIFIED**. | 🟢 HIGH |
@@ -298,7 +300,7 @@
 
 | التكامل | الغرض | ملفات الربط | حالة التنفيذ | الثقة |
 |---|---|---|:---:|:---:|
-| **Supabase** (DB, Auth, Storage, Realtime) | PostgreSQL + مصادقة Admin اختيارية + `payment-receipts` خاص + `car-photos` + Realtime | `supabase.ts`, `supabaseAdmin.ts`, `useKaryaRealtimeSync.ts`, 0001..0008 | 🟡 IMPLEMENTED بالكود، اتصال حي **UNVERIFIED** | 🟢 HIGH |
+| **Supabase** (DB, Auth, Storage, Realtime) | PostgreSQL + مصادقة Admin اختيارية + `payment-receipts` خاص + `car-photos` + Realtime | `supabase.ts`, `supabaseAdmin.ts`, `useKaryaRealtimeSync.ts`, 0001..0009 | 🟡 IMPLEMENTED بالكود، اتصال حي **UNVERIFIED** | 🟢 HIGH |
 | **Vercel** (Hosting, Serverless, Cron) | استضافة SPA + 14 دالة API + Cron كل 10 دقائق | `vercel.json`, `api/**/*.ts`, `cronHandlers.ts` | 🟡 PARTIAL / UNVERIFIED | 🟢 HIGH |
 | **WhatsApp Cloud API & Meta** | إشعارات/OTP آلي | `FloatingWhatsAppButton.tsx`, `AdminConsole.tsx:434-478` | 🔴 MISSING (روابط `wa.me` يدوية فقط) | 🟢 HIGH |
 | **خدمات الدفع والبنوك** (CMI/Stripe/CFONB) | تحقق آلي/دفع بطاقة/استرداد آلي | `BankTransferCheckout.tsx`, `0007_financial_hardening.sql` | 🔴 MISSING (تحويل يدوي لـ 6 بنوك بـ RIB افتراضية) | 🟢 HIGH |
@@ -401,8 +403,8 @@
 | **02 — المرجع التقني والهندسي** | مطابقة Stack · معمارية BFF · عزل Cron · دمج 0007 و0009 و66 اختباراً | `metadata.json` لا يزال يحتوي إشارة `GEMINI_API` | 🟢 HIGH |
 | **03 — البنية وخارطة الحالات** | آلة الحالات الـ14 · 20 مكوناً · 9 ترحيلات · 66 اختباراً | — | 🟢 HIGH |
 | **04 — مرجع API** | 14 نقطة `/api/` · عقد Cron معزول · تحقق خادمي | — | 🟢 HIGH |
-| **05 — قاعدة البيانات والترحيلات** | 15 جدولاً · 0001..0009 · GiST · مطابقة الكتالوج | الاختبار اليدوي `05_test.sql` قديم المخطط | 🟢 HIGH |
-| **06 — الأمن وثوابت النظام** | RLS · `payment-receipts` · كوكيز HMAC · `timingSafeEqual` · 66 اختباراً | — | 🟢 HIGH |
+| **05 — قاعدة البيانات والترحيلات** | 15 جدولاً · 0001..0010 · `GiST` · إقفال الصلاحيات (`0010`) + جناح `06` · الحي `UNVERIFIED` | المسار B (`0011` دفتر الأستاذ وإعادة التشغيل المحاسبي) مؤجل لحين الاعتماد؛ و`05_test.sql` لم يختبر `agency_update_car` | 🟢 HIGH |
+| **06 — الأمن وثوابت النظام** | RLS · إقفال `0010` · `payment-receipts` · كوكيز HMAC · `timingSafeEqual` · 67 اختباراً | — | 🟢 HIGH |
 | **07 — السياسة المالية** | 10%/90% · معادلة الصيانة · رفض الوصل · بنوك المنصة · اختبارات واجهة التدقيق المالي | — | 🟢 HIGH |
 | **08 — مراحل البناء والجاهزية** | محدث 1.2؛ توافق كامل مع `StagesStatusBoard.tsx` (P0-P3 100%) | — | 🟢 HIGH |
 | **09 — تجربة المنتج والأداء** | Draft/Planned؛ الأساس التصميمي والتجاوب موجودان | تحسينات تجربة العميل والتحويل غير منفذة | 🟢 HIGH |
@@ -411,7 +413,7 @@
 | **12 — دليل تشغيل الإدارة** | محدث لبيان جاهزية `reject_payment`, `resolve_dispute`, `AdminPlatformBanksManager` | — | 🟢 HIGH |
 | **13 — خارطة التنفيذ المستقبلية** | Blueprint يضع الخطط القادمة | 🔵 WhatsApp OTP · التحقق الهاتفي · SEO · الدفع — PLANNED/MISSING | 🟢 HIGH |
 | **14 — التكاملات الخارجية** | Blueprint؛ التكامل الفعلي الوحيد Supabase + Vercel | 🔴 WhatsApp Cloud API والبنكية/الدفع MISSING | 🟢 HIGH |
-| **15 — العمليات والاستجابة** | عزل Cron · تطهير الأخطاء · حل مخاطر الديمو والمالية · 66 اختباراً | 🔴 لا CI/CD · لا Sentry/APM · لا نسخ احتياطي خارج المزود | 🟢 HIGH |
+| **15 — العمليات والاستجابة** | عزل Cron · تطهير الأخطاء · حل مخاطر الديمو والمالية · 67 اختباراً | 🔴 لا CI/CD · لا Sentry/APM · لا نسخ احتياطي خارج المزود | 🟢 HIGH |
 | **16 — التحليلات ومؤشرات الأداء** | مؤشرات التدخل المالي · إدارة البنوك · سجلات Cron مهيكلة · خلو البيانات من التلوث | 🔴 لا أدوات قياس خارجية (GA4/PostHog) · لا تتبع قمع تحويل | 🟢 HIGH |
 
 ---
@@ -436,7 +438,8 @@
 | 2 | فرض الكتالوج والتحقق الخادمي (0009) | `0009_enforce_catalog_source_and_agency_car_integrity.sql` + 11 اختباراً |
 | 3 | دمج الإدارة المالية بالكامل (رفض وصل، حسم نزاع، بنوك، عمولة) | `AdminConsole.tsx`, `AdminPlatformBanksManager.tsx`, `karyaAdminFinancialUi.test.tsx` |
 | 4 | تحصين Cron (عزل ثنائي، مقارنة ثابتة، تطهير، JSON مهيكل) | `cronHandlers.ts`, `karyaCronHandlers.test.ts` |
-| 5 | 66 اختباراً بنسبة 100% + صفر أخطاء `tsc --noEmit` | `src/lib/__tests__/` |
+| 5 | إقفال صلاحيات PostgreSQL في المسار A (`0010` + `MyBookingsView.tsx` + `06`) | `0010_lockdown_permissions_and_rls_grants.sql`, `MyBookingsView.tsx`, `06_test_permissions_and_rls_audit.sql` |
+| 6 | 67 اختباراً بنسبة 100% + صفر أخطاء `tsc --noEmit` | `src/lib/__tests__/` |
 
 ### 🔮 الأولويات المستقبلية (المرحلة القادمة — Stage 4/5)
 

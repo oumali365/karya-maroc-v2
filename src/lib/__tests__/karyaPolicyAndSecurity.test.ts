@@ -601,4 +601,54 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     expect(m0009).toContain('p_catalog_id IS NULL');
     expect(m0009).toContain("'NaN'::NUMERIC");
   });
+
+  it('enforces Track A (0010 permissions lockdown, MyBookingsView explicit columns, and 06 SQL audit suite)', () => {
+    const rootDir = process.cwd();
+
+    const m0010Path = path.join(
+      rootDir,
+      'supabase/migrations/0010_lockdown_permissions_and_rls_grants.sql',
+    );
+    expect(fs.existsSync(m0010Path)).toBe(true);
+    const m0010 = fs.readFileSync(m0010Path, 'utf8');
+    expect(m0010).toContain('BEGIN;');
+    expect(m0010).toContain('COMMIT;');
+    expect(m0010).toContain('REVOKE ALL ON TABLE');
+    expect(m0010).toContain('FROM PUBLIC, anon, authenticated;');
+    expect(m0010).toContain('TO service_role;');
+    expect(m0010).toContain('GRANT EXECUTE ON FUNCTION public.is_admin() TO anon, authenticated, service_role;');
+    expect(m0010).toContain('GRANT EXECUTE ON FUNCTION public.get_agency_verification_status(uuid) TO authenticated, service_role;');
+    expect(m0010).toContain('REVOKE ALL ON FUNCTION public.admin_get_dashboard_data(text) FROM PUBLIC, anon, authenticated;');
+    expect(m0010).toContain('REVOKE ALL ON FUNCTION public.log_audit_event(text, text, text, text, text, jsonb, text) FROM PUBLIC, anon, authenticated;');
+    expect(m0010).toContain('REVOKE ALL ON FUNCTION public.verify_agency_credentials(uuid, text, text) FROM PUBLIC, anon, authenticated;');
+    expect(m0010).toContain('REVOKE ALL ON FUNCTION public.get_operational_metrics() FROM PUBLIC, anon, authenticated;');
+
+    // MyBookingsView must not use wildcard '*' when selecting from bookings
+    const myBookings = fs.readFileSync(
+      path.join(rootDir, 'src/components/MyBookingsView.tsx'),
+      'utf8',
+    );
+    expect(myBookings).not.toMatch(/\.from\(\s*['"]bookings['"]\s*\)\s*\.select\(\s*['"]\*,/);
+    expect(myBookings).toContain('booking_code');
+    expect(myBookings).toContain('customer_phone');
+    expect(myBookings).toContain('selected_bank_code');
+    expect(myBookings).toContain('agencies(name)');
+    expect(myBookings).toContain('agency_cars(brand, model, primary_image_url, city)');
+
+    // 06: Track A SQL Permissions & RLS Audit Suite (T1..T6)
+    const sql6Path = path.join(rootDir, 'supabase/test/06_test_permissions_and_rls_audit.sql');
+    expect(fs.existsSync(sql6Path)).toBe(true);
+    const sql6 = fs.readFileSync(sql6Path, 'utf8');
+    expect(sql6).toMatch(/^\s*BEGIN;/m);
+    expect(sql6).toMatch(/ROLLBACK;\s*$/m);
+    expect(sql6).toContain('ASSERT');
+    expect(sql6).toContain('prorettype <> \'pg_catalog.trigger\'::regtype');
+    expect(sql6).toContain('public.is_admin()');
+    expect(sql6).toContain('public.get_agency_verification_status(uuid)');
+    expect(sql6).toContain('proconfig');
+    expect(sql6).toContain('pg_temp');
+    expect(sql6).toContain('SET LOCAL ROLE authenticated');
+    expect(sql6).toContain('SET LOCAL ROLE anon');
+    expect(sql6).toContain('insufficient_privilege');
+  });
 });

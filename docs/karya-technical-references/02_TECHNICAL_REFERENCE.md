@@ -129,7 +129,7 @@
 | المجال | الثغرة / القلق | الإجراء الإلزامي المطبق |
 |:---|:---|:---|
 | **دوال SQL RPC** | صلاحيات `PUBLIC` افتراضية على `SECURITY DEFINER` | سحب الصلاحيات العامة (`REVOKE EXECUTE FROM PUBLIC, anon, authenticated`) وحصرها في `service_role` (الترحيل `0008`). |
-| **إدارة الجلسات** | أسرار عشوائية بديلة لـ HMAC تُفقد عند إعادة تشغيل Serverless | **فرض** `ADMIN_SESSION_SECRET` و`AGENCY_SESSION_SECRET` في الإنتاج، وكوكيز `HttpOnly; Secure; SameSite=None; Partitioned`. |
+| **إدارة الجلسات** | أسرار عشوائية بديلة لـ HMAC تُفقد عند إعادة تشغيل Serverless | **فرض** `ADMIN_SESSION_SECRET` في الإنتاج (يوقّع كوكيز الإدارة والوكالات معاً، مع تخزين `token_hash` في `agency_sessions`)، وكوكيز `HttpOnly; Secure; SameSite=None; Partitioned`. |
 | **حماية الـ PIN** | تخزين أسرار بالمتصفح | **منع** تخزين PIN نهائياً في المتصفح أو التخزين المحلي، ومقارنته خادمياً بالتجزئة المشفرة. |
 | **أمن التخزين** | كشف وصولات الدفع | حاوية `payment-receipts` خاصة بالكامل (`public = false`) وروابط المعاينة مؤقتة (90 ثانية فقط). |
 

@@ -40,7 +40,7 @@
 
 | # | التكامل | الحالة في الكود | البيئة الحية | الملخص |
 |:---:|---|:---:|:---:|---|
-| 1 | **Supabase** (DB, Auth, Storage, Realtime) | 🟢 IMPLEMENTED | ⚠️ UNVERIFIED | `@supabase/supabase-js ^2.119.0` · 0001..0008 + `seed.sql` · 2 Buckets · قناة `karya:booking-events` |
+| 1 | **Supabase** (DB, Auth, Storage, Realtime) | 🟢 IMPLEMENTED | ⚠️ UNVERIFIED | `@supabase/supabase-js ^2.119.0` · 0001..0009 + `seed.sql` · 2 Buckets · قناة `karya:booking-events` |
 | 2 | **Vercel** (Hosting, Serverless, Cron) | 🟡 PARTIAL | ⚠️ UNVERIFIED | `vercel.json` (SPA + Cron كل 10د) · 14 مساراً في `api/` · كوكيز Partitioned · Rate Limit بالذاكرة |
 | 3 | **WhatsApp** | 🟡 PARTIAL (`wa.me` فقط) | N/A (يدوي) | روابط `https://wa.me/...` فقط · غياب كامل لـ Meta Cloud API وOTP |
 | 4 | **خدمات الدفع والبنوك** | 🟡 PARTIAL (تحويل يدوي) | ⚠️ UNVERIFIED | `platform_banks` (6 قنوات) · رفع وصولات موقّع · `payouts` · فجوات UI في 0007 · لا بوابات آلية |
@@ -379,7 +379,7 @@
 |---|---|
 | **Fail-Safe Supabase** | غياب إعدادات Supabase في الإنتاج → `isSupabaseConfigured = false` → الواجهة تتجنب البيانات التجريبية وتعرض رسائل خطأ عربية دون كشف الأسرار · خادمياً 503 `notConfigured` |
 | **منع التكرار** | `idempotency_keys` لـ: `create_booking`, `submit_payment_receipt`, `request_full_refund`, `admin_verify_payment`, `admin_mark_payout_sent` |
-| **الاختبارات** | `karyaPolicyAndSecurity.test.ts` (vitest) — فحوصات وحدة لسياسات التسعير والضمانة والتحقق النصي من بنية 0001..0008 |
+| **الاختبارات** | `karyaPolicyAndSecurity.test.ts` (vitest) — فحوصات وحدة لسياسات التسعير والضمانة والتحقق النصي من بنية 0001..0009 |
 | **⚠️ فجوة** | **تغيب تماماً اختبارات التكامل الحية** (Integration/E2E) مع Supabase أو Vercel Cron أو أي مزود خارجي · نتائج تشغيل الاختبارات في هذه البيئة **UNVERIFIED** |
 
 ### 11.2 🔵 متطلبات مستقبلية (PLANNED)
