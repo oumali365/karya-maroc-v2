@@ -24,26 +24,7 @@ import { handleCronExpireBookings } from './src/server/cronHandlers.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-const args = process.argv.slice(2);
-let PORT = Number(process.env.PORT && process.env.PORT !== '8080' ? process.env.PORT : 3000);
-let HOST = '0.0.0.0';
-
-for (let i = 0; i < args.length; i++) {
-  const arg = args[i];
-  if (arg === '--port' && args[i + 1]) {
-    PORT = Number(args[i + 1]);
-    i++;
-  } else if (arg.startsWith('--port=')) {
-    PORT = Number(arg.split('=')[1]);
-  } else if (arg === '--host' && args[i + 1]) {
-    HOST = args[i + 1];
-    i++;
-  } else if (arg.startsWith('--host=')) {
-    HOST = arg.split('=')[1];
-  }
-}
-
+const PORT = Number(process.env.PORT && process.env.PORT !== '8080' ? process.env.PORT : 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 
 function adapt(
@@ -121,8 +102,8 @@ async function startServer() {
     }
   }
 
-  app.listen(PORT, HOST, () => {
-    console.log(`Karya server running on http://${HOST}:${PORT}`);
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Karya server running on http://0.0.0.0:${PORT}`);
   });
 }
 
