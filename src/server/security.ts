@@ -6,8 +6,25 @@ export const AGENCY_COOKIE_NAME = 'karya_agency_session';
 export const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 export const AGENCY_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
-const SESSION_SECRET =
-  process.env.ADMIN_SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+const getSessionSecret = (): string => {
+  const secret = process.env.ADMIN_SESSION_SECRET?.trim();
+  if (secret) {
+    return secret;
+  }
+
+  const isProduction =
+    process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+
+  if (isProduction) {
+    throw new Error(
+      '[CRITICAL SECURITY ERROR] ADMIN_SESSION_SECRET environment variable is missing in production! Serverless session validation requires a persistent secret.',
+    );
+  }
+
+  return 'karya-local-dev-fallback-secret-key-32bytes-min';
+};
+
+const SESSION_SECRET = getSessionSecret();
 
 interface RateLimitBucket {
   count: number;
