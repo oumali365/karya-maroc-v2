@@ -18,10 +18,11 @@ import {
   parseCookies,
   resetRateLimit,
   safeSecretCompare,
+  sanitizeDatabaseErrorMessage,
   verifyCsrfProtection,
   verifySignedToken,
 } from './security.ts';
-import { getServerSupabaseConfig, getSupabaseServiceClient } from './supabaseAdmin.ts';
+import { getSupabaseServiceClient } from './supabaseAdmin.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -119,54 +120,34 @@ export async function handleAdminVerifyPin(req: ApiRequest, res: ApiResponse) {
     }
   } else {
     const supabase = getSupabaseServiceClient();
-    const { url, anonKey } = getServerSupabaseConfig();
-
-    if (supabase) {
-      const { data, error } = await supabase.rpc('verify_admin_pin', { p_pin: submittedPin });
-      if (!error) {
-        if (data === true) {
-          verified = true;
-        } else {
-          return res.status(401).json({
-            ok: false,
-            error: 'الرمز السري غير صحيح. يرجى التحقق والمحاولة مرة أخرى.',
-          });
-        }
-      }
-    } else if (url && anonKey) {
-      try {
-        const rpcRes = await fetch(`${url}/rest/v1/rpc/verify_admin_pin`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            apikey: anonKey,
-            Authorization: `Bearer ${anonKey}`,
-          },
-          body: JSON.stringify({ p_pin: submittedPin }),
-        });
-        if (rpcRes.ok) {
-          const rpcData = (await rpcRes.json()) as unknown;
-          if (rpcData === true) {
-            verified = true;
-          } else {
-            return res.status(401).json({
-              ok: false,
-              error: 'الرمز السري غير صحيح. يرجى التحقق والمحاولة مرة أخرى.',
-            });
-          }
-        }
-      } catch {
-        // Fall through to 503
-      }
-    }
-
-    if (!verified) {
+    if (!supabase) {
       return res.status(503).json({
         ok: false,
         notConfigured: true,
         correlationId,
         error:
-          'لم يتم تفعيل الرمز السري للإدارة بعد (عبر متغير الخادم ADMIN_PIN أو دالة verify_admin_pin في قاعدة Supabase الجديدة).',
+          'لم يتم تفعيل الرمز السري للإدارة بعد (عبر متغير الخادم ADMIN_PIN أو تهيئة service_role للتحقق عبر verify_admin_pin).',
+      });
+    }
+
+    const { data, error } = await supabase.rpc('verify_admin_pin', { p_pin: submittedPin });
+    if (error) {
+      return res.status(500).json({
+        ok: false,
+        correlationId,
+        error: sanitizeDatabaseErrorMessage(
+          error.message,
+          'تعذر التحقق من الرمز السري للإدارة حالياً.',
+        ),
+      });
+    }
+
+    if (data === true) {
+      verified = true;
+    } else {
+      return res.status(401).json({
+        ok: false,
+        error: 'الرمز السري غير صحيح. يرجى التحقق والمحاولة مرة أخرى.',
       });
     }
   }
@@ -213,7 +194,9 @@ export async function handleAdminDashboard(req: ApiRequest, res: ApiResponse) {
     typeof supabase.from === 'function'
       ? supabase
           .from('platform_banks')
-          .select('*')
+          .select(
+            'id, code, short_name, display_name_ar, account_holder_name, rib, logo_url, channel_type, sort_order, is_active, created_at',
+          )
           .order('sort_order', { ascending: true })
           .order('created_at', { ascending: true })
       : Promise.resolve({ data: [], error: null });
@@ -227,7 +210,10 @@ export async function handleAdminDashboard(req: ApiRequest, res: ApiResponse) {
   ]);
 
   if (error) {
-    return res.status(400).json({ error: error.message, correlationId });
+    return res.status(400).json({
+      error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تحميل بيانات لوحة الإدارة.'),
+      correlationId,
+    });
   }
 
   const payload = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
@@ -281,7 +267,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
               ? p.idempotencyKey.trim()
               : null,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الإدارة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -298,7 +284,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
           p_reason: reason,
           p_admin_pin: adminPin,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الإدارة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -329,7 +315,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
           p_reason: typeof p.reason === 'string' && p.reason.trim() ? p.reason.trim() : null,
           p_admin_pin: adminPin,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الإدارة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -341,7 +327,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
           p_booking_id: p.bookingId.trim(),
           p_admin_pin: adminPin,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الإدارة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -366,7 +352,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
               : null,
           p_bank_transfer_reference: bankTransferReference,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الإدارة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -412,7 +398,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
           p_is_active: p.isActive ?? true,
           p_admin_pin: adminPin,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الإدارة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -428,7 +414,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
           p_is_active: p.isActive,
           p_admin_pin: adminPin,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الإدارة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -438,7 +424,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
           p_status: p.status,
           p_admin_pin: adminPin,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الإدارة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -448,7 +434,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
           p_new_pin: p.newPin,
           p_admin_pin: adminPin,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الإدارة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -458,7 +444,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
           p_target_car_id: p.targetCarId,
           p_admin_pin: adminPin,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الإدارة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -487,7 +473,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
           p_restriction_level: p.restriction_level ?? null,
           p_reset_warnings: Boolean(p.reset_warnings),
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الإدارة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -498,7 +484,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
           p_admin_note: p.adminNote || null,
           p_admin_pin: adminPin,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الإدارة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -507,7 +493,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
           p_settings: p.settings,
           p_admin_pin: adminPin,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الإدارة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -534,7 +520,10 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
             .from('car-photos')
             .upload(objectPath, buffer, { contentType: mime, upsert: false });
           if (uploadErr) {
-            return res.status(400).json({ error: `تعذر رفع الصورة: ${uploadErr.message}` });
+            return res.status(400).json({
+              error: sanitizeDatabaseErrorMessage(uploadErr.message, 'تعذر رفع صورة السيارة.'),
+              correlationId,
+            });
           }
           const { data: pubData } = supabase.storage.from('car-photos').getPublicUrl(objectPath);
           finalImageUrl = pubData.publicUrl;
@@ -550,7 +539,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
           p_image_url: finalImageUrl,
           p_admin_pin: adminPin,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الإدارة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -559,7 +548,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
           p_catalog_id: p.catalogId,
           p_admin_pin: adminPin,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الإدارة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -568,7 +557,10 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
     }
   } catch (err) {
     return res.status(500).json({
-      error: err instanceof Error ? err.message : 'حدث خطأ غير متوقع في الخادم.',
+      error: sanitizeDatabaseErrorMessage(
+        err instanceof Error ? err.message : undefined,
+        'حدث خطأ غير متوقع في الخادم.',
+      ),
       correlationId,
     });
   }

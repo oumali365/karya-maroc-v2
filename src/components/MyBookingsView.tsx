@@ -275,12 +275,34 @@ function getRefundEligibility(booking: CreatedBooking): {
   };
 }
 
+function sanitizeCustomerRpcError(message: string | undefined, fallback: string): string {
+  if (!message) return fallback;
+  const lower = message.toLowerCase();
+  if (
+    lower.includes('permission denied') ||
+    lower.includes('jwt') ||
+    lower.includes('secret') ||
+    lower.includes('apikey') ||
+    lower.includes('service_role') ||
+    lower.includes('postgres://') ||
+    lower.includes('postgresql://') ||
+    lower.includes('syntax error') ||
+    lower.includes('pgrst') ||
+    lower.includes('function public.') ||
+    lower.includes('violates ')
+  ) {
+    return fallback;
+  }
+  return message;
+}
+
 export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   recentBookings,
   onUpdateBookingStatus,
   onBrowseCars,
 }) => {
   const [accountBookings, setAccountBookings] = useState<CreatedBooking[]>([]);
+  const [accountBookingsError, setAccountBookingsError] = useState<string | null>(null);
   const [lookupBookings, setLookupBookings] = useState<CreatedBooking[]>([]);
 
   const [trackCode, setTrackCode] = useState('');
@@ -465,7 +487,13 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         const {
           data: { session },
         } = await supabase.auth.getSession();
-        if (!session?.user) return;
+        if (!session?.user) {
+          if (active) {
+            setAccountBookings([]);
+            setAccountBookingsError(null);
+          }
+          return;
+        }
 
         const { data, error } = await supabase
           .from('bookings')
@@ -501,7 +529,18 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           )
           .order('created_at', { ascending: false });
 
-        if (!error && Array.isArray(data) && active) {
+        if (!active) return;
+
+        if (error) {
+          setAccountBookings([]);
+          setAccountBookingsError(
+            'تعذر تحميل حجوزات حسابك حالياً. يمكنك تتبع أي حجز عبر رمز الطلب ورقم الهاتف.',
+          );
+          return;
+        }
+
+        if (Array.isArray(data)) {
+          setAccountBookingsError(null);
           setAccountBookings(
             data.map((row: Record<string, any>) => ({
               booking_id: String(row.id),
@@ -537,7 +576,12 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           );
         }
       } catch {
-        // Ignore if not signed in
+        if (active) {
+          setAccountBookings([]);
+          setAccountBookingsError(
+            'تعذر الاتصال بخدمة الحجوزات حالياً. يمكنك تتبع أي حجز عبر رمز الطلب ورقم الهاتف.',
+          );
+        }
       }
     };
 
@@ -743,7 +787,9 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         p_reason: refundReason,
         p_customer_phone: refundPhone.trim() || trackPhone.trim() || null,
       });
-      if (error) throw new Error(error.message);
+      if (error) {
+        throw new Error(sanitizeCustomerRpcError(error.message, 'تعذر تسجيل طلب الاسترجاع.'));
+      }
 
       onUpdateBookingStatus(activeCode, 'refund_requested');
       setLookupBookings((prev) =>
@@ -764,7 +810,12 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
       setRefundPhone('');
       setRefundTarget(null);
     } catch (err) {
-      setRefundError(err instanceof Error ? err.message : 'تعذر تسجيل طلب الاسترجاع.');
+      setRefundError(
+        sanitizeCustomerRpcError(
+          err instanceof Error ? err.message : undefined,
+          'تعذر تسجيل طلب الاسترجاع.',
+        ),
+      );
     } finally {
       setRefundSubmitting(false);
     }
@@ -798,7 +849,9 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         p_rating: reviewRating,
         p_comment: reviewComment.trim() || null,
       });
-      if (error) throw new Error(error.message);
+      if (error) {
+        throw new Error(sanitizeCustomerRpcError(error.message, 'تعذر إرسال التقييم حالياً.'));
+      }
 
       const code = reviewTarget.booking_code;
       setLookupBookings((prev) =>
@@ -810,7 +863,12 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
       setReviewFeedback('شكراً لك! تم تسجيل تقييمك للوكالة بنجاح.');
       setReviewTarget(null);
     } catch (err) {
-      setReviewError(err instanceof Error ? err.message : 'تعذر إرسال التقييم حالياً.');
+      setReviewError(
+        sanitizeCustomerRpcError(
+          err instanceof Error ? err.message : undefined,
+          'تعذر إرسال التقييم حالياً.',
+        ),
+      );
     } finally {
       setReviewSubmitting(false);
     }
@@ -844,14 +902,21 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         p_complaint_type: complaintType,
         p_description: complaintDescription.trim(),
       });
-      if (error) throw new Error(error.message);
+      if (error) {
+        throw new Error(sanitizeCustomerRpcError(error.message, 'تعذر إرسال البلاغ حالياً.'));
+      }
 
       setComplaintFeedback(
         'تم استلام بلاغك بسرية تامة وستراجعه إدارة Karya لاتخاذ الإجراءات اللازمة وحماية حقوقك.',
       );
       setComplaintTarget(null);
     } catch (err) {
-      setComplaintError(err instanceof Error ? err.message : 'تعذر إرسال البلاغ حالياً.');
+      setComplaintError(
+        sanitizeCustomerRpcError(
+          err instanceof Error ? err.message : undefined,
+          'تعذر إرسال البلاغ حالياً.',
+        ),
+      );
     } finally {
       setComplaintSubmitting(false);
     }
@@ -979,6 +1044,16 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         >
           <ShieldCheck className="w-5 h-5 shrink-0 text-amber-700" />
           <span>{complaintFeedback}</span>
+        </div>
+      )}
+
+      {accountBookingsError && (
+        <div
+          role="alert"
+          className="rounded-xl bg-red-50 border border-red-200 px-5 py-3.5 text-xs sm:text-sm text-red-700 flex items-center gap-2.5"
+        >
+          <AlertTriangle className="w-5 h-5 shrink-0 text-red-600" />
+          <span>{accountBookingsError}</span>
         </div>
       )}
 

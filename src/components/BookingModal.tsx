@@ -254,7 +254,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     try {
       const { data, error } = await supabase
         .from('platform_banks')
-        .select('*')
+        .select(
+          'id, code, short_name, display_name_ar, account_holder_name, rib, logo_url, channel_type, sort_order, is_active, created_at',
+        )
         .eq('is_active', true)
         .order('sort_order', { ascending: true });
 

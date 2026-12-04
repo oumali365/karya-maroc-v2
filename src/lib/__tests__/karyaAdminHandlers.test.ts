@@ -25,11 +25,14 @@ vi.mock('../../server/supabaseAdmin', () => ({
   getServerSupabaseConfig: () => ({
     url: 'https://test.supabase.co',
     serviceRoleKey: 'test-service-role-key-012345678901234567890123456789',
-    anonKey: 'test-anon-key-012345678901234567890123456789',
   }),
 }));
 
-import { handleAdminAction, handleAdminDashboard } from '../../server/adminHandlers';
+import {
+  handleAdminAction,
+  handleAdminDashboard,
+  handleAdminVerifyPin,
+} from '../../server/adminHandlers';
 
 const VALID_BOOKING_ID = '11111111-1111-4111-8111-111111111111';
 const VALID_PAYOUT_ID = '22222222-2222-4222-8222-222222222222';
@@ -460,6 +463,117 @@ describe('Admin Financial Server Handlers (/api/admin/dashboard & /api/admin/act
 
       expect(rec.statusCode).toBe(400);
       expect(rec.body?.error).toContain('ليس في حالة نزاع قائمة');
+    });
+
+    it('sanitizes internal DB / permission errors in admin actions without leaking internals', async () => {
+      mockRpc.mockResolvedValueOnce({
+        data: null,
+        error: { message: 'permission denied for function admin_verify_payment with service_role' },
+      });
+
+      const rec = createMockRes();
+      await handleAdminAction(
+        makeActionReq('verify_payment', {
+          bookingId: VALID_BOOKING_ID,
+        }),
+        rec.res,
+      );
+
+      expect(rec.statusCode).toBe(400);
+      expect(String(rec.body?.error)).not.toMatch(/permission denied|service_role/i);
+      expect(rec.body?.error).toBe('تعذر تنفيذ عملية الإدارة.');
+    });
+  });
+
+  describe('Track A: handleAdminVerifyPin strictly uses service_role and fails closed', () => {
+    it('fails closed with 503 when ADMIN_PIN is unset and service_role client is missing (never falls back to anonKey fetch)', async () => {
+      delete process.env.ADMIN_PIN;
+      mockGetSupabaseServiceClient.mockReturnValue(null as unknown as typeof mockSupabaseClient);
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+      const rec = createMockRes();
+      await handleAdminVerifyPin(
+        {
+          method: 'POST',
+          headers: {
+            'x-requested-with': 'XMLHttpRequest',
+            'x-forwarded-for': '10.0.0.51',
+          },
+          body: { pin: '123456' },
+        },
+        rec.res,
+      );
+
+      expect(rec.statusCode).toBe(503);
+      expect(rec.body?.notConfigured).toBe(true);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(mockRpc).not.toHaveBeenCalled();
+      fetchSpy.mockRestore();
+    });
+
+    it('calls verify_admin_pin exclusively via service_role client and handles valid/invalid PINs', async () => {
+      delete process.env.ADMIN_PIN;
+      mockGetSupabaseServiceClient.mockReturnValue(mockSupabaseClient);
+
+      mockRpc.mockResolvedValueOnce({ data: false, error: null });
+      const badRec = createMockRes();
+      await handleAdminVerifyPin(
+        {
+          method: 'POST',
+          headers: {
+            'x-requested-with': 'XMLHttpRequest',
+            'x-forwarded-for': '10.0.0.52',
+          },
+          body: { pin: 'wrong-pin' },
+        },
+        badRec.res,
+      );
+      expect(badRec.statusCode).toBe(401);
+      expect(mockRpc).toHaveBeenCalledWith('verify_admin_pin', { p_pin: 'wrong-pin' });
+
+      mockRpc.mockResolvedValueOnce({ data: true, error: null });
+      const goodRec = createMockRes();
+      await handleAdminVerifyPin(
+        {
+          method: 'POST',
+          headers: {
+            'x-requested-with': 'XMLHttpRequest',
+            'x-forwarded-for': '10.0.0.53',
+          },
+          body: { pin: 'valid-db-pin' },
+        },
+        goodRec.res,
+      );
+      expect(goodRec.statusCode).toBe(200);
+      expect(goodRec.body?.ok).toBe(true);
+      expect(typeof goodRec.body?.token).toBe('string');
+    });
+
+    it('fails closed with sanitized 500 when verify_admin_pin RPC returns an internal DB error', async () => {
+      delete process.env.ADMIN_PIN;
+      mockGetSupabaseServiceClient.mockReturnValue(mockSupabaseClient);
+      mockRpc.mockResolvedValueOnce({
+        data: null,
+        error: { message: 'permission denied for function verify_admin_pin' },
+      });
+
+      const rec = createMockRes();
+      await handleAdminVerifyPin(
+        {
+          method: 'POST',
+          headers: {
+            'x-requested-with': 'XMLHttpRequest',
+            'x-forwarded-for': '10.0.0.54',
+          },
+          body: { pin: '123456' },
+        },
+        rec.res,
+      );
+
+      expect(rec.statusCode).toBe(500);
+      expect(rec.body?.ok).toBe(false);
+      expect(String(rec.body?.error)).not.toContain('permission denied');
+      expect(rec.body?.error).toBe('تعذر التحقق من الرمز السري للإدارة حالياً.');
     });
   });
 });

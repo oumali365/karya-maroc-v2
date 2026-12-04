@@ -136,7 +136,9 @@ export async function fetchPlatformSettings(): Promise<PlatformSettings> {
   try {
     const { data, error } = await supabase
       .from('platform_settings')
-      .select('*')
+      .select(
+        'id, deposit_options, max_deposit_amount, allow_zero_deposit, allow_check_guarantee, cheque_policy_note, min_license_years, quick_price_filters, price_alert_threshold_pct, price_alert_min_sample, default_commission_rate, ranking_weights, updated_at',
+      )
       .eq('id', 1)
       .maybeSingle();
     if (!error && data) {

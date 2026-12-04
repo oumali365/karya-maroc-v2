@@ -49,8 +49,8 @@ BEGIN
     WHERE n.nspname = 'public'
       AND p.prosecdef IS TRUE
       AND p.prorettype <> 'pg_catalog.trigger'::regtype
-      AND has_function_privilege('PUBLIC', p.oid, 'execute')
-      AND NOT (format('%s.%s(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)) = ANY(v_public_anon_allowlist));
+      AND has_function_privilege('public', p.oid, 'execute')
+      AND NOT (p.oid = ANY(v_public_anon_allowlist::regprocedure[]));
 
     ASSERT v_unexpected_public IS NULL,
         format('T1.a Failed: Unexpected SECURITY DEFINER functions executable by PUBLIC: %s', array_to_string(v_unexpected_public, ', '));
@@ -63,7 +63,7 @@ BEGIN
       AND p.prosecdef IS TRUE
       AND p.prorettype <> 'pg_catalog.trigger'::regtype
       AND has_function_privilege('anon', p.oid, 'execute')
-      AND NOT (format('%s.%s(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)) = ANY(v_public_anon_allowlist));
+      AND NOT (p.oid = ANY(v_public_anon_allowlist::regprocedure[]));
 
     ASSERT v_unexpected_anon IS NULL,
         format('T1.b Failed: Unexpected SECURITY DEFINER functions executable by anon: %s', array_to_string(v_unexpected_anon, ', '));
@@ -76,7 +76,7 @@ BEGIN
       AND p.prosecdef IS TRUE
       AND p.prorettype <> 'pg_catalog.trigger'::regtype
       AND has_function_privilege('authenticated', p.oid, 'execute')
-      AND NOT (format('%s.%s(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)) = ANY(v_auth_allowlist));
+      AND NOT (p.oid = ANY(v_auth_allowlist::regprocedure[]));
 
     ASSERT v_unexpected_auth IS NULL,
         format('T1.c Failed: Unexpected SECURITY DEFINER functions executable by authenticated: %s', array_to_string(v_unexpected_auth, ', '));
@@ -154,7 +154,7 @@ DECLARE
     v_sig TEXT;
 BEGIN
     FOREACH v_sig IN ARRAY v_service_only_sigs LOOP
-        ASSERT NOT has_function_privilege('PUBLIC', v_sig, 'execute'),
+        ASSERT NOT has_function_privilege('public', v_sig, 'execute'),
             format('T2.a Failed: PUBLIC must NOT execute %s', v_sig);
         ASSERT NOT has_function_privilege('anon', v_sig, 'execute'),
             format('T2.b Failed: anon must NOT execute %s', v_sig);
@@ -356,8 +356,8 @@ BEGIN
     VALUES ('وكالة T5', '0661000095', 't5-city', 'verified')
     RETURNING id INTO v_agency_id;
 
-    INSERT INTO public.agency_cars (agency_id, catalog_id, brand, model, daily_price, deposit_amount, city, status)
-    VALUES (v_agency_id, v_catalog_id, 'T5Brand', 'T5Model', 250, 0, 't5-city', 'available')
+    INSERT INTO public.agency_cars (agency_id, catalog_id, brand, model, daily_price, deposit_amount, city, status, primary_image_url)
+    VALUES (v_agency_id, v_catalog_id, 'T5Brand', 'T5Model', 250, 0, 't5-city', 'available', 'https://example.com/t5-car.jpg')
     RETURNING id INTO v_car_id;
 
     INSERT INTO public.bookings (
@@ -393,21 +393,79 @@ BEGIN
     SELECT public.is_admin() INTO v_is_adm;
     ASSERT v_is_adm IS FALSE, 'T5.0b Failed: is_admin() must execute cleanly under authenticated';
 
-    -- Explicit safe column query matching MyBookingsView + embedded agency/car joins succeeds & respects tenant isolation
-    SELECT COUNT(*), MAX(a.name), MAX(c.brand)
+    -- Explicit safe column query matching all 24 MyBookingsView bookings columns + embedded agency/car joins
+    -- succeeds & respects tenant isolation
+    SELECT COUNT(*), MAX(q.agency_name), MAX(q.car_brand)
     INTO v_count, v_joined_agency, v_joined_brand
-    FROM public.bookings b
-    LEFT JOIN public.agencies a ON a.id = b.agency_id
-    LEFT JOIN public.agency_cars c ON c.id = b.agency_car_id
-    WHERE b.booking_code IN ('KRY-T5-A', 'KRY-T5-B');
+    FROM (
+        SELECT
+            b.id,
+            b.booking_code,
+            b.agency_id,
+            b.agency_car_id,
+            b.pickup_location,
+            b.days,
+            b.daily_price,
+            b.deposit_amount,
+            b.min_license_years_required,
+            b.rental_terms_snapshot,
+            b.total_amount,
+            b.commission_amount,
+            b.agency_payout_amount,
+            b.delivery_at,
+            b.status,
+            b.customer_phone,
+            b.selected_bank_code,
+            b.agency_ack_status,
+            b.dispute_flag,
+            b.rejected_reason,
+            b.refund_allowed_by_admin,
+            b.delivery_checklist,
+            b.return_checklist,
+            b.created_at,
+            a.name AS agency_name,
+            c.brand AS car_brand,
+            c.model AS car_model,
+            c.primary_image_url AS car_image,
+            c.city AS car_city
+        FROM public.bookings b
+        LEFT JOIN public.agencies a ON a.id = b.agency_id
+        LEFT JOIN public.agency_cars c ON c.id = b.agency_car_id
+        WHERE b.booking_code IN ('KRY-T5-A', 'KRY-T5-B')
+    ) q;
 
     ASSERT v_count = 1 AND v_joined_agency = 'وكالة T5' AND v_joined_brand = 'T5Brand',
         format('T5.1 Failed: Authenticated Customer A expected 1 isolated booking with joined agency/car, got count=%s', v_count);
 
     -- Wildcard SELECT * must fail with insufficient_privilege (42501)
     BEGIN
-        PERFORM COUNT(*) FROM public.bookings;
+        PERFORM * FROM public.bookings LIMIT 1;
         RAISE EXCEPTION 'T5.2 Expected insufficient_privilege on SELECT * FROM public.bookings';
+    EXCEPTION
+        WHEN insufficient_privilege THEN
+            NULL;
+    END;
+
+    -- Excluded sensitive columns on bookings must fail with insufficient_privilege (42501)
+    BEGIN
+        PERFORM receipt_url FROM public.bookings LIMIT 1;
+        RAISE EXCEPTION 'T5.2b Expected insufficient_privilege on bookings.receipt_url';
+    EXCEPTION
+        WHEN insufficient_privilege THEN
+            NULL;
+    END;
+
+    BEGIN
+        PERFORM customer_refund_rib FROM public.bookings LIMIT 1;
+        RAISE EXCEPTION 'T5.2c Expected insufficient_privilege on bookings.customer_refund_rib';
+    EXCEPTION
+        WHEN insufficient_privilege THEN
+            NULL;
+    END;
+
+    BEGIN
+        PERFORM customer_access_token_hash FROM public.bookings LIMIT 1;
+        RAISE EXCEPTION 'T5.2d Expected insufficient_privilege on bookings.customer_access_token_hash';
     EXCEPTION
         WHEN insufficient_privilege THEN
             NULL;
@@ -518,8 +576,8 @@ BEGIN
     VALUES ('وكالة T6', '0661000096', 't6-city', 'verified')
     RETURNING id INTO v_agency_id;
 
-    INSERT INTO public.agency_cars (agency_id, catalog_id, brand, model, daily_price, deposit_amount, city, status)
-    VALUES (v_agency_id, v_catalog_id, 'T6Brand', 'T6Model', 300, 0, 't6-city', 'available')
+    INSERT INTO public.agency_cars (agency_id, catalog_id, brand, model, daily_price, deposit_amount, city, status, primary_image_url)
+    VALUES (v_agency_id, v_catalog_id, 'T6Brand', 'T6Model', 300, 0, 't6-city', 'available', 'https://example.com/t6-car.jpg')
     RETURNING id INTO v_car_id;
 
     PERFORM set_config('request.jwt.claims', '', true);
@@ -575,6 +633,8 @@ BEGIN
 
     -- Complete booking via service/superuser to test anon submit_booking_review -> recalculate_agency_trust_score
     PERFORM set_config('karya.allow_internal_booking_mutation', 'on', true);
+    UPDATE public.bookings SET status = 'payment_verified' WHERE id = v_booking_id;
+    UPDATE public.bookings SET status = 'car_delivered' WHERE id = v_booking_id;
     UPDATE public.bookings SET status = 'completed' WHERE id = v_booking_id;
     PERFORM set_config('karya.allow_internal_booking_mutation', 'off', true);
 

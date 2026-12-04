@@ -15,6 +15,7 @@ import {
   createSignedToken,
   parseCookies,
   resetRateLimit,
+  sanitizeDatabaseErrorMessage,
   verifyCsrfProtection,
   verifySignedToken,
 } from './security.ts';
@@ -24,25 +25,6 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const ALLOWED_FUEL_TYPES = new Set(['diesel', 'essence', 'hybrid', 'electric']);
 const ALLOWED_TRANSMISSIONS = new Set(['manual', 'automatic']);
 const ALLOWED_CAR_STATUSES = new Set(['available', 'unavailable']);
-
-function sanitizeDatabaseErrorMessage(message: string | undefined, fallback: string): string {
-  if (!message) return fallback;
-  const lower = message.toLowerCase();
-  if (
-    lower.includes('jwt') ||
-    lower.includes('secret') ||
-    lower.includes('password') ||
-    lower.includes('apikey') ||
-    lower.includes('service_role') ||
-    lower.includes('postgres://') ||
-    lower.includes('econnrefused') ||
-    lower.includes('syntax error') ||
-    lower.includes('permission denied for')
-  ) {
-    return fallback;
-  }
-  return message;
-}
 
 interface AgencyCookiePayload {
   agencyId: string;
@@ -202,7 +184,10 @@ export async function handleAgencyAuth(req: ApiRequest, res: ApiResponse) {
   if (rpcResult.error) {
     return res.status(401).json({
       ok: false,
-      error: rpcResult.error.message || 'تعذر التحقق من بيانات الوكالة.',
+      error: sanitizeDatabaseErrorMessage(
+        rpcResult.error.message,
+        'تعذر التحقق من بيانات الوكالة.',
+      ),
       correlationId,
     });
   }
@@ -287,7 +272,10 @@ export async function handleAgencyData(req: ApiRequest, res: ApiResponse) {
   const agencyRow = Array.isArray(verifyRes.data) ? verifyRes.data[0] : verifyRes.data;
   if (carsRes.error || bookingsRes.error) {
     return res.status(400).json({
-      error: carsRes.error?.message || bookingsRes.error?.message || 'تعذر جلب بيانات الوكالة.',
+      error: sanitizeDatabaseErrorMessage(
+        carsRes.error?.message || bookingsRes.error?.message,
+        'تعذر جلب بيانات الوكالة.',
+      ),
       correlationId,
     });
   }
@@ -543,7 +531,7 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
           p_additional_terms: p.additionalTerms ?? null,
           p_session_token: sess.sessionToken,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الوكالة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -554,7 +542,7 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
           p_new_pin: p.newPin,
           p_session_token: sess.sessionToken,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الوكالة.'), correlationId });
 
         if (typeof newSessionToken === 'string' && newSessionToken) {
           const nextCookie = encodeAgencyCookie({
@@ -576,7 +564,7 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
           p_pin: p.pin,
           p_session_token: sess.sessionToken,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الوكالة.'), correlationId });
         appendSetCookie(res, `${AGENCY_COOKIE_NAME}=; ${buildCookieAttributes(req, 0)}`);
         return res.json({ ok: true, correlationId });
       }
@@ -590,7 +578,7 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
           p_note: p.note ?? null,
           p_session_token: sess.sessionToken,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الوكالة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -602,7 +590,7 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
           p_note: p.note ?? null,
           p_session_token: sess.sessionToken,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الوكالة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -614,7 +602,7 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
           p_reason: p.reason ?? null,
           p_session_token: sess.sessionToken,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الوكالة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -625,7 +613,7 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
           p_booking_id: p.bookingId,
           p_session_token: sess.sessionToken,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الوكالة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -638,7 +626,7 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
           p_note: p.note ?? null,
           p_session_token: sess.sessionToken,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الوكالة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -650,7 +638,7 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
           p_checklist: p.checklist ?? null,
           p_session_token: sess.sessionToken,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الوكالة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -661,7 +649,7 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
           p_booking_id: p.bookingId,
           p_session_token: sess.sessionToken,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الوكالة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -674,7 +662,7 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
           p_complete_immediately: p.completeImmediately ?? true,
           p_session_token: sess.sessionToken,
         });
-        if (error) return res.status(400).json({ error: error.message, correlationId });
+        if (error) return res.status(400).json({ error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تنفيذ عملية الوكالة.'), correlationId });
         return res.json({ ok: true, data, correlationId });
       }
 
@@ -683,7 +671,10 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
     }
   } catch (err) {
     return res.status(500).json({
-      error: err instanceof Error ? err.message : 'حدث خطأ غير متوقع في الخادم.',
+      error: sanitizeDatabaseErrorMessage(
+        err instanceof Error ? err.message : undefined,
+        'حدث خطأ غير متوقع في الخادم.',
+      ),
       correlationId,
     });
   }

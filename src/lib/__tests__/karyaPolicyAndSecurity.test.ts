@@ -646,7 +646,8 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
       expect(content).not.toMatch(/\.from\(\s*['"][a-z_]+['"]\s*\)[\s\S]{0,160}\.(insert|update|delete|upsert)\(/);
     }
 
-    // MyBookingsView must not use wildcard '*' when selecting from bookings
+    // MyBookingsView must not use wildcard '*' when selecting from bookings,
+    // must exclude sensitive restricted columns, and must handle load errors safely without mock fallbacks
     const myBookings = fs.readFileSync(
       path.join(rootDir, 'src/components/MyBookingsView.tsx'),
       'utf8',
@@ -657,6 +658,48 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     expect(myBookings).toContain('selected_bank_code');
     expect(myBookings).toContain('agencies(name)');
     expect(myBookings).toContain('agency_cars(brand, model, primary_image_url, city)');
+    expect(myBookings).not.toMatch(/['"](customer_refund_rib|customer_access_token_hash|receipt_url)['"]/);
+    expect(myBookings).toContain('accountBookingsError');
+    expect(myBookings).toContain('sanitizeCustomerRpcError');
+
+    // No wildcard .select('*') anywhere in client or server Supabase table queries
+    for (const file of codeFiles) {
+      const content = fs.readFileSync(file, 'utf8');
+      expect(content).not.toMatch(/\.from\(\s*['"][a-z_]+['"]\s*\)\s*\.select\(\s*['"]\*['"]\s*\)/);
+    }
+
+    // Server layer must never use anonKey or VITE_SUPABASE_ANON_KEY to execute locked-down RPCs
+    const supabaseAdminSrc = fs.readFileSync(
+      path.join(rootDir, 'src/server/supabaseAdmin.ts'),
+      'utf8',
+    );
+    expect(supabaseAdminSrc).not.toContain('ANON_KEY');
+    expect(supabaseAdminSrc).not.toContain('anonKey');
+
+    const adminHandlersSrc = fs.readFileSync(
+      path.join(rootDir, 'src/server/adminHandlers.ts'),
+      'utf8',
+    );
+    expect(adminHandlersSrc).not.toContain('anonKey');
+    expect(adminHandlersSrc).not.toContain('/rest/v1/rpc/');
+    expect(adminHandlersSrc).toContain('sanitizeDatabaseErrorMessage');
+
+    const agencyHandlersSrc = fs.readFileSync(
+      path.join(rootDir, 'src/server/agencyHandlers.ts'),
+      'utf8',
+    );
+    expect(agencyHandlersSrc).toContain('sanitizeDatabaseErrorMessage');
+
+    // Client code must never read or expose service_role via import.meta.env / process.env / VITE_ vars
+    const browserFiles = walkAllTs(path.join(rootDir, 'src')).filter(
+      (f) => !f.includes(`${path.sep}server${path.sep}`),
+    );
+    for (const file of browserFiles) {
+      const content = fs.readFileSync(file, 'utf8');
+      expect(content).not.toMatch(
+        /import\.meta\.env\.[A-Z0-9_]*SERVICE_ROLE|process\.env\.SUPABASE_SERVICE_ROLE_KEY|VITE_[A-Z0-9_]*SERVICE_ROLE/,
+      );
+    }
 
     // 06: Track A SQL Permissions & RLS Audit Suite (T1..T6)
     const sql6Path = path.join(rootDir, 'supabase/test/06_test_permissions_and_rls_audit.sql');
@@ -674,6 +717,8 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     expect(sql6).toContain('SET LOCAL ROLE authenticated');
     expect(sql6).toContain('SET LOCAL ROLE anon');
     expect(sql6).toContain('insufficient_privilege');
+    expect(sql6).toContain('b.refund_allowed_by_admin');
+    expect(sql6).toContain('PERFORM receipt_url FROM public.bookings');
     expect(sql6).toContain("INTO v_booking_id, v_booking_code");
     expect(sql6).toContain("'receipts/' || v_booking_code || '/receipt.jpg'");
   });

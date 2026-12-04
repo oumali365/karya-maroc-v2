@@ -175,3 +175,27 @@ export function verifyCsrfProtection(req: ApiRequest): boolean {
 
   return false;
 }
+
+export function sanitizeDatabaseErrorMessage(
+  message: string | undefined,
+  fallback: string,
+): string {
+  if (!message) return fallback;
+  const lower = message.toLowerCase();
+  if (
+    lower.includes('jwt') ||
+    lower.includes('secret') ||
+    lower.includes('password') ||
+    lower.includes('apikey') ||
+    lower.includes('service_role') ||
+    lower.includes('postgres://') ||
+    lower.includes('postgresql://') ||
+    lower.includes('econnrefused') ||
+    lower.includes('syntax error') ||
+    lower.includes('permission denied')
+  ) {
+    return fallback;
+  }
+  return message;
+}
+

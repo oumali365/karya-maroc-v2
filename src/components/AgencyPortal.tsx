@@ -186,7 +186,9 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
     try {
       const { data, error } = await supabase
         .from('car_catalog')
-        .select('*')
+        .select(
+          'id, brand, model, category, seats, default_fuel, default_transmission, image_url, created_at',
+        )
         .order('brand', { ascending: true })
         .order('model', { ascending: true });
 

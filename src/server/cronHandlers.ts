@@ -1,25 +1,6 @@
 import { getCorrelationId, getHeader, type ApiRequest, type ApiResponse } from './http.ts';
-import { safeSecretCompare } from './security.ts';
+import { safeSecretCompare, sanitizeDatabaseErrorMessage } from './security.ts';
 import { getSupabaseServiceClient } from './supabaseAdmin.ts';
-
-function sanitizeDatabaseErrorMessage(message: string | undefined, fallback: string): string {
-  if (!message) return fallback;
-  const lower = message.toLowerCase();
-  if (
-    lower.includes('jwt') ||
-    lower.includes('secret') ||
-    lower.includes('password') ||
-    lower.includes('apikey') ||
-    lower.includes('service_role') ||
-    lower.includes('postgres://') ||
-    lower.includes('econnrefused') ||
-    lower.includes('syntax error') ||
-    lower.includes('permission denied for')
-  ) {
-    return fallback;
-  }
-  return message;
-}
 
 export async function handleCronExpireBookings(req: ApiRequest, res: ApiResponse) {
   const startTime = Date.now();
