@@ -248,7 +248,7 @@
 |---|---|---|:---:|
 | **تسجيل الوكالات والمستخدمين** | `register_agency_by_phone` (0005:131, bcrypt `gen_salt('bf')`, `termsAccepted`). العملاء لا يسجلون حسابات؛ بياناتهم مع كل حجز. | لا تحقق هاتفي عند التسجيل ولا CAPTCHA (سوى Rate Limit بالذاكرة). | 🟢 HIGH |
 | **تسجيل الدخول وإدارة الجلسات** | الإدارة: كوكي `karya_admin_session` (HttpOnly, SameSite=Lax, Secure إنتاج, 8h, HMAC-SHA256) + Bearer. الوكالة: كوكي `karya_agency_session` (7 أيام, HMAC) + رمز خام `sessionToken` SHA-256 في `agency_sessions`. | 1) `security.ts:11-16`: سر عشوائي عند غياب `ADMIN_SESSION_SECRET` يكسر الجلسات بين نسخ Serverless. 2) `rateLimitStore` Map بالذاكرة غير فعّالة عبر نسخ متوازية. | 🟢 HIGH |
-| **التحقق من الهاتف وWhatsApp OTP** | — | 🔴 **MISSING:** لا تحقق هاتفي ولا WhatsApp OTP (مذكوران كخطة مستقبلية في المرجع 13). | 🟢 HIGH |
+| **التحقق من الهاتف وWhatsApp OTP** | — | 🔴 **MISSING:** لا تحقق هاتفي ولا WhatsApp OTP (مذكوران كخطة مستقبلية في المرجع 08). | 🟢 HIGH |
 | **استعادة PIN أو كلمة المرور** | الوكالة: زر «نسيت الرمز السري؟» + `reset_agency_pin` (0005:1630) مع إبطال الجلسات. العميل: لا PIN؛ استعلام عبر هاتف+رمز أو `customer_access_token`. | ⚠️ إظهار الرمز السري المؤقت نصاً صريحاً في واجهة الإدارة (`AdminConsole.tsx:296`) دون إرسال آمن أو فرض تغيير فوري. | 🟢 HIGH |
 | **صلاحيات العملاء والوكالات والإدارة** | العميل: لا يرى إلا حجزه (بأعمدة صريحة آمنة في `MyBookingsView.tsx`). الوكالة: `agency_get_bookings` + `sanitizeAgencyBookingPii` تحجب PII إلا في 5 حالات (`payment_verified`, `confirmed`, `ready_for_pickup`, `car_delivered`, `rental_in_progress`). الإدارة: `service_role` + `admin_*`. | تم في الترحيل `0010` سحب جميع الصلاحيات من `PUBLIC`/`anon`/`authenticated` عن `admin_*` و`agency_*` و`verify_agency_credentials` و`log_audit_event` وحصرها في `service_role` فقط (التحقق الحي: `UNVERIFIED`). | 🟢 HIGH |
 | **حماية البيانات الشخصية (PII)** | حجب أعمدة `bookings`/`agencies` في 0003 · عدم تضمين PII في `karya_emit_booking_event` (0006) · إخفاء `receipt_url` عن الوكالة (0005:714). | ⚠️ `recent_bookings` في `localStorage` يتضمن `customer_phone` و`customer_access_token` (عرضة للوصول على أجهزة مشتركة). | 🟢 HIGH |
@@ -407,10 +407,9 @@
 | **05 — قاعدة البيانات والترحيلات** | 15 جدولاً · 0001..0010 · `GiST` · إقفال الصلاحيات (`0010`) + جناح `06` · الحي `UNVERIFIED` | المسار B (`0011` دفتر الأستاذ وإعادة التشغيل المحاسبي) مؤجل لحين الاعتماد؛ و`05_test.sql` لم يختبر `agency_update_car` | 🟢 HIGH |
 | **06 — الأمن وثوابت النظام** | RLS · إقفال `0010` · `payment-receipts` · كوكيز HMAC · `timingSafeEqual` · 67 اختباراً | — | 🟢 HIGH |
 | **07 — السياسة المالية** | 10%/90% · معادلة الصيانة · رفض الوصل · بنوك المنصة · اختبارات واجهة التدقيق المالي | — | 🟢 HIGH |
-| **08 — مراحل البناء والجاهزية** | محدث 1.2؛ توافق كامل مع `StagesStatusBoard.tsx` (P0-P3 100%) | — | 🟢 HIGH |
+| **08 — مراحل البناء والجاهزية والخارطة** | محدث للإصدار 1.4؛ يدمج مراحل الجاهزية (P0-P5) وخارطة التطوير المستقبلية (M1-M4) | — | 🟢 HIGH |
 | **09 — معمارية الواجهة ونظام التصميم وتجربة المستخدم والمحتوى** | نظام التصميم (`APPROVED`) والألوان في `index.css` وسجل المكونات الـ 20 متطابقة؛ Meta ثابتة + نصوص عربية/FAQ موجودة | تحسينات تجربة العميل والتحويل (`PARTIAL/PLANNED`) · 🔴 لا صفحات مدن/سيارات/وكالات مستقلة · لا `sitemap.xml` · لا `robots.txt` · لا JSON-LD | 🟢 HIGH |
 | **12 — دليل تشغيل الإدارة** | محدث لبيان جاهزية `reject_payment`, `resolve_dispute`, `AdminPlatformBanksManager` | — | 🟢 HIGH |
-| **13 — خارطة التنفيذ المستقبلية** | Blueprint يضع الخطط القادمة | 🔵 WhatsApp OTP · التحقق الهاتفي · SEO · الدفع — PLANNED/MISSING | 🟢 HIGH |
 | **14 — التكاملات الخارجية** | Blueprint؛ التكامل الفعلي الوحيد Supabase + Vercel | 🔴 WhatsApp Cloud API والبنكية/الدفع MISSING | 🟢 HIGH |
 | **15 — العمليات والاستجابة** | عزل Cron · تطهير الأخطاء · حل مخاطر الديمو والمالية · 67 اختباراً | 🔴 لا CI/CD · لا Sentry/APM · لا نسخ احتياطي خارج المزود | 🟢 HIGH |
 | **16 — التحليلات ومؤشرات الأداء** | مؤشرات التدخل المالي · إدارة البنوك · سجلات Cron مهيكلة · خلو البيانات من التلوث | 🔴 لا أدوات قياس خارجية (GA4/PostHog) · لا تتبع قمع تحويل | 🟢 HIGH |
