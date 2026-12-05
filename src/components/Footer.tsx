@@ -145,7 +145,7 @@ export const Footer: React.FC<FooterProps> = ({
                     route === 'agency' ? 'text-white font-bold' : 'text-slate-200'
                   }`}
                 >
-                  بوابة الوكالات الشريكة
+                  للوكالات · انضم كشريك
                 </a>
               </li>
               {isAdmin && (

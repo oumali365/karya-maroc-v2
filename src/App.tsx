@@ -9,6 +9,7 @@ import {
   X,
   MessageCircle,
   CheckCircle2,
+  Search,
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import { verifyAdminAccess } from './lib/adminAuth';
@@ -305,16 +306,19 @@ export function App() {
       <header className="bg-[var(--karya-surface)]/95 backdrop-blur-md border-b border-[var(--karya-border)] sticky top-0 z-30 shadow-[0_2px_12px_rgba(23,59,87,0.04)]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 md:h-16 flex items-center justify-between gap-6 md:gap-8">
           {/* Zone 1: Single-line Brand Wordmark */}
-          <button
-            type="button"
-            onClick={() => navigate('discover')}
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate('discover');
+            }}
             dir="ltr"
             aria-label="Karya الصفحة الرئيسية"
             className="font-['Plus_Jakarta_Sans',sans-serif] text-[22px] md:text-[24px] font-bold tracking-[-0.025em] leading-tight text-[var(--karya-primary)] whitespace-nowrap shrink-0 inline-flex items-baseline transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] rounded-lg px-1.5 py-1 -mx-1.5"
           >
             <span>Karya</span>
             <span className="text-[var(--karya-accent)] font-bold ms-[1.5px]" aria-hidden="true">.</span>
-          </button>
+          </a>
 
           {/* Zone 2: Concise single-line desktop navigation links */}
           <nav aria-label="التنقل الرئيسي" className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-semibold text-[var(--karya-text-muted)]">
@@ -379,16 +383,40 @@ export function App() {
             )}
           </nav>
 
-          {/* Zone 3: 1 Primary Action */}
+          {/* Zone 3: Independent B2B Agency Path (or return to B2C search when on /agency) */}
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => navigate(route === 'agency' ? 'discover' : 'agency')}
-              aria-label={route === 'agency' ? 'الانتقال إلى تصفح السيارات' : 'الانتقال إلى بوابة الوكالات'}
-              className="rounded-lg bg-[var(--karya-primary)] hover:bg-[var(--karya-primary-hover)] text-white px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-bold transition-all duration-200 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] focus-visible:ring-offset-2 shadow-xs hover:shadow-sm"
+            <a
+              href={route === 'agency' ? '/' : '/agency'}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(route === 'agency' ? 'discover' : 'agency');
+              }}
+              aria-current={route === 'agency' ? 'page' : undefined}
+              aria-label={
+                route === 'agency'
+                  ? 'العودة إلى البحث وتصفح السيارات للعملاء'
+                  : 'للوكالات: انضم كشريك أو ادخل إلى بوابة الوكالات'
+              }
+              className={
+                route === 'agency'
+                  ? 'inline-flex items-center gap-1.5 rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] text-white px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-bold transition-all duration-200 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] focus-visible:ring-offset-2 shadow-xs'
+                  : 'inline-flex items-center gap-1.5 rounded-lg border border-[var(--karya-primary)]/25 bg-[var(--karya-primary-soft)] hover:bg-[var(--karya-primary)] text-[var(--karya-primary)] hover:text-white px-3 sm:px-3.5 py-2 text-xs sm:text-sm font-bold transition-all duration-200 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] focus-visible:ring-offset-2'
+              }
             >
-              {route === 'agency' ? 'تصفح السيارات' : 'بوابة الوكالات'}
-            </button>
+              {route === 'agency' ? (
+                <>
+                  <Search className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>تصفح السيارات</span>
+                </>
+              ) : (
+                <>
+                  <Building2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    للوكالات<span className="hidden sm:inline"> · انضم كشريك</span>
+                  </span>
+                </>
+              )}
+            </a>
           </div>
         </div>
       </header>
@@ -494,6 +522,7 @@ export function App() {
         <button
           type="button"
           onClick={() => navigate('agency')}
+          aria-label="للوكالات — بوابة الوكالات الشريكة"
           className={`relative h-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
             route === 'agency' && !showMobileHelpSheet
               ? 'text-[var(--karya-primary)] font-extrabold'
@@ -508,9 +537,10 @@ export function App() {
           )}
           <Building2
             className="w-5 h-5"
+            aria-hidden="true"
             strokeWidth={route === 'agency' && !showMobileHelpSheet ? 2.25 : 1.75}
           />
-          <span className="text-[11px] whitespace-nowrap">بوابة الوكالات</span>
+          <span className="text-[11px] whitespace-nowrap">للوكالات</span>
         </button>
 
         <button

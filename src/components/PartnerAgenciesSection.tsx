@@ -16,6 +16,7 @@ interface PartnerAgenciesSectionProps {
   commissionPercent: number;
   agencyPayoutPercent: number;
   onGoToAgency: () => void;
+  onBackToSearch?: () => void;
 }
 
 export const PartnerAgenciesSection: React.FC<PartnerAgenciesSectionProps> = ({
@@ -25,6 +26,7 @@ export const PartnerAgenciesSection: React.FC<PartnerAgenciesSectionProps> = ({
   commissionPercent,
   agencyPayoutPercent,
   onGoToAgency,
+  onBackToSearch,
 }) => {
   const minLicenseLabel = formatLicenseYearsLabelAr(minLicenseYears);
 
@@ -85,19 +87,34 @@ export const PartnerAgenciesSection: React.FC<PartnerAgenciesSectionProps> = ({
       className="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-12 scroll-mt-16 karya-reveal"
       dir="rtl"
     >
-      <div className="space-y-2 mb-6 sm:mb-8">
-        <p className="text-xs sm:text-[13px] font-extrabold text-[var(--karya-action)]">
-          بوابة الوكالات الشريكة في Karya
-        </p>
-        <h2
-          id="partner-agencies-heading"
-          className="text-xl sm:text-2xl lg:text-[28px] font-extrabold text-[var(--karya-primary)] leading-tight [text-wrap:balance]"
-        >
-          هل تملك وكالة لكراء السيارات؟ أدر أسطولك وحجوزاتك من لوحة واحدة
-        </h2>
-        <p className="text-xs sm:text-sm lg:text-[15px] text-[var(--karya-text-muted)] max-w-2xl leading-relaxed">
-          سجّل برقم هاتفك دون بريد إلكتروني أو حساب بنكي، واعرض سياراتك لزبائن في مدن المغرب ضمن قواعد واضحة تحفظ حقوقك وحقوق الزبون.
-        </p>
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6 sm:mb-8">
+        <div className="space-y-2">
+          <p className="text-xs sm:text-[13px] font-extrabold text-[var(--karya-action)]">
+            خاص بوكالات كراء السيارات · انضم كشريك
+          </p>
+          <h2
+            id="partner-agencies-heading"
+            className="text-xl sm:text-2xl lg:text-[28px] font-extrabold text-[var(--karya-primary)] leading-tight [text-wrap:balance]"
+          >
+            هل تملك وكالة لكراء السيارات؟ أدر أسطولك وحجوزاتك من لوحة واحدة
+          </h2>
+          <p className="text-xs sm:text-sm lg:text-[15px] text-[var(--karya-text-muted)] max-w-2xl leading-relaxed">
+            مسار مخصّص لشركاء التأجير: سجّل برقم هاتفك دون بريد إلكتروني أو حساب بنكي، واعرض سياراتك لزبائن في مدن المغرب ضمن قواعد واضحة تحفظ حقوقك وحقوق الزبون.
+          </p>
+        </div>
+
+        {onBackToSearch && (
+          <div className="shrink-0 text-xs text-[var(--karya-text-muted)]">
+            <span>تبحث عن سيارة للكراء؟ </span>
+            <button
+              type="button"
+              onClick={onBackToSearch}
+              className="font-extrabold text-[var(--karya-action)] hover:text-[var(--karya-primary)] hover:underline underline-offset-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] rounded px-0.5"
+            >
+              العودة إلى البحث
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
@@ -200,14 +217,27 @@ export const PartnerAgenciesSection: React.FC<PartnerAgenciesSectionProps> = ({
             <p className="text-xs text-[var(--karya-text-muted)] leading-relaxed">
               عند النقر تنتقل مباشرة إلى بوابة الوكالات لتسجيل وكالتك أو تسجيل الدخول ومتابعة أسطولك وطلبات الحجز.
             </p>
-            <button
-              type="button"
-              onClick={onGoToAgency}
+            <a
+              href="/agency"
+              onClick={(e) => {
+                e.preventDefault();
+                onGoToAgency();
+              }}
               className="w-full min-h-[46px] rounded-xl bg-[var(--karya-primary)] hover:bg-[var(--karya-primary-hover)] text-white px-5 py-3 text-sm font-extrabold flex items-center justify-center gap-2 karya-section-transition transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] focus-visible:ring-offset-2"
             >
-              <span>سجّل وكالتك الآن</span>
+              <span>انضم كشريك الآن</span>
               <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
-            </button>
+            </a>
+            <a
+              href="/agency"
+              onClick={(e) => {
+                e.preventDefault();
+                onGoToAgency();
+              }}
+              className="inline-flex items-center justify-center w-full text-xs font-bold text-[var(--karya-primary)] hover:text-[var(--karya-action)] hover:underline underline-offset-4 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] rounded"
+            >
+              لديك حساب وكالة مسبقاً؟ تسجيل الدخول إلى بوابة الوكالات
+            </a>
           </div>
         </aside>
       </div>

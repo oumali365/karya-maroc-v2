@@ -15,6 +15,7 @@ import {
   Building2,
   CheckCircle2,
   AlertCircle,
+  Banknote,
 } from 'lucide-react';
 import {
   supabase,
@@ -268,6 +269,16 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     });
   };
 
+  const scrollToHeroSearch = () => {
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById('hero-search')?.scrollIntoView({
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      block: 'center',
+    });
+  };
+
   const handleDiscoverClick = (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -349,7 +360,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       {/* ===================== SCREEN 1: HERO ===================== */}
       <section
         aria-label="المقدمة والبحث في Karya"
-        className="relative w-full overflow-hidden bg-gradient-to-br from-[#173B57] via-[#1B4A6D] to-[#102B40] min-h-[380px] sm:min-h-[430px] lg:min-h-[460px] flex flex-col justify-end pt-10 sm:pt-14 pb-24 sm:pb-28 lg:pb-32"
+        className="relative w-full overflow-hidden bg-gradient-to-br from-[#173B57] via-[#1B4A6D] to-[#102B40] min-h-[390px] sm:min-h-[440px] lg:min-h-[470px] flex flex-col justify-end pt-9 sm:pt-12 pb-24 sm:pb-28 lg:pb-32"
       >
         <img
           src={HERO_IMAGE_URL}
@@ -364,11 +375,11 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 
         {/* Atlantic directional + bottom contrast scrim */}
         <div
-          className="absolute inset-0 bg-gradient-to-l from-[#173B57]/95 via-[#173B57]/78 to-[#173B57]/35"
+          className="absolute inset-0 bg-gradient-to-l from-[#173B57]/95 via-[#173B57]/82 to-[#173B57]/40"
           aria-hidden="true"
         />
         <div
-          className="absolute inset-0 bg-gradient-to-t from-[#173B57]/95 via-[#173B57]/40 to-[#173B57]/25"
+          className="absolute inset-0 bg-gradient-to-t from-[#173B57]/95 via-[#173B57]/45 to-[#173B57]/25"
           aria-hidden="true"
         />
         {/* Subtle static Atlantic & Amber atmospheric touch */}
@@ -378,8 +389,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         />
 
         <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6">
-          <div className="max-w-2xl space-y-4">
-            {/* Brand signature kicker (unboxed, clean typography) */}
+          <div className="max-w-3xl space-y-4 sm:space-y-5">
+            {/* Brand signature kicker */}
             <div className="inline-flex flex-wrap items-center gap-2.5 text-xs sm:text-sm font-bold text-slate-100">
               <span
                 dir="ltr"
@@ -394,54 +405,73 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
               <span className="text-slate-100/95">منصة كراء السيارات في المغرب</span>
             </div>
 
-            <div className="space-y-3">
-              <h1 className="text-[26px] sm:text-4xl lg:text-[42px] font-extrabold text-white leading-[1.3] [text-wrap:balance]">
-                اكري سيارتك في المغرب بأسعار وشروط واضحة،{' '}
+            <div className="space-y-2.5">
+              <h1 className="text-[25px] sm:text-4xl lg:text-[42px] font-extrabold text-white leading-[1.3] [text-wrap:balance]">
+                اكري سيارتك من وكالات موثقة،{' '}
                 <span className="text-[var(--karya-accent)]">
-                  مع خيارات بدون ضمانة مالية.
+                  بأسعار واضحة وشروط شفافة.
                 </span>
               </h1>
 
-              <p className="text-slate-100/95 text-sm sm:text-base lg:text-[17px] leading-relaxed font-medium max-w-xl">
-                قارن عروض وكالات موثقة بأسعار شفافة وضمانة مالية محددة مسبقاً. ادفع{' '}
-                <strong className="font-extrabold text-white">10% لتأكيد الحجز</strong>، و
-                <strong className="font-extrabold text-white">90% عند استلام السيارة</strong>.
+              <p className="text-slate-100/95 text-sm sm:text-base lg:text-[17px] leading-relaxed font-medium max-w-2xl">
+                قارن عروض السيارات في مدينتك، وأكّد حجزك بدفع{' '}
+                <strong className="font-extrabold text-white">{commissionPercent}%</strong> والباقي{' '}
+                <strong className="font-extrabold text-white">({agencyPayoutPercent}%)</strong> عند الاستلام.
               </p>
             </div>
 
-            {/* Eligibility & Policy Strip (unboxed, crisp icons + typographic separation) */}
+            {/* Concise Eligibility & Guarantee Conditions */}
             <ul
-              aria-label="شروط الأهلية ونظام الأداء المعتمد"
-              className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-xs sm:text-[13px] font-semibold text-slate-100"
+              aria-label="الشروط الأساسية للاستفادة من خدمة Karya"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 rounded-xl bg-[#102B40]/55 border border-white/15 px-3.5 py-3 sm:px-4 sm:py-3.5 text-xs sm:text-[13px] font-semibold text-slate-100 max-w-2xl backdrop-blur-[2px]"
             >
-              <li className="inline-flex items-center gap-1.5">
+              <li className="flex items-start gap-2 min-w-0">
                 <ShieldCheck
-                  className="w-4 h-4 text-[var(--karya-accent)] shrink-0"
+                  className="w-4 h-4 text-[var(--karya-accent)] shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
                 <span>
-                  رخصة سياقة منذ {formatLicenseYearsLabelAr(platformSettings.min_license_years)} على الأقل
+                  أقدمية رخصة السياقة:{' '}
+                  <strong className="font-extrabold text-white">
+                    {platformSettings.min_license_years === 2
+                      ? 'سنتان على الأقل'
+                      : `${formatLicenseYearsLabelAr(platformSettings.min_license_years)} على الأقل`}
+                  </strong>
                 </span>
               </li>
-              <li className="hidden sm:inline text-white/35" aria-hidden="true">
-                ·
-              </li>
-              <li className="inline-flex items-center gap-1.5">
-                <CheckCircle2
-                  className="w-4 h-4 text-[var(--karya-accent)] shrink-0"
+              <li className="flex items-start gap-2 min-w-0">
+                <Clock
+                  className="w-4 h-4 text-[var(--karya-accent)] shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
-                <span>كراء ابتداءً من 3 أيام</span>
+                <span>
+                  الحد الأدنى لمدة الكراء:{' '}
+                  <strong className="font-extrabold text-white">3 أيام</strong>
+                </span>
               </li>
-              <li className="hidden sm:inline text-white/35" aria-hidden="true">
-                ·
-              </li>
-              <li className="inline-flex items-center gap-1.5">
-                <CheckCircle2
-                  className="w-4 h-4 text-[var(--karya-accent)] shrink-0"
+              {!platformSettings.allow_check_guarantee && (
+                <li className="flex items-start gap-2 min-w-0">
+                  <CheckCircle2
+                    className="w-4 h-4 text-[var(--karya-accent)] shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <span>لا يُطلب شيك ضمان</span>
+                </li>
+              )}
+              <li className="flex items-start gap-2 min-w-0">
+                <Banknote
+                  className="w-4 h-4 text-[var(--karya-accent)] shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
-                <span>بدون شيك ضمان</span>
+                <span>
+                  الضمانة المالية:{' '}
+                  <strong className="font-extrabold text-white">
+                    {platformSettings.allow_zero_deposit
+                      ? `من 0 إلى ${platformSettings.max_deposit_amount} درهم`
+                      : `حتى ${platformSettings.max_deposit_amount} درهم`}
+                  </strong>{' '}
+                  حسب السيارة والوكالة
+                </span>
               </li>
             </ul>
           </div>
@@ -449,20 +479,33 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       </section>
 
       {/* ===================== OVERLAPPING SEARCH CARD ===================== */}
-      <div className="relative z-20 max-w-5xl mx-auto px-4 sm:px-6 -mt-14 sm:-mt-20">
+      <div
+        id="hero-search"
+        className="relative z-20 max-w-5xl mx-auto px-4 sm:px-6 -mt-14 sm:-mt-20 scroll-mt-20"
+      >
         <form
           onSubmit={handleDiscoverClick}
           noValidate
-          className="bg-[var(--karya-surface)] rounded-2xl shadow-[0_14px_36px_-10px_rgba(23,59,87,0.16)] border border-[var(--karya-border)] p-4 sm:p-5 lg:p-6 space-y-3.5"
+          className="bg-[var(--karya-surface)] rounded-2xl shadow-[0_18px_42px_-12px_rgba(23,59,87,0.22)] border border-[var(--karya-primary)]/15 p-4 sm:p-5 lg:p-6 space-y-3.5"
           aria-label="بحث عن سيارة للإيجار"
         >
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-[var(--karya-border)]/70">
+            <h2 className="text-sm sm:text-base font-extrabold text-[var(--karya-primary)] flex items-center gap-2">
+              <CarFront className="w-4 h-4 text-[var(--karya-action)] shrink-0" aria-hidden="true" />
+              <span>ابدأ البحث عن سيارة</span>
+            </h2>
+            <span className="text-[11.5px] sm:text-xs font-semibold text-[var(--karya-text-muted)]">
+              اختر المدينة وتاريخ الاستلام وعدد الأيام
+            </span>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1.25fr_1fr_0.95fr_auto] gap-3 sm:gap-3.5 items-end">
             <div className="min-w-0">
               <label
                 htmlFor="hero-city-select"
-                className="block text-xs font-extrabold text-[var(--karya-primary)] mb-1.5"
+                className="block text-xs sm:text-[13px] font-extrabold text-[var(--karya-primary)] mb-1.5"
               >
-                مدينة استلام السيارة
+                المدينة
               </label>
               <div className="group relative">
                 <MapPin
@@ -494,13 +537,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
             <div className="min-w-0">
               <label
                 htmlFor="hero-pickup-date"
-                className="block text-xs font-extrabold text-[var(--karya-primary)] mb-1.5"
+                className="block text-xs sm:text-[13px] font-extrabold text-[var(--karya-primary)] mb-1.5"
               >
-                تاريخ استلام السيارة
+                تاريخ الاستلام
               </label>
               <div className="group relative">
                 <Calendar
-                  className="w-4 h-4 text-[var(--karya-text-muted)] group-focus-within:text-[var(--karya-action)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none karya-hero-transition transition-colors"
+                  className="w-4 h-4 text-[var(--karya-action)] group-focus-within:text-[var(--karya-action)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none karya-hero-transition transition-colors"
                   aria-hidden="true"
                 />
                 <input
@@ -515,7 +558,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                     setSearchError(null);
                     setSearchPickupDate(e.target.value);
                   }}
-                  className={`${fieldClasses} font-mono-tabular pr-10 pl-3 ${
+                  className={`${fieldClasses} font-mono-tabular min-w-0 max-w-full pr-10 pl-3 ${
                     searchError && (!searchPickupDate || searchPickupDate < getTodayLocalDate())
                       ? 'border-[var(--karya-danger)] focus:border-[var(--karya-danger)] focus:ring-[var(--karya-danger)]/15'
                       : ''
@@ -527,13 +570,16 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
             <div className="min-w-0">
               <label
                 htmlFor="hero-days"
-                className="block text-xs font-extrabold text-[var(--karya-primary)] mb-1.5"
+                className="flex items-center justify-between gap-2 text-xs sm:text-[13px] font-extrabold text-[var(--karya-primary)] mb-1.5"
               >
-                مدة الكراء
+                <span>عدد أيام الكراء</span>
+                <span className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
+                  3 أيام فأكثر
+                </span>
               </label>
               <div className="group relative">
                 <Clock
-                  className="w-4 h-4 text-[var(--karya-text-muted)] group-focus-within:text-[var(--karya-action)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none karya-hero-transition transition-colors"
+                  className="w-4 h-4 text-[var(--karya-action)] group-focus-within:text-[var(--karya-action)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none karya-hero-transition transition-colors"
                   aria-hidden="true"
                 />
                 <select
@@ -561,9 +607,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 
             <button
               type="submit"
-              className="w-full lg:w-auto lg:min-w-[176px] min-h-[50px] rounded-xl bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] active:scale-[0.99] text-white px-6 py-3 font-extrabold text-sm sm:text-base shadow-sm hover:shadow-md karya-hero-transition transition-all duration-150 flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] focus-visible:ring-offset-2"
+              className="w-full lg:w-auto lg:min-w-[196px] min-h-[52px] rounded-xl bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] active:scale-[0.99] text-white px-7 py-3 font-extrabold text-sm sm:text-base shadow-[0_8px_20px_-6px_rgba(37,106,154,0.45)] hover:shadow-[0_12px_24px_-6px_rgba(37,106,154,0.55)] karya-hero-transition transition-all duration-150 flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] focus-visible:ring-offset-2"
             >
-              <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <Search className="w-4 h-4 shrink-0 stroke-[2.25]" aria-hidden="true" />
               <span>ابحث عن سيارة</span>
             </button>
           </div>
@@ -586,11 +632,11 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 aria-hidden="true"
               />
               <span>
-                تظهر قيمة الضمانة المالية وشروط الكراء بوضوح في كل عرض، مع توفر خيار بدون ضمانة مالية لدى الوكالات المفعلة له.
+                تظهر قيمة الضمانة المالية بوضوح في كل عرض، مع توفر خيارات بدون ضمانة مالية لدى بعض الوكالات.
               </span>
             </p>
             <span className="font-bold text-[var(--karya-primary)] whitespace-nowrap shrink-0">
-              10% للتأكيد · 90% عند الاستلام
+              {commissionPercent}% للتأكيد · {agencyPayoutPercent}% عند الاستلام
             </span>
           </div>
         </form>
@@ -914,19 +960,35 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 ? `لا توجد سيارات متاحة حالياً في ${getCityLabelAr(selectedCity)}`
                 : 'لا توجد سيارات مطابقة حالياً'}
             </h3>
-            <p className="text-sm text-[var(--karya-text-muted)]">
+            <p className="text-sm text-[var(--karya-text-muted)] max-w-md mx-auto leading-relaxed">
               {cars.length === 0
-                ? 'يمكنك اختيار مدينة أخرى أو الانضمام كوكالة معتمدة لعرض سياراتك.'
+                ? 'يمكنك اختيار مدينة أخرى أو تعديل تاريخ الاستلام وعدد الأيام للبحث عن سيارات متاحة.'
                 : 'جرّب إزالة أحد الفلاتر أو اختيار مدينة أخرى.'}
             </p>
             {cars.length === 0 ? (
-              <button
-                type="button"
-                onClick={onGoToAgency}
-                className="inline-flex items-center gap-1.5 mt-2 px-5 py-2.5 rounded-lg bg-[var(--karya-primary)] text-white text-sm font-bold hover:bg-[var(--karya-primary-hover)] transition-colors"
-              >
-                سجل وكالتك الآن
-              </button>
+              <div className="space-y-4 pt-1">
+                <button
+                  type="button"
+                  onClick={scrollToHeroSearch}
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-[var(--karya-action)] text-white text-sm font-bold hover:bg-[var(--karya-action-hover)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] focus-visible:ring-offset-2"
+                >
+                  <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>تعديل البحث واختيار مدينة أخرى</span>
+                </button>
+                <p className="pt-3 border-t border-[var(--karya-border)]/70 text-xs text-[var(--karya-text-muted)]">
+                  هل تمثل وكالة كراء سيارات في {getCityLabelAr(selectedCity)}؟{' '}
+                  <a
+                    href="/agency"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onGoToAgency();
+                    }}
+                    className="font-bold text-[var(--karya-primary)] hover:text-[var(--karya-action)] underline underline-offset-4 transition-colors"
+                  >
+                    انضم كشريك واعرض أسطولك
+                  </a>
+                </p>
+              </div>
             ) : (
               <button
                 type="button"
@@ -991,6 +1053,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         commissionPercent={commissionPercent}
         agencyPayoutPercent={agencyPayoutPercent}
         onGoToAgency={onGoToAgency}
+        onBackToSearch={scrollToHeroSearch}
       />
 
       {/* ===================== CUSTOMER CARE FAQ SECTION ===================== */}

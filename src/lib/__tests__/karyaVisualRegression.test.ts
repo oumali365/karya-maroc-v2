@@ -87,4 +87,35 @@ describe('Karya Visual Identity & Regression Verification (Phase 07.4)', () => {
     // Hook immediately reveals elements if prefersReduced is active
     expect(scrollRevealHook).toContain('prefers-reduced-motion: reduce');
   });
+
+  it('8. Enforces B2C search priority and clear B2B /agency separation without mixing audiences', () => {
+    const appTsx = fs.readFileSync(path.join(ROOT_DIR, 'src/App.tsx'), 'utf-8');
+    const partnerSection = fs.readFileSync(
+      path.join(ROOT_DIR, 'src/components/PartnerAgenciesSection.tsx'),
+      'utf-8',
+    );
+    const footer = fs.readFileSync(path.join(ROOT_DIR, 'src/components/Footer.tsx'), 'utf-8');
+
+    // Header separates B2B agency gateway via direct wording and semantic href="/agency"
+    expect(appTsx).toContain("href={route === 'agency' ? '/' : '/agency'}");
+    expect(appTsx).toContain('للوكالات');
+    expect(appTsx).toContain('انضم كشريك');
+
+    // Hero search anchor and B2C primary CTA remain intact
+    expect(customerPortal).toContain('id="hero-search"');
+    expect(customerPortal).toContain('ابحث عن سيارة');
+
+    // Empty-city state prioritizes B2C search adjustment instead of pushing agency signup as primary CTA
+    expect(customerPortal).toContain('تعديل البحث واختيار مدينة أخرى');
+    expect(customerPortal).toContain('href="/agency"');
+
+    // PartnerAgenciesSection clarifies B2B audience and links directly to /agency
+    expect(partnerSection).toContain('خاص بوكالات كراء السيارات · انضم كشريك');
+    expect(partnerSection).toContain('href="/agency"');
+    expect(partnerSection).toContain('انضم كشريك الآن');
+
+    // Footer preserves /agency route with clear B2B label
+    expect(footer).toContain('href="/agency"');
+    expect(footer).toContain('للوكالات · انضم كشريك');
+  });
 });
